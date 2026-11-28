@@ -636,12 +636,14 @@ def load_installation(path: Path) -> dict[str, Any]:
     return data
 
 
-def run_command(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+def run_command(
+    argv: list[str], *, timeout: float = 900, **kwargs: Any
+) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ, UV_LINK_MODE="copy", PYTHONDONTWRITEBYTECODE="1")
     return subprocess.run(
         [str(part) for part in argv],
         check=True,
-        timeout=900,
+        timeout=timeout,
         text=True,
         capture_output=True,
         env=env,
@@ -2145,6 +2147,11 @@ def _unfinished(installation: dict[str, Any], input_path: str | None = None) -> 
     for path in sorted(Path(installation["ops_dir"]).glob("window-*")):
         rows = _journal_rows(path / "journal.jsonl")
         if not rows or rows[-1]["phase"] not in WINDOW_DONE:
+            metadata = json.loads(_private_bytes(path / "metadata.json"))
+            need(
+                "nightly" not in metadata,
+                "unfinished nightly window; use the nightly recovery procedure",
+            )
             command = "python3.12 -I scripts/hub_deploy.py rollback --window " + path.name
             if any(_amendment_state(item) != "REVERTED" for item in _amendments(path)):
                 command += " --drop-amendments"
@@ -2466,6 +2473,8 @@ def _preflight(
     runner: Callable[..., Any],
     load: Callable[[], float],
     role: str,
+    *,
+    allow_inactive_timer: bool = False,
 ) -> dict[str, Any]:
     """Check an idle installation running ``role``; return the untouched identities."""
     installation = plan["installation"]
@@ -2482,7 +2491,8 @@ def _preflight(
         )
     # A timer has no MainPID, so its full identity is unavailable; only its state matters.
     need(
-        manager.property(installation["monitor_timer"], "ActiveState") == "active",
+        manager.property(installation["monitor_timer"], "ActiveState")
+        in ({"active", "inactive"} if allow_inactive_timer else {"active"}),
         "monitor timer inactive",
     )
     manager.preflight_extra()
@@ -2571,6 +2581,7 @@ def _recover(
     fault: Callable[[str], None] | None = None,
     amended: dict[str, set[str]] | None = None,
     untouched: dict[str, Any] | None = None,
+    maintenance: Any = None,
 ) -> dict[str, Any]:
     """Recover the window; ``untouched`` replaces its saved baseline for an explicit rollback."""
     try:
@@ -2583,7 +2594,10 @@ def _recover(
         _check_recovery_inventory(plan, amended)
         _check_window_dependencies(plan, manager)
         _journal(window, "rollback_started")
-        _stop(window, plan, manager, fault)
+        if maintenance is None:
+            _stop(window, plan, manager, fault)
+        else:
+            maintenance.stop(window, plan)
         _check_recovery_inventory(plan, amended)
         live = _live_schema(plan["installation"])
         before = plan.get("state_schema_before", plan["state_schema"])
@@ -2612,7 +2626,10 @@ def _recover(
         _effect(window, "daemon-reload", manager.reload, fault)
         _check_window_dependencies(plan, manager)
         _verify_config_only(plan, manager, baseline, role)
-        _start(window, plan, manager, sleep, fault)
+        if maintenance is None:
+            _start(window, plan, manager, sleep, fault)
+        else:
+            need(maintenance.start(window, plan, role), "rollback monitor incomplete")
         _verify(runtime, plan, manager, runner, baseline, sleep, schema=live, role=role)
         outcome = "ROLLED_BACK"
     except Exception as exc:
@@ -2634,8 +2651,13 @@ def apply_window(
     fault: Callable[[str], None] | None = None,
     expected_digest: str | None = None,
     input_path: str | None = None,
+    nightly: Any = None,
 ) -> dict[str, Any]:
     with _lock(installation):
+        if nightly is not None:
+            prior = nightly.admit()
+            if prior is not None:
+                return prior
         _unfinished(installation, input_path)
         need(
             plan_dir.is_absolute()
@@ -2644,6 +2666,10 @@ def apply_window(
             "plan must be in the ops directory",
         )
         plan = verify_saved_plan(plan_dir)
+        need(
+            nightly is not None or "service_inputs" not in plan,
+            "nightly plan requires hub_deploy_nightly.py execute",
+        )
         _check_store_pairs(
             installation, plan_dir, plan, ("new_runtime", "old_runtime", "rollback_runtime")
         )
@@ -2714,15 +2740,21 @@ def apply_window(
                 == plan.get("state_schema_before", plan["state_schema"]),
                 "schema changed",
             )
-        untouched = _preflight(plan, manager, runner, load, "old_runtime")
+        untouched = _preflight(
+            plan, manager, runner, load, "old_runtime", allow_inactive_timer=nightly is not None
+        )
         verify_saved_plan(plan_dir)
         _check_window_dependencies(plan, manager)
+        if nightly is not None:
+            nightly.prepare(plan)
         window = Path(tempfile.mkdtemp(prefix=".window-preparing-", dir=installation["ops_dir"]))
         metadata = {
             "plan_dir": str(plan_dir),
             "plan_sha256": json.loads(_private_bytes(plan_dir / "plan.json"))["sha256"],
             "untouched": untouched,
         }
+        if nightly is not None:
+            metadata["nightly"] = nightly.binding
         _atomic_file(window / "metadata.json", canonical_document(metadata), 0o600)
         _journal(window, "started")
         previous = last_window(installation)
@@ -2736,11 +2768,20 @@ def apply_window(
         final = window.with_name(
             "window-" + f"{sequence:020d}" + "-" + window.name.removeprefix(".window-preparing-")
         )
+        if nightly is not None:
+            try:
+                nightly.check_budget()
+            except Exception:
+                shutil.rmtree(window)
+                raise
         window.rename(final)
         window = final
         _sync_dir(window.parent)
         try:
-            _stop(window, plan, manager, fault)
+            if nightly is None:
+                _stop(window, plan, manager, fault)
+            else:
+                nightly.maintenance.stop(window, plan)
             need(not _busy(installation), "provider jobs appeared while stopping")
             verify_saved_plan(plan_dir)
             backup = window / "state.db"
@@ -2797,6 +2838,9 @@ def apply_window(
             _journal(window, "manifest_bound", sha256=checked)
             verify_saved_plan(plan_dir)
             _check_window_dependencies(plan, manager)
+            if nightly is not None:
+                _journal(window, "nightly_cutover")
+                nightly.files_installing()
             _install_files(window, plan_dir, plan, "after", fault)
             _effect(window, "daemon-reload", manager.reload, fault)
             _check_window_dependencies(plan, manager)
@@ -2805,7 +2849,11 @@ def apply_window(
                 _live_schema(installation) == plan.get("state_schema_before", plan["state_schema"]),
                 "schema changed before new runtime start",
             )
-            monitor_ok = _start(window, plan, manager, sleep, fault)
+            monitor_ok = (
+                _start(window, plan, manager, sleep, fault)
+                if nightly is None
+                else nightly.maintenance.start(window, plan, "new_runtime")
+            )
             _verify(
                 plan["new_runtime"],
                 plan,
@@ -2815,11 +2863,15 @@ def apply_window(
                 sleep,
                 before_schema=plan.get("state_schema_before", plan["state_schema"]),
             )
+            if nightly is not None:
+                nightly.check_budget()
             outcome = "ACCEPTED" if monitor_ok else "CORE_HEALTHY_MONITOR_INCOMPLETE"
             _journal(window, outcome)
             return {"id": window.name, "outcome": outcome}
         except Exception as exc:
             _journal(window, "apply_failed", error=str(exc))
+            if nightly is not None:
+                return nightly.recover(window, metadata)
             return _recover(window, metadata, manager, runner, sleep)
 
 
@@ -2885,6 +2937,10 @@ def rollback_window(
         previous = last_window(installation)
         need(previous is not None and previous["id"] == window_id, "superseded window")
         assert previous is not None
+        need(
+            "nightly" not in metadata or previous["state"] in WINDOW_DONE,
+            "interrupted nightly window requires hub_deploy_nightly.py recover",
+        )
         _check_store_pairs(installation, Path(metadata["plan_dir"]), plan, ("old_runtime",))
         # Owner decision 2026-11-23: a release rollback restores the pre-deploy
         # Hub config; amendments made after the window are dropped and listed,

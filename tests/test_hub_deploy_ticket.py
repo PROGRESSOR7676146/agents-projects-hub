@@ -11,7 +11,7 @@ from scripts import hub_deploy as deploy
 from scripts import hub_deploy_ticket as ticket
 
 
-class TicketTests(StageFixture):
+class TicketFixture(StageFixture):
     def setUp(self):
         super().setUp()
         self.write_layout(pinned=True)
@@ -105,6 +105,8 @@ class TicketTests(StageFixture):
         path.write_bytes(data)
         path.chmod(0o600)
 
+
+class TicketTests(TicketFixture):
     def test_projection_binds_existing_backup_separately_from_next_rollback(self):
         self.accepted_manifest()
         bound = self.read()

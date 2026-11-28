@@ -1,7 +1,7 @@
 # ADR 0117 — Exact inputs for nightly Hub admission
 
-Status: accepted for the read-only source slice. Executor and installation
-acceptance pending.
+Status: accepted. Source executor available for offline verification. Joint
+stand and installation acceptance pending.
 
 ## Decision
 
