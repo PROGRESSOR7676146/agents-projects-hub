@@ -107,8 +107,10 @@ python -I -B scripts/hub_deploy_nightly.py ACTION \
   keeps live SQLite writes. Invoke `observe` again after recovery.
 
 Each operation emits one JSON result. Exit `0` means `ACCEPTED`, `1` means
-`ROLLED_BACK`, `2` means `INSPECTION_REQUIRED`, and `3` means `REFUSED`. A
-fresh execution with a published window requires observation. A repeated
+`ROLLED_BACK`, `2` means `INSPECTION_REQUIRED`, and `3` means `REFUSED`.
+Require the matching JSON result and exact run binding before acting on a
+confirmed outcome. A missing result requires inspection. A fresh execution with
+a published window requires observation. A repeated
 execution of the same run returns the recorded status without starting a new
 window. Unknown results, failed observation and rollback pause scheduled
 changes. Keep the window and both sets of pinned artifacts.

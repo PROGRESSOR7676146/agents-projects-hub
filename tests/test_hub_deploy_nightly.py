@@ -14,7 +14,7 @@ from unittest.mock import patch
 import test_hub_deploy as fixture
 import test_hub_deploy_ticket as admission_fixture
 
-from hermes_codex_router.nightly_maintenance import NightlyMaintenance
+from hermes_codex_router.nightly_maintenance import EffectNotSent, NightlyMaintenance
 from scripts import hub_deploy as deploy
 from scripts import hub_deploy_nightly as nightly
 from scripts import hub_deploy_ticket as ticket
@@ -275,6 +275,10 @@ class NightlyTests(admission_fixture.TicketFixture):
         self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
         self.assertNotIn(("stop", "worker.service"), self.manager.calls)
         self.assertEqual(len(deploy._busy(self.install)), 1)
+        self.assertEqual(
+            [name for op, name in self.manager.calls if op == "start"],
+            ["controller.service", "monitor.service", "monitor.timer"],
+        )
 
     def test_incomplete_monitor_cannot_be_confirmed(self):
         request = self.publish()
@@ -356,6 +360,114 @@ class NightlyTests(admission_fixture.TicketFixture):
                 nightly.inspect_status(self.install, request)["outcome"], "INSPECTION_REQUIRED"
             )
         self.assertEqual(nightly.inspect_status(self.install, request)["outcome"], "REFUSED")
+
+    def test_isolation_checks_inactive_units_without_a_cgroup(self):
+        maint = self.ops_adapter
+        maint._inventory(deploy.verify_saved_plan(self.plan_dir))
+        control = self.manager.property
+
+        def props(unit, key):
+            if key == "ControlGroup" and unit != maint.monitor:
+                return "/app.slice/" + unit
+            return control(unit, key)
+
+        identity = SimpleNamespace(cgroup="0::/app.slice/executor.service")
+        with (
+            patch.object(self.manager, "property", side_effect=props),
+            patch(
+                "hermes_codex_router.nightly_maintenance.process_identity", return_value=identity
+            ),
+        ):
+            NightlyMaintenance._require_isolation(maint)
+            identity.cgroup = "0::/app.slice/controller.service/child"
+            with self.assertRaisesRegex(deploy.Refused, "belongs to the restart set"):
+                NightlyMaintenance._require_isolation(maint)
+
+    def test_hard_loss_during_rollback_does_not_repeat_ambiguous_start(self):
+        self.check_prior_start(ProcessLost, expect_restored=False)
+
+    def test_explicit_not_sent_can_be_recovered(self):
+        self.check_prior_start(EffectNotSent, expect_restored=True)
+
+    def check_prior_start(self, error, *, expect_restored):
+        request = self.publish()
+        real_stop = self.manager.stop
+
+        def interrupted(unit):
+            real_stop(unit)
+            if unit == "controller.service":
+                raise ProcessLost
+
+        with (
+            patch.object(self.manager, "stop", side_effect=interrupted),
+            self.assertRaises(ProcessLost),
+        ):
+            self.execute(request)
+        real_start = self.manager.start
+
+        def start(unit):
+            if unit == "controller.service":
+                raise error("interrupted")
+            real_start(unit)
+
+        self.ops_adapter = SimulatedMaintenance(self.combined_runner, self.manager)
+        with patch.object(self.manager, "start", side_effect=start):
+            if error is ProcessLost:
+                with self.assertRaises(ProcessLost):
+                    nightly.recover(self.install, request, self.budget, self.ops_adapter)
+            else:
+                nightly.recover(self.install, request, self.budget, self.ops_adapter)
+        fresh = SimulatedMaintenance(self.combined_runner, self.manager)
+        nightly.recover(self.install, request, self.budget, fresh)
+        self.ops_adapter = fresh
+        outcome = self.observe(request)["outcome"]
+        self.assertEqual(outcome, "ROLLED_BACK" if expect_restored else "INSPECTION_REQUIRED")
+        self.assertEqual(
+            self.manager.states["controller.service"], "active" if expect_restored else "inactive"
+        )
+
+    def test_termination_during_monitor_uses_recovery_reserve(self):
+        request = self.publish()
+        real = self.manager.start
+
+        def start(unit):
+            real(unit)
+            if unit == "monitor.service":
+                self.budget.request_stop(None, None)
+
+        with patch.object(self.manager, "start", side_effect=start):
+            self.execute(request)
+        self.assertTrue(self.budget.recovering)
+        self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
+        self.assertEqual(self.manager.calls.count(("start", "monitor.timer")), 1)
+
+    def test_cli_unexpected_sqlite_failure_is_inspection(self):
+        request = self.publish()
+        with (
+            patch.object(deploy, "load_installation", side_effect=sqlite3.OperationalError),
+            patch("builtins.print") as output,
+        ):
+            code = nightly.main(
+                [
+                    "status",
+                    "--installation",
+                    str(self.input),
+                    "--plan",
+                    str(request.plan),
+                    "--plan-sha256",
+                    request.plan_sha256,
+                    "--ticket-sha256",
+                    request.ticket_sha256,
+                    "--runs-dir",
+                    str(request.runs_dir),
+                    "--run-id",
+                    request.run_id,
+                    "--run-started-at",
+                    str(request.run_started_at),
+                ]
+            )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output.call_args.args[0])["outcome"], "INSPECTION_REQUIRED")
 
 
 if __name__ == "__main__":

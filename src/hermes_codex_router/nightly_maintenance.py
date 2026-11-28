@@ -39,6 +39,10 @@ _MONITOR_PROPERTIES = (
 )
 
 
+class EffectNotSent(RuntimeError):
+    """A local deadline or stop request prevented command dispatch."""
+
+
 class NightlyMaintenance:
     def __init__(
         self,
@@ -59,6 +63,7 @@ class NightlyMaintenance:
         self.files_installing = False
         self.role = "old_runtime"
         self.cycle: MaintenanceWindow | None = None
+        self.timer_cycle: MaintenanceWindow | None = None
         self.started: set[tuple[str, str]] = set()
         self.recovering = False
 
@@ -80,7 +85,11 @@ class NightlyMaintenance:
         if info["ActiveState"] == "active":
             if timer or (info["MainPID"].isdecimal() and int(info["MainPID"]) > 0):
                 return "active"
-        if info["ActiveState"] == "inactive" and info["SubState"] == "dead":
+        stopped = (info["ActiveState"], info["SubState"]) in {
+            ("inactive", "dead"),
+            ("failed", "failed"),
+        }
+        if stopped and not (timer and info["ActiveState"] == "failed"):
             if timer:
                 return "inactive"
             group = info["ControlGroup"]
@@ -246,8 +255,12 @@ class NightlyMaintenance:
         current = process_identity(os.getpid()).cgroup.splitlines()
         for unit in (*self.services, self.monitor):
             group = self.manager.property(unit, "ControlGroup")
+            if not group:
+                self.deploy.need(self._observe(unit) == "inactive", "service cgroup unknown")
+                continue
             self.deploy.need(
-                (self._observe(unit) != "active" or bool(group))
+                group.startswith("/")
+                and group != "/"
                 and not any(
                     line.split(":", 2)[-1] == group
                     or line.split(":", 2)[-1].startswith(group + "/")
@@ -257,7 +270,12 @@ class NightlyMaintenance:
             )
 
     def _effect(self, window: Path, effect: str, call: Callable[[], Any]) -> Any:
-        return self.deploy._effect(window, effect, call, self.check_budget)
+        self.check_budget("before:" + effect)
+        try:
+            return self.deploy._effect(window, effect, call, None)
+        except EffectNotSent:
+            self.deploy._journal(window, "nightly_effect_not_sent", effect=effect)
+            raise
 
     def _ready(self, name: str) -> None:
         self.deploy.need(self._observe(name) == "active", "service start unconfirmed")
@@ -313,8 +331,16 @@ class NightlyMaintenance:
             "service start already attempted or state unknown",
         )
         self._prerequisite(name)
-        self.started.add(key)
-        self._effect(window, "start:" + self.role + ":" + name, lambda: self.manager.start(name))
+
+        def start_once():
+            self.started.add(key)
+            try:
+                self.manager.start(name)
+            except EffectNotSent:
+                self.started.remove(key)
+                raise
+
+        self._effect(window, "start:" + self.role + ":" + name, start_once)
         self._ready(name)
 
     def _unit(self, window: Path, name: str) -> Unit:
@@ -333,14 +359,20 @@ class NightlyMaintenance:
         self.deploy.need(self._native() == self.native, "native custody changed")
         if not self.recovering:
             self._verify_loaded(window, plan, "old_runtime")
-        order = (*self.consumers, *self.admissions, self.timer)
+        order = (*self.consumers, *self.admissions)
         self.cycle = MaintenanceWindow([self._unit(window, unit) for unit in order])
+        self.timer_cycle = MaintenanceWindow([self._unit(window, self.timer)])
         self.cycle.__enter__()
+        self.timer_cycle.__enter__()
         if not self.recovering:
-            self.deploy.need(self.cycle.initial == self.initial, "service inventory changed")
-        for name in (self.timer, *reversed(self.admissions), *reversed(self.consumers)):
-            if name != self.timer:
-                self.deploy.need(self._observe(self.monitor) == "inactive", "monitor still running")
+            current = {**self.cycle.initial, **self.timer_cycle.initial}
+            self.deploy.need(current == self.initial, "service inventory changed")
+        self.timer_cycle.stop(self.timer)
+        for name in (*reversed(self.admissions), *reversed(self.consumers)):
+            self.deploy.need(
+                self._observe(self.timer) == self._observe(self.monitor) == "inactive",
+                "monitor or timer still active",
+            )
             self._quiescent()
             if name == _GATEWAY and self.cycle.initial[name] == "active":
                 self._gateway_idle()
@@ -388,10 +420,7 @@ class NightlyMaintenance:
         return ok
 
     def recover(
-        self,
-        window: Path,
-        metadata: dict[str, Any],
-        fault: Callable[[str], None],
+        self, window: Path, metadata: dict[str, Any], fault: Callable[[str], None]
     ) -> dict[str, Any]:
         self.recovering = True
         if self.files_installing:
@@ -408,17 +437,25 @@ class NightlyMaintenance:
             self.deploy.verify_saved_plan(Path(metadata["plan_dir"]))
             self._verify_loaded(window, self.plan, "old_runtime")
             self.role = "old_runtime"
-            if self.cycle is not None:
-                report = self.cycle.restore()
-                self.deploy._journal(window, "nightly_restoration", restoration=asdict(report))
-                self.deploy.need(report.complete, "service restoration incomplete")
-            self.deploy.need(self._monitor(window), "restoration monitor incomplete")
+            self._restore_cycle(window, self.cycle)
+            try:
+                monitor_ok = self._monitor(window)
+            finally:
+                self._restore_cycle(window, self.timer_cycle)
+            self.deploy.need(monitor_ok, "restoration monitor incomplete")
             self.verify(window, self.plan, metadata, self.role)
             outcome = "ROLLED_BACK"
-        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+        except Exception as exc:
+            self.deploy._journal(window, "nightly_recovery_error", error=type(exc).__name__)
             outcome = "RECOVERY_REQUIRED"
         self.deploy._journal(window, outcome)
         return {"id": window.name, "outcome": outcome}
+
+    def _restore_cycle(self, window: Path, cycle: MaintenanceWindow | None) -> None:
+        if cycle is not None:
+            report = cycle.restore()
+            self.deploy._journal(window, "nightly_restoration", restoration=asdict(report))
+            self.deploy.need(report.complete, "service restoration incomplete")
 
     def resume_recovery(
         self,
@@ -440,9 +477,14 @@ class NightlyMaintenance:
         self.initial = baseline["initial"]
         self.native = baseline["native"]
         self.deploy.need(self._native(check_binary=True) == self.native, "native custody changed")
-        attempts = {row["effect"] for row in rows if row["phase"] == "before"}
+        attempts = set()
+        for row in rows:
+            if row["phase"] == "before":
+                attempts.add(row["effect"])
+            elif row["phase"] == "nightly_effect_not_sent":
+                attempts.discard(row["effect"])
         self.started = {
-            (role, name)
+            (name, role)
             for role in ("old_runtime", "new_runtime")
             for name in (*self.services, self.timer)
             if "start:" + role + ":" + name in attempts
@@ -465,7 +507,8 @@ class NightlyMaintenance:
             )
             self.verify(window, plan, metadata, "old_runtime")
             outcome = "ROLLED_BACK"
-        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+        except Exception as exc:
+            self.deploy._journal(window, "nightly_recovery_error", error=type(exc).__name__)
             outcome = "RECOVERY_REQUIRED"
         self.deploy._journal(window, outcome)
         return {"id": window.name, "outcome": outcome}

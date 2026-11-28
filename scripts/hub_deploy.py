@@ -2770,7 +2770,7 @@ def apply_window(
         )
         if nightly is not None:
             try:
-                nightly.before_publish()
+                nightly.check_budget()
             except Exception:
                 shutil.rmtree(window)
                 raise
@@ -2863,6 +2863,8 @@ def apply_window(
                 sleep,
                 before_schema=plan.get("state_schema_before", plan["state_schema"]),
             )
+            if nightly is not None:
+                nightly.check_budget()
             outcome = "ACCEPTED" if monitor_ok else "CORE_HEALTHY_MONITOR_INCOMPLETE"
             _journal(window, outcome)
             return {"id": window.name, "outcome": outcome}

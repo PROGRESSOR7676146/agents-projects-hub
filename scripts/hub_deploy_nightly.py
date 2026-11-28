@@ -11,10 +11,11 @@ import math
 import os
 import signal
 import stat
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from hermes_codex_router.nightly_maintenance import EffectNotSent, NightlyMaintenance
 
 try:
     from scripts import hub_deploy_ticket as ticket
@@ -76,15 +77,24 @@ class Budget:
         self.end = clock() + (deadline - now())
         self.cutoff = self.end - recovery_seconds
         self.recovering = False
+        self.stop_requested = False
+
+    def request_stop(self, _signum, _frame):
+        self.stop_requested = True
 
     def remaining(self):
+        deploy.need(self.recovering or not self.stop_requested, "nightly termination requested")
         end = self.end if self.recovering else self.cutoff
         left = end - self.clock()
         deploy.need(left > 0, "nightly execution budget expired")
         return left
 
     def run(self, argv):
-        return deploy.run_command(argv, timeout=min(45, self.remaining()))
+        try:
+            timeout = min(45, self.remaining())
+        except deploy.Refused as exc:
+            raise EffectNotSent(str(exc)) from exc
+        return deploy.run_command(argv, timeout=timeout)
 
     def sleep(self, seconds):
         deploy.need(self.remaining() > seconds, "nightly execution budget expired")
@@ -208,7 +218,7 @@ class Admission:
     def prepare(self, plan):
         self.binding["maintenance"] = self.maintenance.prepare(plan)
 
-    def before_publish(self):
+    def check_budget(self):
         self.budget.remaining()
 
     def files_installing(self):
@@ -364,13 +374,7 @@ def recover(installation, request, budget, maintenance):
         return read_status(installation, request)
 
 
-def _on_term(signum, frame):
-    raise InterruptedError("nightly executor interrupted")
-
-
 def main(argv=None):
-    from hermes_codex_router.nightly_maintenance import NightlyMaintenance
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("execute", "observe", "status", "recover"))
     parser.add_argument("--installation", required=True, type=Path)
@@ -417,29 +421,24 @@ def main(argv=None):
                 gateway_home=args.gateway_home,
                 check_budget=budget.before_effect,
             )
-            previous = signal.signal(signal.SIGTERM, _on_term)
+            previous = signal.signal(signal.SIGTERM, budget.request_stop)
             try:
                 operation = recover if args.action == "recover" else execute
                 result = operation(installation, request, budget, maintenance)
             finally:
                 signal.signal(signal.SIGTERM, previous)
-    except (
-        OSError,
-        RuntimeError,
-        ValueError,
-        TypeError,
-        KeyError,
-        subprocess.SubprocessError,
-    ) as exc:
+    except (Exception, KeyboardInterrupt) as exc:
         reason = str(exc) if isinstance(exc, deploy.Refused) else type(exc).__name__
         result = {"outcome": "INSPECTION_REQUIRED", "reason": reason}
-        if args.action == "execute" and isinstance(exc, (deploy.Refused, FileNotFoundError)):
+        if args.action == "execute" and isinstance(
+            exc, (deploy.Refused, EffectNotSent, FileNotFoundError)
+        ):
             if installation is not None:
                 try:
                     result = read_status(installation, request)
                 except deploy.Refused:
                     result = {"outcome": "REFUSED"}
-                except (OSError, ValueError, KeyError):
+                except Exception:
                     result = {"outcome": "INSPECTION_REQUIRED"}
             else:
                 result = {"outcome": "REFUSED"}
