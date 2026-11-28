@@ -1,0 +1,362 @@
+"""Backup-bound window and maintenance lifecycle on an isolated deployment fixture."""
+
+import json
+import sqlite3
+import time
+import unittest
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
+from unittest.mock import patch
+
+import test_hub_deploy as fixture
+import test_hub_deploy_ticket as admission_fixture
+
+from hermes_codex_router.nightly_maintenance import NightlyMaintenance
+from scripts import hub_deploy as deploy
+from scripts import hub_deploy_nightly as nightly
+from scripts import hub_deploy_ticket as ticket
+
+
+class ProcessLost(BaseException):
+    pass
+
+
+class SimulatedMaintenance(NightlyMaintenance):
+    def __init__(self, runner, manager):
+        super().__init__(deploy, runner, lambda _: None, manager=manager)
+        self.monitor_run = 0
+        self.monitor_us = 0
+        self.monitor_good = True
+        self.before_stop = lambda: None
+
+    def prepare(self, plan):
+        self._inventory(plan)
+        self.initial = {name: self._observe(name) for name in (*self.services, self.timer)}
+        self.native = self._native()
+        self._quiescent()
+        return {"native": self.native, "initial": self.initial}
+
+    def _load_profile(self):
+        pass
+
+    def _require_isolation(self):
+        pass
+
+    def _native(self, *, check_binary=False):
+        return {"listener": 101}
+
+    def _quiescent(self):
+        self.before_stop()
+        deploy.need(not deploy._busy(self.plan["installation"]), "work appeared")
+
+    def _ready(self, name):
+        deploy.need(self._observe(name) == "active", "not active")
+
+    def _properties(self, name, keys):
+        state = self.manager.states[name]
+        if name == self.monitor and state == "active":
+            self.manager.states[name] = state = "inactive"
+            self.monitor_run += 1
+            self.monitor_us = time.monotonic_ns() // 1000
+        data = {
+            "Type": "oneshot",
+            "Result": "success" if self.monitor_good else "failed",
+            "ExecMainStatus": "0",
+            "ExecMainStartTimestampMonotonic": str(self.monitor_us),
+            "InvocationID": str(self.monitor_run),
+            "ActiveState": state,
+            "SubState": "dead" if state == "inactive" else "running",
+            "Job": "",
+            "MainPID": "0" if state == "inactive" else "123",
+            "ControlGroup": "",
+        }
+        return {key: data[key] for key in keys}
+
+
+class NightlyTests(admission_fixture.TicketFixture):
+    def setUp(self):
+        super().setUp()
+        self.accepted_manifest()
+        original = self.manifest_dir
+        self.manifest_dir = self.ops / "window-00000000000000000001-example"
+        original.rename(self.manifest_dir)
+        self.release_manifest = self.manifest_dir / deploy.MANIFEST
+        self.snapshot = self.manifest_dir / self.snapshot.name
+        self.accepted_manifest()
+        self.test_manifest = self.release_manifest
+        self.manager = fixture.FakeManager(self.install)
+        self.manager.states["codex.service"] = "failed"
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("CREATE TABLE provider_jobs (agent_id TEXT, status TEXT)")
+        self.plan = self.plan_dir
+        self.sleeps = []
+        self.fail_verify_old = False
+        self.archive = self.base / "runs"
+        self.archive.mkdir(mode=0o700)
+        self.start = 1795832105
+        self.now = self.start + 120
+        self.clock = 0
+        self.budget = nightly.Budget(
+            self.now + 300, 120, now=lambda: self.now, clock=lambda: self.clock
+        )
+        self.ops_adapter = SimulatedMaintenance(self.combined_runner, self.manager)
+        self.ops_adapter.check_budget = self.budget.before_effect
+
+    def publish(self, *, covered=True):
+        projected = self.read()
+        request = nightly.Request(
+            self.plan_dir,
+            self.plan_digest,
+            projected["sha256"],
+            self.archive,
+            "20261128T021505Z-12345678",
+            self.start,
+        )
+        path = self.archive / request.run_id
+        path.mkdir(mode=0o700)
+        (path / "bundle").mkdir(mode=0o700)
+        bundle = path / "bundle/manifest.json"
+        self.write_private(
+            bundle,
+            deploy.canonical_document(
+                {
+                    "format": 1,
+                    "hub_baseline_sha256": projected["ticket"]["before_sha256"],
+                }
+            ),
+        )
+        self.write_private(
+            path / "SUCCESS.json",
+            deploy.canonical_document(
+                {
+                    "run_id": request.run_id,
+                    "completed_at": self.start + 60,
+                    "hub_snapshot": "c" * 64,
+                    "home_snapshot": "d" * 64,
+                    "manifest_sha256": ticket.file_ref(bundle)["sha256"],
+                    "attachment_coverage": {"satisfies_update_artifact_precondition": covered},
+                }
+            ),
+        )
+        return request
+
+    def combined_runner(self, argv, **kwargs):
+        argv = list(map(str, argv))
+        if argv[0] == "busctl":
+            result = self.read_command(argv)
+            if argv[-1] == "ExecStartEx" and self.manager.calls.count(("reload",)) == 1:
+                response = json.loads(result.stdout)
+                command = response["data"][0]
+                saved = deploy.verify_saved_plan(self.plan_dir, check_live=False)
+                cli = deploy._runtime_cli(saved["new_runtime"])
+                command[0] = command[1][0] = cli
+                if command[1][2] == self.old_state["claude_config"]:
+                    command[1][2] = saved["candidate_config"]
+                return SimpleNamespace(stdout=json.dumps(response))
+            return result
+        if argv[5:7] == ["release-manifest", "backup-inputs"]:
+            return self.read_command(argv)
+        if argv[5:7] == ["release-manifest", "verify"]:
+            path = Path(argv[7])
+            if path == self.test_manifest:
+                return SimpleNamespace(stdout=path.read_text())
+            data = json.loads(path.read_bytes())
+            deploy.need(
+                ticket.file_ref(Path(data["state_backup"]["path"]))["sha256"]
+                == data["state_backup"]["sha256"],
+                "damaged backup",
+            )
+            data["active_artifact"]["git_sha"] = self.new_sha
+            data["rollback_artifact"]["git_sha"] = self.old_sha
+            return SimpleNamespace(stdout=json.dumps({"ok": True, **data}))
+        return fixture.WindowFixture.window_runner(
+            cast(fixture.WindowFixture, self), argv, **kwargs
+        )
+
+    def execute(self, request):
+        return nightly.execute(
+            self.install,
+            request,
+            self.budget,
+            self.ops_adapter,
+            now=lambda: self.now,
+            load=lambda: 0,
+        )
+
+    def observe(self, request):
+        observer = SimulatedMaintenance(self.combined_runner, self.manager)
+        observer.monitor_run = self.ops_adapter.monitor_run
+        observer.monitor_us = self.ops_adapter.monitor_us
+        observer.monitor_good = self.ops_adapter.monitor_good
+        return nightly.observe(self.install, request, observer)
+
+    def test_execute_binds_under_lock_observer_pins_result_and_retry_reads_original(self):
+        request = self.publish()
+        real = self.manager.stop
+
+        def stop(unit):
+            with self.assertRaises(BlockingIOError), deploy._lock(self.install):
+                self.fail("service effect outside the deploy lock")
+            status = nightly.read_status(self.install, request)
+            self.assertEqual(status["outcome"], "INSPECTION_REQUIRED")
+            self.assertEqual(len(status["backup_receipt_sha256"]), 64)
+            real(unit)
+
+        with patch.object(self.manager, "stop", side_effect=stop):
+            pending = self.execute(request)
+        self.assertEqual(pending["outcome"], "INSPECTION_REQUIRED")
+        self.assertEqual(
+            self.manager.calls[:3],
+            [("stop", "monitor.timer"), ("stop", "controller.service"), ("stop", "worker.service")],
+        )
+        before = list(self.manager.calls)
+        self.assertEqual(self.execute(request), pending)
+        confirmed = self.observe(request)
+        self.assertEqual(confirmed["outcome"], "ACCEPTED")
+        self.assertIn("state_backup", confirmed)
+        self.clock = 1000
+        self.hub.write_text("{}")
+        self.assertEqual(self.execute(request), confirmed)
+        self.assertEqual(self.manager.calls, before)
+        with self.assertRaisesRegex(deploy.Refused, "different request"):
+            self.execute(replace(request, ticket_sha256="f" * 64))
+
+    def test_backup_refusal_and_short_budget_leave_services_untouched(self):
+        request = self.publish(covered=False)
+        with self.assertRaisesRegex(deploy.Refused, "coverage"):
+            self.execute(request)
+        self.clock = 181
+        with self.assertRaisesRegex(deploy.Refused, "budget"):
+            self.execute(request)
+        self.assertEqual(self.manager.calls, [])
+
+    def test_failed_candidate_start_rolls_back_without_replaying_it(self):
+        request = self.publish()
+        self.manager.fail_start = True
+        self.assertEqual(self.execute(request)["outcome"], "INSPECTION_REQUIRED")
+        result = self.observe(request)
+        self.assertEqual(result["outcome"], "ROLLED_BACK")
+        self.assertEqual(result["git_sha"], self.old_sha)
+        self.assertEqual(self.manager.calls.count(("start", self.install["controller_unit"])), 2)
+
+    def test_inactive_timer_stays_inactive(self):
+        request = self.publish()
+        timer = self.install["monitor_timer"]
+        self.manager.states[timer] = "inactive"
+        self.execute(request)
+        self.assertEqual(self.observe(request)["outcome"], "ACCEPTED")
+        self.assertNotIn(("start", timer), self.manager.calls)
+        self.assertNotIn(("stop", timer), self.manager.calls)
+
+    def test_damaged_backup_cannot_be_confirmed(self):
+        request = self.publish()
+        result = self.execute(request)
+        self.assertEqual(result["outcome"], "INSPECTION_REQUIRED")
+        (self.ops / result["id"] / "state.db").write_bytes(b"damaged")
+        with self.assertRaisesRegex(deploy.Refused, "damaged"):
+            self.observe(request)
+        self.assertEqual(nightly.read_status(self.install, request), result)
+
+    def test_refusal_after_closing_admission_preserves_arriving_job(self):
+        request = self.publish()
+        real = self.manager.stop
+
+        def stop(unit):
+            real(unit)
+            if unit == self.install["controller_unit"]:
+                with closing(sqlite3.connect(self.db)) as db, db:
+                    db.execute("INSERT INTO provider_jobs VALUES ('fixture','queued')")
+
+        with patch.object(self.manager, "stop", side_effect=stop):
+            self.execute(request)
+        self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
+        self.assertNotIn(("stop", "worker.service"), self.manager.calls)
+        self.assertEqual(len(deploy._busy(self.install)), 1)
+
+    def test_incomplete_monitor_cannot_be_confirmed(self):
+        request = self.publish()
+        self.ops_adapter.monitor_good = False
+        result = self.execute(request)
+        self.assertEqual(result["outcome"], "INSPECTION_REQUIRED")
+        self.assertEqual(self.observe(request), result)
+        last = deploy.last_window(self.install)
+        assert last is not None
+        self.assertEqual(last["state"], "CORE_HEALTHY_MONITOR_INCOMPLETE")
+
+    def test_expiry_during_forward_work_reserves_time_to_restore(self):
+        request = self.publish()
+        real = self.manager.stop
+
+        def expired(unit):
+            real(unit)
+            self.clock = 181
+
+        with patch.object(self.manager, "stop", side_effect=expired):
+            self.execute(request)
+        self.assertTrue(self.budget.recovering)
+        self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
+        self.assertEqual(self.manager.states[self.install["monitor_timer"]], "active")
+        self.assertNotIn(("stop", "worker.service"), self.manager.calls)
+
+    def test_hard_loss_after_stop_requires_explicit_recovery(self):
+        request = self.publish()
+        real = self.manager.stop
+
+        def interrupted(unit):
+            real(unit)
+            if unit == "controller.service":
+                raise ProcessLost
+
+        with (
+            patch.object(self.manager, "stop", side_effect=interrupted),
+            self.assertRaises(ProcessLost),
+        ):
+            self.execute(request)
+        calls = list(self.manager.calls)
+        self.assertEqual(self.execute(request)["outcome"], "INSPECTION_REQUIRED")
+        self.assertEqual(self.observe(request)["outcome"], "INSPECTION_REQUIRED")
+        self.assertEqual(self.manager.calls, calls)
+        fresh = SimulatedMaintenance(self.combined_runner, self.manager)
+        nightly.recover(self.install, request, self.budget, fresh)
+        self.ops_adapter = fresh
+        self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
+        self.assertNotIn(("stop", "worker.service"), self.manager.calls)
+
+    def test_hard_loss_after_switch_can_restore_files_and_preserve_new_database_rows(self):
+        request = self.publish()
+        real = self.manager.reload
+
+        def interrupted():
+            real()
+            with closing(sqlite3.connect(self.db)) as db, db:
+                db.execute("CREATE TABLE retained (message TEXT)")
+                db.execute("INSERT INTO retained VALUES ('retained')")
+            raise ProcessLost
+
+        with (
+            patch.object(self.manager, "reload", side_effect=interrupted),
+            self.assertRaises(ProcessLost),
+        ):
+            self.execute(request)
+        self.assertEqual(self.execute(request)["outcome"], "INSPECTION_REQUIRED")
+        fresh = SimulatedMaintenance(self.combined_runner, self.manager)
+        nightly.recover(self.install, request, self.budget, fresh)
+        self.ops_adapter = fresh
+        self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT message FROM retained").fetchone(), ("retained",))
+
+    def test_readonly_status_reports_lock_contention(self):
+        request = self.publish()
+        with deploy._lock(self.install):
+            self.assertEqual(
+                nightly.inspect_status(self.install, request)["outcome"], "INSPECTION_REQUIRED"
+            )
+        self.assertEqual(nightly.inspect_status(self.install, request)["outcome"], "REFUSED")
+
+
+if __name__ == "__main__":
+    unittest.main()

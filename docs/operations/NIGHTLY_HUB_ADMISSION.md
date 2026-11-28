@@ -67,3 +67,53 @@ confirmed outcome and pin the verified in-window manifest and SQLite snapshot
 for readback after convergence. Exercise interruptions, refusal on drift,
 confirmed rollback with retained state, and lost output on the isolated stand
 before installing a scheduler.
+
+## One backup run
+
+Use `scripts/hub_deploy_nightly.py` with the Python environment of the reviewed
+executor. Run the executor outside every unit in the restart set. The archive
+runner chooses the prepared plan and records its own run ID and start time.
+After the terminal backup receipt is published, pass the same arguments to
+each operation:
+
+```sh
+python -I -B scripts/hub_deploy_nightly.py ACTION \
+  --installation /home/example/private/installation.json \
+  --plan /home/example/private/ops/plan-example \
+  --plan-sha256 PLAN_SHA256 --ticket-sha256 TICKET_SHA256 \
+  --runs-dir /home/example/private/archive-runs \
+  --run-id 20261128T021505Z-12345678 --run-started-at 1795832105
+```
+
+- `execute` also takes `--deadline` (Unix seconds) and `--recovery-reserve`
+  (seconds). Forward service and file effects stop at the deadline minus the
+  reserve. The same lock remains held during recovery. The budget must cover
+  the measured installation topology and a rollback. When the restart set
+  includes Hermes Gateway, pass the canonical `--gateway-home` used by that
+  Gateway. The executor verifies the Gateway's peer and pending work through
+  its local read-only control protocol and journals.
+- `observe` runs in a separate process. It verifies the terminal journal,
+  configured service inputs, component revisions, native socket custody,
+  monitor and timer policy. For a successful switch it pins the original
+  manifest and the SQLite snapshot from that window. It writes the confirmed
+  result atomically in that window. It can be repeated if the executor's
+  output was lost.
+- `status` reads the saved observation and reports contention or a window
+  awaiting inspection. A saved result describes its original window. Before
+  re-pinning use the archive owner's passive check of current installed inputs.
+- `recover` is an explicit operation on the newest interrupted window. Give
+  it a fresh `--deadline` and the original `--gateway-home` if applicable. It
+  rechecks custody and the saved inventory, restores the previous release and
+  keeps live SQLite writes. Invoke `observe` again after recovery.
+
+Each operation emits one JSON result. Exit `0` means `ACCEPTED`, `1` means
+`ROLLED_BACK`, `2` means `INSPECTION_REQUIRED`, and `3` means `REFUSED`. A
+fresh execution with a published window requires observation. A repeated
+execution of the same run returns the recorded status without starting a new
+window. Unknown results, failed observation and rollback pause scheduled
+changes. Keep the window and both sets of pinned artifacts.
+
+Exercise the exact executor and a compatible Base-produced receipt on the
+isolated stand before enabling a timer. Measure the forward and recovery
+budgets there. The archive runner owns timer activation and downstream
+re-pinning.
