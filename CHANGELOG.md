@@ -5,6 +5,14 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.37] - 2026-11-29
+
+- Prepare and verify a same-schema nightly deployment against the exact Hub
+  inputs archived by the current backup run (ADR 0117).
+- Run the release switch in a maintenance window with time reserved for recovery.
+  An independent observer verifies the result and pins the release manifest and
+  SQLite snapshot. Rollback keeps live SQLite writes. State schema 61 is unchanged.
+
 ## [0.11.36] - 2026-11-27
 
 - Restore Telegram decision buttons for eligible interrupted Claude turns by
