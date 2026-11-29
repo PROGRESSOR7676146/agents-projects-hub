@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 from hermes_codex_router import artifact_capabilities, migrations
 from hermes_codex_router.cli import main
 from hermes_codex_router.hub_config import AcceptanceActor, HubTelegramBot
+from hermes_codex_router.schema_compatibility import TARGET_SCHEMA_VERSION
 from hermes_codex_router.state import HubState, StateError
 from hermes_codex_router.task_notice_sender import deliver_task_notice
 from tests.hub_service_harness import CHAT_ID, CODEX, OWNER_ID, THREAD_ID, HubHarness
@@ -352,9 +353,11 @@ class Schema56SafeRollbackTests(unittest.TestCase):
 
         result = migrations.migrate_database(legacy)
 
-        self.assertEqual((result.previous_version, result.current_version), (55, 61))
+        self.assertEqual(
+            (result.previous_version, result.current_version), (55, TARGET_SCHEMA_VERSION)
+        )
         with closing(HubState.open_existing(legacy)) as reopened:
-            self.assertEqual(reopened.schema_version, 61)
+            self.assertEqual(reopened.schema_version, TARGET_SCHEMA_VERSION)
             self.assertEqual(
                 reopened.get_telegram_outbox(self.outbox.outbox_id).status,
                 "unknown",
@@ -364,12 +367,12 @@ class Schema56SafeRollbackTests(unittest.TestCase):
                 "outstanding",
             )
         with closing(HubState.open_existing(legacy)) as restarted:
-            self.assertEqual(restarted.schema_version, 61)
+            self.assertEqual(restarted.schema_version, TARGET_SCHEMA_VERSION)
 
-    def test_future_schema62_state_is_a_concrete_compatibility_blocker(self) -> None:
+    def test_future_schema_state_is_a_concrete_compatibility_blocker(self) -> None:
         """A result-inspection schema increment needs its own compatible rollback."""
         with self.state._connection:
-            self.state._connection.execute("PRAGMA user_version = 62")
+            self.state._connection.execute(f"PRAGMA user_version = {TARGET_SCHEMA_VERSION + 1}")
 
         with self.assertRaisesRegex(StateError, "state_schema_unsupported"):
             HubState.open_existing(self.hub.service.config.state_path)

@@ -83,6 +83,7 @@ from .model_selection import (
 )
 from .notice_copy import limit_notice, not_started_notice
 from .owner_decision_callback import OWNER_DECISION_PREFIXES, handle_owner_decision_callback
+from .private_turn_widget_controller import try_handle_private_widget_command
 from .project_editing import ProjectEditStore
 from .project_onboarding import ProjectOnboardingStore
 from .project_resolution import (
@@ -2725,6 +2726,10 @@ class ProjectHubService:
         if not self.config.is_authorized(message.sender_id, message.chat_id, message.thread_id):
             return False
         if (handled := try_handle_telegram_delivery_hold_command(self, message)) is not None:
+            return handled
+        if (
+            handled := try_handle_private_widget_command(self, message, update["message"])
+        ) is not None:
             return handled
         if (handled := try_handle_topic_panel_command(self, message)) is not None:
             return handled

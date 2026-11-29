@@ -35,6 +35,7 @@ def group_commands(config: HubConfig) -> tuple[tuple[str, str], ...]:
 
 DIRECT_HUB_COMMANDS: tuple[tuple[str, str], ...] = (
     ("start", "Open Hub controls"),
+    ("widget", "Карточка текущего хода"),
     ("projects", "List or create projects"),
     ("connect", "Connect a saved Codex session"),
     ("cancel", "Cancel the current Hub wizard"),

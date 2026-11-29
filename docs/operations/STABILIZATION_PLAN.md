@@ -138,6 +138,13 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 
 ## Live-acceptance backlog
 
+- Personal current-turn widget (REQ-UX-011). On an explicitly authorized installation, select a
+  registered project in the owner's private Hub chat, scroll away from its pinned card, then
+  finish a turn in the project topic. Check which caption the pinned banner actually displays,
+  tap back to the card and open the exact delivered message and files. Record client and version,
+  and check the unsupported-client caption separately. A server receipt proves the API operation;
+  only the client check establishes what the owner sees.
+
 - Claude CLI store (ADR 0113, v0.11.32): pending the migration deploy, the host update
   tool's nightly `claude-promote` call and the first promotion and rollback in
   the installed system. Offline tests and a real-CLI gate run cover the source.

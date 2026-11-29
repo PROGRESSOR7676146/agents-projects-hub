@@ -98,6 +98,8 @@ SITES = frozenset(
         "worker_claude_activity.retire",
         "outbox_sender.claude_activity",
         "outbox_sender.delivery_wait_notices",
+        "outbox_sender.private_widget",
+        "private_widget_sender.send",
         "topic_panel_sender.snapshot",
         "topic_panel_sender.send",
         "agent_letter_sender.send",

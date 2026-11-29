@@ -74,7 +74,7 @@ def press(
     }
 
 
-class TopicPanelControllerTests(unittest.TestCase):
+class HubPanelControllerCase(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -129,14 +129,16 @@ class TopicPanelControllerTests(unittest.TestCase):
         self.state = service.state
         self.db = service.state._connection
 
-    def panel(self) -> Any:
-        return self.db.execute("SELECT * FROM topic_panels").fetchone()
-
     def jobs(self) -> int:
         return int(self.db.execute("SELECT COUNT(*) FROM provider_jobs").fetchone()[0])
 
     def handle(self, update: dict[str, object]) -> bool:
         return cast(Any, self.service).handle_update(update)
+
+
+class TopicPanelControllerTests(HubPanelControllerCase):
+    def panel(self) -> Any:
+        return self.db.execute("SELECT * FROM topic_panels").fetchone()
 
     def created_panel(self) -> tuple[int, int]:
         self.assertTrue(self.handle(message_update(1, "/panel")))

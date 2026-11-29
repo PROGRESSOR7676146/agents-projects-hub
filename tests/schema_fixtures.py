@@ -139,6 +139,12 @@ def legacy_selection_columns(path: Path):
 
 def remove_delivery_receipts_schema(connection: sqlite3.Connection) -> None:
     """Remove only empty schema54 proof from fictional historical fixtures."""
+    for table in ("private_widget_operations", "private_turn_widgets"):
+        if connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone():
+            assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+            connection.execute(f"DROP TABLE {table}")
     remove_agent_letters_schema(connection)
     remove_topic_panels_schema(connection)
     remove_artifact_losses_schema(connection)
