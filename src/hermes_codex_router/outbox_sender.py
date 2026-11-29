@@ -19,10 +19,15 @@ from .delivery_retry import delivery_retry_delay
 from .diagnostic_log import survived
 from .final_delivery import FinalDeliveryResult, deliver_final_part
 from .hub_config import HubConfig
+from .private_turn_widget_sender import PrivateWidgetSender
 from .progress_delivery import ProgressDeliveryQueue
 from .progress_delivery_sender import deliver_progress
 from .project_onboarding import ProjectOnboardingStore
-from .project_resolution import ProjectResolutionError, resolve_project_context
+from .project_resolution import (
+    ProjectResolutionError,
+    resolve_project_context,
+    resolve_project_group,
+)
 from .session_connect import SessionConnectStore
 from .session_handoff import project_setting as project_handoff_setting
 from .state import HubState, StateError
@@ -177,6 +182,21 @@ class TelegramOutboxSender:
                 chat_registered=self._panel_chat_registered,
             )
             if config.topic_panel
+            else None
+        )
+        self.private_widgets = (
+            PrivateWidgetSender(
+                self.state,
+                cast(Any, self.telegram_bots["hub"]),
+                bot_id=config.hub_bot.telegram_user_id,
+                owner_ids=config.owner_user_ids,
+                agent_names=panel_agent_names(config.agents),
+                registered=self._widget_project_registered,
+                transport_success=self._record_transport_success,
+                transport_failure=self._record_transport_failure,
+                record_event=self._record_event,
+            )
+            if config.hub_bot is not None and config.hub_bot.telegram_user_id is not None
             else None
         )
         # Workers may read another configuration copy, so the Hub-config
@@ -440,9 +460,24 @@ class TelegramOutboxSender:
             return True  # Agent mail, after every mandatory delivery (ADR 0112).
         if self.panels is not None and self.panels.deliver_one(now=now):
             return True  # Low-priority status panel, after every mandatory delivery.
+        if self.private_widgets is not None:
+            try:
+                if self.private_widgets.deliver_one(now=now):
+                    return True
+            except Exception as error:
+                survived("outbox_sender.private_widget", error)
         # Final results and durable progress have priority over advisory chat actions.
         self._refresh_chat_actions()
         return False
+
+    def _widget_project_registered(self, chat_id: int, project_id: str) -> bool:
+        try:
+            return (
+                resolve_project_group(self.config, self.state, project_id=project_id).chat_id
+                == chat_id
+            )
+        except ProjectResolutionError:
+            return False
 
     def _panel_chat_registered(self, chat_id: int, project_id: str) -> bool:
         try:

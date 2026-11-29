@@ -80,6 +80,7 @@ def read_panel_snapshot(
     topic_id: int,
     now: datetime,
     agent_names: Mapping[str, str],
+    include_sibling_writer: bool = True,
 ) -> PanelSnapshot:
     """Project one topic; ``now`` must be timezone-aware."""
     if now.tzinfo is None:
@@ -150,7 +151,11 @@ def read_panel_snapshot(
         headline = "needs_owner"
     elif stop is not None:
         headline = "stop_requested"
-    elif blocker is not None and blocker.kind in ("local", "terminal"):
+    elif (
+        blocker is not None
+        and blocker.kind in ("local", "terminal")
+        and (include_sibling_writer or blocker.topic_id == topic_id)
+    ):
         headline = "local_writer"
     elif job is not None:
         headline = "executing" if job["status"] == "executing" else "preparing"

@@ -5,6 +5,10 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Select a project with `/widget` in the owner's private Hub chat to follow its current turn in
+  one pinned Telegram widget and open its result. Requires the external sender and numeric Hub
+  bot identity. State schema 62 adds widget bindings and delivery evidence.
+
 ## [0.11.37] - 2026-11-29
 
 - Prepare and verify a same-schema nightly deployment against the exact Hub

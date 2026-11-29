@@ -144,6 +144,19 @@ addressing (ADR 0111).
     existing sender-health rules.
   - The panel is group-visible: it MUST show only allowed status fields, never prompts, tool
     arguments, paths, raw errors or approval text.
+- **REQ-UX-011 (Implemented offline):** The configured owner MAY select one registered project
+  with `/widget <project_id>` in the central Hub bot's direct chat. With the external queue and
+  sender, Hub MUST maintain a single current read-only Telegram HTML widget for that selection.
+  A plain `/widget` lists eligible projects. `/widget off` stops updates.
+  - The card MUST show the most actionable topic's durable state and distinguish an unresolved
+    outcome, an approval wait and a saved answer awaiting delivery. A delivered result MAY include
+    a bounded prose excerpt from the receipted text and a count of receipted files. A single
+    Telegram link opens the matching request, result or topic. The source topic owns the history.
+  - Personal data goes in message-local state. The sender MUST bind the owner's private chat,
+    sending bot and registered project group, confirm creation before pinning, and update the
+    caption for clients that display it. Optional UI operations yield to mandatory deliveries.
+    An ambiguous Telegram effect MUST stop automatic replay. The widget grants no execution
+    or approval authority. See [ADR 0118](../decisions/0118-personal-turn-widget.md).
 - **REQ-UX-009 (Implemented for Hub-owned durable queue ingress):** Every supported material MUST
   reach the selected project's exact root/session/turn as verified content, or both provider input
   and visible result MUST explain its absence.
