@@ -129,9 +129,11 @@ class PrivateTurnWidgetStateTests(unittest.TestCase):
                 (candidate,) = self.store.due(self.now)
                 data = self.data("active")
                 create = self.store.begin(candidate, data, self.now)
+                assert create is not None
                 self.store.confirm(create, 40, self.now)
                 (candidate,) = self.store.due(self.now)
                 pin = self.store.begin(candidate, data, self.now)
+                assert pin is not None
                 self.assertEqual(pin.kind, "pin")
                 self.store.disable(owner)
                 if reason == "expired":
@@ -142,6 +144,7 @@ class PrivateTurnWidgetStateTests(unittest.TestCase):
                 self.store.select(owner, "example-a", -1001234567890, bot_id=10, now=self.now)
                 (candidate,) = self.store.due(self.now)
                 replacement = self.store.begin(candidate, data, self.now)
+                assert replacement is not None
                 self.assertEqual((replacement.kind, replacement.message_id), ("create", None))
                 self.store.fail(replacement, "send_unknown", self.now)
 
