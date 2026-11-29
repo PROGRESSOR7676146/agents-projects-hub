@@ -38,38 +38,58 @@ class PrivateWidgetSender:
         self._success = transport_success
         self._failure = transport_failure
         self._event = record_event
-        self._next_scan: datetime | None = None
+        self._next_scan = 0.0
+        self._deferred: dict[int, tuple[int, float]] = {}
 
     def deliver_one(self, *, now: datetime | None = None) -> bool:
         current = now if now is not None else datetime.now(timezone.utc)
-        if self._next_scan and self._next_scan > current:
+        tick = time.monotonic() if now is None else now.timestamp()
+        if self._next_scan > tick:
             return False
-        self._next_scan = current + timedelta(seconds=1)
+        self._next_scan = tick + 1
         for candidate in self.store.due(current):
             if (
                 candidate.owner_id not in self._owners
                 or candidate.bot_id != self._bot_id
                 or candidate.chat_id >= 0
-                or not self._registered(candidate.chat_id, candidate.project_id)
             ):
                 self.store.stop(candidate, "binding_removed", current)
                 continue
-            self._connection.execute("BEGIN")
+            deferred = self._deferred.get(candidate.owner_id)
+            if deferred and deferred[0] == candidate.generation and tick < deferred[1]:
+                continue
             try:
-                data = private_widget_data(
-                    self._connection,
-                    project_id=candidate.project_id,
-                    chat_id=candidate.chat_id,
-                    agent_names=self._agent_names,
-                    now=current,
-                )
-            finally:
-                self._connection.rollback()
+                data = self._snapshot(candidate.project_id, candidate.chat_id, current)
+            except Exception as error:
+                survived("private_widget_sender.snapshot", error)
+                self._deferred[candidate.owner_id] = (candidate.generation, tick + 60)
+                continue
+            if candidate.unchanged_data == data:
+                # Read again after a short interval. Restart can safely re-read.
+                self._deferred[candidate.owner_id] = (candidate.generation, tick + 10)
+                continue
+            if not self._registered(candidate.chat_id, candidate.project_id):
+                self.store.stop(candidate, "binding_removed", current)
+                self._event("warning", "private_widget_stopped", "binding_removed")
+                continue
             operation = self.store.begin(candidate, data, current)
             if operation is not None:
                 self._deliver(operation, current)
                 return True
         return False
+
+    def _snapshot(self, project_id: str, chat_id: int, current: datetime) -> str:
+        self._connection.execute("BEGIN")
+        try:
+            return private_widget_data(
+                self._connection,
+                project_id=project_id,
+                chat_id=chat_id,
+                agent_names=self._agent_names,
+                now=current,
+            )
+        finally:
+            self._connection.rollback()
 
     def _deliver(self, operation: WidgetOperation, now: datetime) -> None:
         started = time.monotonic()

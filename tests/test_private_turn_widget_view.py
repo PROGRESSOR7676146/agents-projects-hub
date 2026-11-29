@@ -139,6 +139,25 @@ class PrivateTurnWidgetViewTests(unittest.TestCase):
         self.assertEqual(before, self.db.total_changes)
         self.assertEqual(data, self.data(now=self.now + timedelta(minutes=2)))
 
+    def test_local_writer_link_points_to_the_session_owning_the_shared_root(self):
+        first = self.job(thread=7)
+        self.job(thread=8)
+        self.db.execute(
+            "UPDATE agent_sessions SET writer_mode='local' WHERE session_id=?", (first.session_id,)
+        )
+        card = json.loads(self.data())
+        self.assertEqual(card["status"], "Работа в локальном терминале")
+        self.assertEqual(card["url"], "https://t.me/c/1234567890/7")
+
+    def test_recent_final_receipt_wins_over_a_later_started_finished_topic(self):
+        first = self.job(thread=7)
+        self.job(thread=8, status="cancelled")
+        self.now += timedelta(minutes=20)
+        self.outbox(first)
+        card = json.loads(self.data())
+        self.assertEqual(card["label"], "Открыть результат")
+        self.assertEqual(card["url"], "https://t.me/c/1234567890/7/71")
+
     def test_uncertain_job_links_only_to_delivered_exact_decision_prompt(self):
         job = self.job(status="indeterminate")
         self.outbox(job, purpose="execution_notice", text="[[hub-uncertain:v1:aaaaaaaaaaaaaaaa]]")

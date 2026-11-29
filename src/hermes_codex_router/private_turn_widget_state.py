@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
+from .private_turn_widget_view import private_widget_caption
 from .state import HubState
 from .topic_panel_state import PANEL_SEND_LEASE_SECONDS, panel_time
 
 WidgetKind = Literal["create", "edit", "caption", "pin"]
-SCAN_SECONDS = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,11 +24,17 @@ class PrivateWidget:
     chat_id: int
     generation: int
     message_id: int | None
-    kind: WidgetKind
+
+
+@dataclass(frozen=True, slots=True)
+class WidgetCandidate(PrivateWidget):
+    # Set only when creation, caption and pin all have positive receipts.
+    unchanged_data: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class WidgetOperation(PrivateWidget):
+    kind: WidgetKind
     token: str
     data: str
 
@@ -55,7 +61,7 @@ def _kind(row: sqlite3.Row, data: str | None) -> WidgetKind | None:
     if confirmed is None:
         # The card belongs to the same DM but its selection has changed.
         return "edit"
-    if row["caption_digest"] != _digest(confirmed):
+    if row["caption_digest"] != _digest(private_widget_caption(confirmed)):
         return "caption"
     if not row["pinned"]:
         return "pin"
@@ -123,7 +129,7 @@ class PrivateWidgetStore:
                 (owner_id,),
             )
 
-    def due(self, now: datetime) -> tuple[PrivateWidget, ...]:
+    def due(self, now: datetime) -> tuple[WidgetCandidate, ...]:
         at = panel_time(now)
         expired = self.db.execute(
             "SELECT token FROM private_widget_operations WHERE state='sending' AND expires_at<=?",
@@ -132,18 +138,16 @@ class PrivateWidgetStore:
         for row in expired:
             with self._transaction():
                 self._failure(row["token"], "expired", now, retry_after=None)
-        rows = self.db.execute(
-            "SELECT w.* " + _DUE + " ORDER BY due_at,owner_id LIMIT 20", (at, at)
-        )
+        rows = self.db.execute("SELECT w.* " + _DUE + " ORDER BY due_at,owner_id", (at, at))
         return tuple(
-            PrivateWidget(
+            WidgetCandidate(
                 row["owner_id"],
                 row["bot_id"],
                 row["project_id"],
                 row["chat_id"],
                 row["generation"],
                 row["message_id"],
-                _kind(row, row["confirmed_data"]) or "edit",
+                row["confirmed_data"] if _kind(row, row["confirmed_data"]) is None else None,
             )
             for row in rows
         )
@@ -162,10 +166,6 @@ class PrivateWidgetStore:
                 return None
             kind = _kind(row, data)
             if kind is None:
-                self.db.execute(
-                    "UPDATE private_turn_widgets SET due_at=?,generation=generation+1 WHERE owner_id=?",
-                    (panel_time(now + timedelta(seconds=SCAN_SECONDS)), candidate.owner_id),
-                )
                 return None
             if kind == "caption":
                 data = row["confirmed_data"]
@@ -230,7 +230,9 @@ class PrivateWidgetStore:
                     saved["kind"],
                     op.data,
                     saved["kind"],
-                    saved["digest"],
+                    _digest(private_widget_caption(op.data))
+                    if op.kind in ("create", "caption")
+                    else None,
                     saved["kind"],
                     at,
                     saved["owner_id"],
@@ -274,8 +276,9 @@ class PrivateWidgetStore:
         # even after a project switch. Freeze that card until an owner re-opens.
         self.db.execute(
             """UPDATE private_turn_widgets SET stopped_reason=?,due_at=?,generation=generation+1
-               WHERE owner_id=? AND bot_id=? AND message_id IS ? AND stopped_reason IS NULL
-                 AND (generation=? OR ?='unknown')""",
+               WHERE owner_id=? AND bot_id=? AND message_id IS ?
+                 AND ((generation=? AND stopped_reason IS NULL) OR
+                      (? AND (stopped_reason IS NULL OR stopped_reason='disabled')))""",
             (
                 reason[:64] if retry_after is None else None,
                 retry_at,
@@ -283,7 +286,7 @@ class PrivateWidgetStore:
                 saved["bot_id"],
                 saved["target"],
                 saved["generation"],
-                state,
+                retry_after is None,
             ),
         )
         return True

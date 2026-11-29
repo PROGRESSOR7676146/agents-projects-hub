@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from unittest.mock import patch
 
 from hermes_codex_router.hub_config import HubTelegramBot
 from hermes_codex_router.private_turn_widget_state import PrivateWidgetStore
@@ -101,6 +102,21 @@ class PrivateWidgetSenderTests(unittest.TestCase):
             self.assertEqual((params["chat_id"], params["message_id"]), (42, 123))
         self.assertIn("Второй результат", self.bot.widget_calls[-1][1]["caption"])
         self.assertEqual(len(self.provider.sent), 2)
+
+    def test_unchanged_scans_do_not_resolve_git_roots_or_write_to_sqlite(self) -> None:
+        self.select()
+        for _ in range(3):
+            self.cycle()
+        widget = self.sender.private_widgets
+        assert widget is not None
+        before = self.sender.state._connection.total_changes
+        with patch.object(widget, "_registered", wraps=widget._registered) as registered:
+            for _ in range(3):
+                self.now += timedelta(minutes=2)
+                self.assertFalse(widget.deliver_one(now=self.now))
+            registered.assert_not_called()
+        self.assertEqual(self.sender.state._connection.total_changes, before)
+        self.assertEqual(len(self.bot.widget_calls), 2)
 
     def test_wrong_recipient_in_create_receipt_never_pins_or_replays(self) -> None:
         self.select()

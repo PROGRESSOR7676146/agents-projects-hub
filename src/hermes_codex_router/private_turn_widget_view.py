@@ -117,7 +117,11 @@ def _selected_topic(
            FROM topics t LEFT JOIN provider_jobs j ON j.job_id=(
                SELECT x.job_id FROM provider_jobs x WHERE x.topic_id=t.topic_id
                ORDER BY x.topic_sequence DESC LIMIT 1)
-           WHERE t.project_id=? AND t.chat_id=? ORDER BY j.created_at DESC,t.topic_id DESC""",
+           WHERE t.project_id=? AND t.chat_id=?
+           ORDER BY MAX(j.updated_at, COALESCE((
+               SELECT MAX(o.delivered_at) FROM telegram_outbox o WHERE o.job_id=j.job_id
+               AND o.purpose='provider_result' AND o.status='delivered'
+           ), j.updated_at)) DESC, j.created_at DESC, t.topic_id DESC""",
         (project_id, chat_id),
     )
     selected = None
@@ -126,7 +130,11 @@ def _selected_topic(
         if selected is not None and not topic["may_be_active"]:
             continue
         snapshot = read_panel_snapshot(
-            connection, topic_id=topic["topic_id"], agent_names=agent_names, now=now
+            connection,
+            topic_id=topic["topic_id"],
+            agent_names=agent_names,
+            now=now,
+            include_sibling_writer=False,
         )
         priority = _PRIORITY.index(
             "queued" if snapshot.headline == "idle" and snapshot.held else snapshot.headline

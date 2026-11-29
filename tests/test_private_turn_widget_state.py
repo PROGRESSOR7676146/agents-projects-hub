@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -24,7 +25,11 @@ class PrivateTurnWidgetStateTests(unittest.TestCase):
     def select(self, project="example-a", bot=10):
         self.store.select(1, project, -1001234567890, bot_id=bot, now=self.now)
 
-    def claim(self, kind, data='{"status":"active"}'):
+    def data(self, status, stamp=""):
+        return json.dumps({"project": "example", "status": status, "detail": "", "time": stamp})
+
+    def claim(self, kind, status="active", stamp=""):
+        data = self.data(status, stamp)
         (candidate,) = self.store.due(self.now)
         operation = self.store.begin(candidate, data, self.now)
         assert operation is not None
@@ -46,8 +51,8 @@ class PrivateTurnWidgetStateTests(unittest.TestCase):
         self.store.confirm(caption, 40, self.now)
         self.now += timedelta(seconds=20)
         (unchanged,) = self.store.due(self.now)
-        self.assertIsNone(self.store.begin(unchanged, "updated", self.now))
-        self.assertEqual(self.store.due(self.now), ())
+        self.assertIsNone(self.store.begin(unchanged, self.data("updated"), self.now))
+        self.assertEqual(unchanged.unchanged_data, self.data("updated"))
 
     def test_frequently_changing_activity_cannot_starve_pin_or_caption(self):
         self.select()
@@ -55,9 +60,9 @@ class PrivateTurnWidgetStateTests(unittest.TestCase):
         self.store.confirm(self.claim("pin", "event 2"), 40, self.now)
         self.store.confirm(self.claim("edit", "event 3"), 40, self.now)
         caption = self.claim("caption", "event 4")
-        self.assertEqual(caption.data, "event 3")
+        self.assertEqual(caption.data, self.data("event 3"))
         self.store.confirm(caption, 40, self.now)
-        self.assertEqual(self.claim("edit", "event 5").data, "event 5")
+        self.assertEqual(self.claim("edit", "event 5").data, self.data("event 5"))
 
     def test_confirmation_requires_valid_exact_id(self):
         self.select()
@@ -116,6 +121,37 @@ class PrivateTurnWidgetStateTests(unittest.TestCase):
             self.assertEqual(store.due(self.now), ())
         self.select()
         self.claim("create")
+
+    def test_disabled_card_with_failed_inflight_pin_is_never_reused(self):
+        for owner, reason in enumerate(("send_unknown", "expired", "api_400"), 1):
+            with self.subTest(reason=reason):
+                self.store.select(owner, "example-a", -1001234567890, bot_id=10, now=self.now)
+                (candidate,) = self.store.due(self.now)
+                data = self.data("active")
+                create = self.store.begin(candidate, data, self.now)
+                self.store.confirm(create, 40, self.now)
+                (candidate,) = self.store.due(self.now)
+                pin = self.store.begin(candidate, data, self.now)
+                self.assertEqual(pin.kind, "pin")
+                self.store.disable(owner)
+                if reason == "expired":
+                    self.now += timedelta(minutes=5)
+                else:
+                    self.store.fail(pin, reason, self.now)
+                self.assertEqual(self.store.due(self.now), ())
+                self.store.select(owner, "example-a", -1001234567890, bot_id=10, now=self.now)
+                (candidate,) = self.store.due(self.now)
+                replacement = self.store.begin(candidate, data, self.now)
+                self.assertEqual((replacement.kind, replacement.message_id), ("create", None))
+                self.store.fail(replacement, "send_unknown", self.now)
+
+    def test_time_only_edit_does_not_schedule_caption(self):
+        self.select()
+        self.store.confirm(self.claim("create"), 40, self.now)
+        self.store.confirm(self.claim("pin"), 40, self.now)
+        self.store.confirm(self.claim("edit", stamp="18:01"), 40, self.now)
+        (candidate,) = self.store.due(self.now)
+        self.assertIsNone(self.store.begin(candidate, self.data("active", "18:01"), self.now))
 
     def test_429_survives_switch_and_blocks_other_ui(self):
         self.select()
