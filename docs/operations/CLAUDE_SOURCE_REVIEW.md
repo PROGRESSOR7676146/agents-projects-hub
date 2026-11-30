@@ -34,7 +34,8 @@ applies to current and future reviews without per-PR authorization. Establish
 unavailability from passive route evidence or a failed actual review as
 described below. A negative verdict, review findings or an output-length limit
 do not establish unavailability. The reviewer must still be from a different
-family than the author. Argon and older model versions remain excluded.
+family than the author. This is the only automatic reviewer substitution.
+Argon and older model versions remain excluded.
 
 A PASS permits publication only after author verification of the findings and
 the usual exact-candidate gates. An unavailable reviewer, negative review,
@@ -85,10 +86,12 @@ A blocker that is still open stops the merge until the owner decides.
    synthetic availability prompt.
 
 For the Opus fallback, retain the evidence of unavailability and send the same
-public-source capsule to agy in a fresh read-only review session. Select
-`--model gemini-4-neon-high --effort high` explicitly. Record the actual route
-and the completed Gemini verdict against the exact revision. Apply the same
-round limits and author verification to its findings.
+public-source capsule to agy in a fresh read-only review session. Start in an
+empty review directory, supply the capsule as the only input, request no tool
+use, and bound the review time and response. Select
+`--model gemini-4-neon-high --effort high` explicitly. Record the Opus failure,
+actual fallback route, exact revision and completed Gemini verdict in the PR.
+Apply the same round limits and author verification to its findings.
 
 ## Evidence and author verification
 
