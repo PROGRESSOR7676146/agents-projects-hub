@@ -455,8 +455,9 @@ owner selects the reviewer by the author's active model: the newest **Opus/high*
 for Codex or other non-Claude authors, the newest **GPT Sol/high** for Claude
 authors and the newest **GPT Astra/high** for exceptionally important
 Claude-authored changes. The owning
-[source-review runbook](CLAUDE_SOURCE_REVIEW.md) defines exact routing and author
-verification. This supersedes all older paired-review and fallback next triggers
+[source-review runbook](CLAUDE_SOURCE_REVIEW.md) defines exact routing, the
+standing Gemini fallback when Opus is unavailable, and author verification.
+This supersedes all older paired-review and fallback next triggers
 in this chronology: do not invoke Argon for review. Never substitute another
 model version or use synthetic availability probes. Record the actual reviewer,
 candidate and verified findings/fixes in the PR. An unavailable or incomplete
