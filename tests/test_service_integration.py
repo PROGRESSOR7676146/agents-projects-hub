@@ -19,6 +19,7 @@ from hermes_codex_router.provider_catalog_cache import CatalogSnapshot
 from hermes_codex_router.service import ProjectHubService
 from hermes_codex_router.state import HubState
 from tests.git_fixtures import init_git_root
+from tests.hub_service_harness import ANTIGRAVITY, CODEX, HubHarness
 from tests.stop_fixtures import pending_stop
 
 
@@ -127,7 +128,9 @@ def update(
     }
 
 
-def callback(message_id: int, callback_id: str, data: str) -> dict[str, object]:
+def callback(
+    message_id: int, callback_id: str, data: str, *, thread_id: int = 77
+) -> dict[str, object]:
     return {
         "update_id": message_id,
         "callback_query": {
@@ -136,7 +139,7 @@ def callback(message_id: int, callback_id: str, data: str) -> dict[str, object]:
             "data": data,
             "message": {
                 "message_id": message_id,
-                "message_thread_id": 77,
+                "message_thread_id": thread_id,
                 "is_topic_message": True,
                 "chat": {"id": -1001234567890, "type": "supergroup", "title": "Private"},
             },
@@ -182,6 +185,48 @@ def persist_registry(path: Path, registry: ProjectRegistry) -> None:
 
 
 class ServiceIntegrationTests(unittest.TestCase):
+    def test_topic_menu_opens_its_active_providers_models_in_the_same_thread(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            harness = HubHarness(Path(directory), agents=(CODEX, ANTIGRAVITY))
+            self.addCleanup(harness.close)
+            service = harness.service
+            telegram = FakeTelegram()
+            service.telegram = cast(Any, telegram)
+            for thread, agent in ((77, CODEX), (78, ANTIGRAVITY)):
+                topic = service.state.observe_topic(
+                    project_id="example-project",
+                    chat_id=-1001234567890,
+                    thread_id=thread,
+                    title="Example",
+                )
+                service.state.activate_agent(
+                    topic.topic_id, agent.agent_id, agent.default_model, agent.default_effort
+                )
+            for thread, agent in ((77, CODEX), (78, ANTIGRAVITY)):
+                with self.subTest(thread=thread):
+                    self.assertTrue(
+                        service.handle_update(update(thread, "/menu", thread_id=thread))
+                    )
+                    buttons = callback_values(telegram.markups[-1])
+                    direct = next(button for button in buttons if button.startswith("provider:"))
+                    self.assertEqual(direct, "provider:" + agent.agent_id)
+                    self.assertIn("menu:model", buttons)
+                    self.assertNotIn("menu:return", buttons)
+                    self.assertNotIn("menu:local", buttons)
+                    self.assertTrue(
+                        service.handle_update(
+                            callback(thread + 10, f"cb-{thread}", direct, thread_id=thread)
+                        )
+                    )
+                    self.assertEqual(telegram.sent[-1][:2], (-1001234567890, thread))
+                    self.assertIn(agent.display_name, telegram.sent[-1][2])
+                    self.assertTrue(
+                        any(
+                            v.startswith(f"choose:{agent.agent_id}:")
+                            for v in callback_values(telegram.markups[-1])
+                        )
+                    )
+
     def test_model_command_cascades_provider_model_effort_before_applying(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -243,9 +288,6 @@ class ServiceIntegrationTests(unittest.TestCase):
                     "menu:status",
                     "menu:model",
                     "menu:accounts",
-                    "menu:new",
-                    "menu:local",
-                    "menu:return",
                 ],
             )
             self.assertTrue(value.handle_update(callback(101, "cb-menu-status", "menu:status")))

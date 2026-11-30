@@ -248,6 +248,38 @@ class ControllerCommandOrchestrator:
         )
         return TextCommandDecision(detail or "No provider accounts are configured.")
 
+    def control_menu(self, topic: TopicRecord) -> HtmlCommandDecision:
+        active = self.state.active_session(topic.topic_id)
+        heading = "Project controls"
+        active_agent_id = active.agent_id if active else None
+        agent = next(
+            (item for item in self.config.agents if item.agent_id == active_agent_id), None
+        )
+        values = [("Status", "menu:status")] if agent or active is None else []
+        if agent:
+            heading += f" · {html.escape(agent.display_name)}"
+            values.append((f"{agent.display_name} models", f"provider:{agent.agent_id}"))
+        values.extend([("Choose provider", "menu:model"), ("Accounts", "menu:accounts")])
+        if active and agent:
+            if active.writer_mode == "telegram":
+                values.append(("New session", "menu:new"))
+            managed_codex = active.agent_id == "codex" and (
+                self.config.codex_permission_profile is not None
+                or active.codex_permission_profile is not None
+            )
+            if self.native_transfer_refusal(active) is None:
+                if active.writer_mode == "local":
+                    values.append(("Return to Telegram", "menu:return"))
+                elif (
+                    active.writer_mode == "telegram"
+                    and active.provider_session_id
+                    and not managed_codex
+                ):
+                    values.append(("Open local CLI", "menu:local"))
+        return HtmlCommandDecision(
+            heading, self._inline_grid(bind_controls(self.state, topic.topic_id, values))
+        )
+
     def provider_menu(self, topic: TopicRecord) -> HtmlCommandDecision:
         active = self.state.active_session(topic.topic_id)
         values = []

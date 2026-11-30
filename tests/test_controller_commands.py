@@ -94,6 +94,26 @@ class ControllerCommandTests(unittest.TestCase):
         rows = cast(list[list[dict[str, str]]], decision.reply_markup["inline_keyboard"])
         return [button for row in rows for button in row]
 
+    def test_topic_menu_offers_only_the_applicable_writer_transfer(self) -> None:
+        session = self.state.activate_agent(self.topic.topic_id, "codex", "gpt-example", "high")
+        self.state.bind_provider_session(session.session_id, "fictional-thread", None)
+
+        def actions(config: HubConfig) -> set[str]:
+            menu = ControllerCommandOrchestrator(config, self.state).control_menu(self.topic)
+            return {button["callback_data"] for button in self._buttons(menu)}
+
+        self.assertIn("menu:local", actions(self.config))
+        self.assertNotIn("menu:return", actions(self.config))
+        self.assertNotIn(
+            "menu:local", actions(replace(self.config, codex_permission_profile="full"))
+        )
+        self.state.set_writer_mode(session.session_id, "local")
+        self.assertIn("menu:return", actions(self.config))
+        self.assertNotIn("menu:local", actions(self.config))
+        self.assertNotIn("menu:new", actions(self.config))
+        removed_agent = replace(self.config, agents=self.config.agents[1:])
+        self.assertEqual(actions(removed_agent), {"menu:model", "menu:accounts"})
+
     def test_empty_status_is_deterministic_and_has_no_sender_identity(self) -> None:
         decision = self.orchestrator.status(self.topic, RateLimits(None, None))
         self.assertIsInstance(decision, TextCommandDecision)
