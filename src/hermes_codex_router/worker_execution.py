@@ -588,7 +588,8 @@ def prepare_codex_worker_result(
     return PreparedWorkerResult(
         visible_response=add_answer_notices(visible_text, notices),
         telegram_html=format_telegram_response(
-            result=replace(result, text=add_answer_notices(result.text, notices)),
+            result=result,
+            notices=notices,
             agent=agent_name,
             model=model,
             effort=effort,
@@ -613,9 +614,7 @@ def prepare_external_worker_result(
 ) -> PreparedWorkerResult:
     """Render an accepted external-provider result without durable side effects."""
     visible_text = result.text.strip() if trim_visible_text else result.text
-    visible_response = add_answer_notices(
-        visible_text, prepared_materials.visible_notice + artifact_notice
-    )
+    notices = prepared_materials.visible_notice + artifact_notice
     details = {
         "Session": session_label,
         "Agent": agent_name,
@@ -628,8 +627,8 @@ def prepare_external_worker_result(
     if runtime == "claude":
         details.update(usage_footer_details(result.usage))
     return PreparedWorkerResult(
-        visible_response=visible_response,
-        telegram_html=format_agent_response(visible_response, details),
+        visible_response=add_answer_notices(visible_text, notices),
+        telegram_html=format_agent_response(visible_text, details, notices=notices),
         safe_metadata_json=usage_metadata_json(result.usage) if runtime == "claude" else None,
     )
 

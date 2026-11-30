@@ -24,6 +24,8 @@ from hermes_codex_router.models import Project, ProjectRegistry
 from hermes_codex_router.project_resolution import ResolvedProject
 from hermes_codex_router.provider_limits import ProviderLimit
 from hermes_codex_router.registry import ExecutionRootError
+from hermes_codex_router.reply_choices import split_choice_suffix
+from hermes_codex_router.session_handoff import split_handoff_suffix
 from hermes_codex_router.state import ProviderJobRecord, TopicRecord
 from hermes_codex_router.worker_execution import (
     ProviderSessionPreparationError,
@@ -477,6 +479,42 @@ class WorkerExecutionPhaseTests(unittest.TestCase):
             "\n\n⚠️ Not attached: unsafe one; unsafe two; unsafe three; and 1 more",
         )
 
+    def test_only_agent_answer_can_offer_buttons_when_worker_adds_notices(self) -> None:
+        incoming = PreparedIncomingMaterials("", (), (), None, ())
+        choices = "[[choices: Yes | No]]"
+        for answer, notice, expected in (
+            ("Choose.\n" + choices, "\n\nAttachment unavailable", ("Yes", "No")),
+            ("Done.", "\n\nAttachment unavailable\n" + choices, ()),
+            ("Done.", "\n\nAttachment unavailable\n[[handoff]]", ()),
+        ):
+            codex = prepare_codex_worker_result(
+                TurnResult(answer, None, None),
+                incoming,
+                agent_name="Codex",
+                model="example",
+                effort="high",
+                session_label="Example",
+                limits=RateLimits(None, None),
+                artifact_notice=notice,
+            )
+            external = prepare_external_worker_result(
+                ExternalTurnResult("opencode", answer, "session", "example"),
+                incoming,
+                agent_name="OpenCode",
+                runtime="opencode",
+                model="example",
+                effort="high",
+                session_label="Example",
+                artifact_notice=notice,
+            )
+            for prepared in (codex, external):
+                with self.subTest(answer=answer, notice=notice, result=prepared):
+                    visible, labels = split_choice_suffix(prepared.telegram_html)
+                    self.assertEqual(labels, expected)
+                    self.assertIn(notice.strip(), visible)
+                    self.assertIn(notice.strip(), prepared.visible_response)
+                    self.assertIsNone(split_handoff_suffix(visible)[1])
+
     def test_result_preparation_preserves_runtime_specific_visible_text(self) -> None:
         incoming = PreparedIncomingMaterials("", (), ("material notice",), None, ())
         codex_result = TurnResult("  Fictional Codex result  ", 1000, 200)
@@ -503,10 +541,10 @@ class WorkerExecutionPhaseTests(unittest.TestCase):
         )
         self.assertEqual(codex.telegram_html, "<b>codex</b>")
         formatted_result = codex_formatter.call_args.kwargs["result"]
+        self.assertIs(formatted_result, codex_result)
         self.assertEqual(
-            formatted_result.text,
-            "  Fictional Codex result  \n\n⚠️ Incoming material unavailable: "
-            "material notice\n\nARTIFACT NOTICE",
+            codex_formatter.call_args.kwargs["notices"],
+            incoming.visible_notice + "\n\nARTIFACT NOTICE",
         )
 
         external_result = ExternalTurnResult(
@@ -536,7 +574,7 @@ class WorkerExecutionPhaseTests(unittest.TestCase):
             "material notice\n\nARTIFACT NOTICE",
         )
         external_formatter.assert_called_once_with(
-            external.visible_response,
+            external_result.text.strip(),
             {
                 "Session": "Example Project · Fictional topic · OpenCode",
                 "Agent": "OpenCode",
@@ -546,6 +584,7 @@ class WorkerExecutionPhaseTests(unittest.TestCase):
                 "Context remaining": "unavailable",
                 "Usage windows": "unavailable",
             },
+            notices=incoming.visible_notice + "\n\nARTIFACT NOTICE",
         )
 
     def test_failure_classification_is_conservative_after_possible_invocation(self) -> None:
