@@ -101,12 +101,15 @@ def _compact_details(details: dict[str, str]) -> str:
     return "\n".join(part for part in (identity, *telemetry) if part)
 
 
-def format_agent_response(answer: str, details: dict[str, str]) -> str:
+def format_agent_response(answer: str, details: dict[str, str], *, notices: str = "") -> str:
     answer, choices = extract_reply_choices(answer or "")
     handoff = None if choices else extract_handoff(answer)
     if handoff is not None:
         answer = handoff[0]
-    visible = html.escape(answer or "The agent completed without a visible text response.")
+    # Only the provider answer can supply controls. Render Hub notices as ordinary text.
+    visible = html.escape(
+        (answer + notices) or "The agent completed without a visible text response."
+    )
     # Agent text never forms a Hub control part: "&#91;" still shows "[".
     visible = visible.replace("[[hub-", "&#91;[hub-")
     block = _compact_details(details)
@@ -147,6 +150,7 @@ def format_telegram_response(
     session_label: str,
     limits: RateLimits,
     timezone_name: str,
+    notices: str = "",
 ) -> str:
     timezone = ZoneInfo(timezone_name)
     details = {
@@ -166,6 +170,9 @@ def format_telegram_response(
         details[f"{label} remaining"] = _remaining_text(window)
         details[f"{label} reset"] = _reset_text(window, timezone)
     return format_agent_response(
-        result.text or "Codex completed the turn without a text response.",
+        result.text
+        if result.text or notices
+        else "Codex completed the turn without a text response.",
         details,
+        notices=notices,
     )
