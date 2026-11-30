@@ -117,7 +117,7 @@ from .routing import (
 )
 from .runtime_health import CONTROLLER_INSTANCE_ID
 from .session_connect import SessionConnectStore
-from .session_controls import bind_controls, validate_control
+from .session_controls import validate_control
 from .state import HubState, SessionRecord, StateError, TopicRecord
 from .state_errors import CodexPermissionSelectionChanged
 from .supervisor import CodexAppServerSupervisor
@@ -1686,24 +1686,6 @@ class ProjectHubService:
             ]
         }
 
-    @staticmethod
-    def _inline_grid(
-        values: list[tuple[str, str]], width: int = 2
-    ) -> dict[str, list[list[dict[str, str]]]]:
-        rows: list[list[dict[str, str]]] = []
-        for position in range(0, len(values), width):
-            rows.append(
-                [
-                    {
-                        "text": label,
-                        "callback_data": callback,
-                        **({"style": "success"} if label.startswith("✓ ") else {}),
-                    }
-                    for label, callback in values[position : position + width]
-                ]
-            )
-        return {"inline_keyboard": rows}
-
     def _command_orchestrator(self) -> ControllerCommandOrchestrator:
         orchestrator = getattr(self, "_controller_command_orchestrator", None)
         if orchestrator is None:
@@ -1759,29 +1741,6 @@ class ProjectHubService:
         self._render_command_decision(
             message,
             self._command_orchestrator().provider_menu(topic),
-        )
-
-    def _show_control_menu(self, message: TopicMessage) -> None:
-        topic = self.state.find_topic(message.chat_id, message.thread_id)
-        assert topic is not None
-        self.telegram.send_html(
-            message.chat_id,
-            message.thread_id,
-            "Project controls",
-            reply_markup=self._inline_grid(
-                bind_controls(
-                    self.state,
-                    topic.topic_id,
-                    [
-                        ("Status", "menu:status"),
-                        ("Model", "menu:model"),
-                        ("Accounts", "menu:accounts"),
-                        ("New", "menu:new"),
-                        ("Local", "menu:local"),
-                        ("Return", "menu:return"),
-                    ],
-                )
-            ),
         )
 
     def _show_model_menu(
@@ -3020,7 +2979,7 @@ class ProjectHubService:
             )
             return workflow.stage == "discovering"
         if command and command.name == "menu":
-            self._show_control_menu(message)
+            self._render_command_decision(message, self._command_orchestrator().control_menu(topic))
             return True
         if command and command.name == "status":
             self._show_status(message, topic)
