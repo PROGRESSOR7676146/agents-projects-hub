@@ -124,11 +124,14 @@ revision and highest proven level.
   a reviewer. Follow `docs/operations/CLAUDE_SOURCE_REVIEW.md` and record the
   findings in the pull request. Review is bounded: one round, then a second
   only for blockers. After that the owner decides on what is still open
-  (ADR 0086).
+  (ADR 0086). If the required Opus route is unavailable, use Gemini 4 Neon High
+  through agy for present and future reviews without asking again (owner,
+  2026-11-30). The reviewer must still be independent of the author. Record the
+  Opus unavailability and the actual Gemini verdict in the PR.
 - A Claude-led session consults GPT Astra on architectural and other important
   decisions before committing to them; the owner still decides.
-- Invoke independent source review directly through CPA HTTP, without a
-  provider CLI, following [the review runbook](docs/operations/CLAUDE_SOURCE_REVIEW.md).
+- Invoke the primary reviewers directly through CPA HTTP. Use agy for the
+  authorized Gemini fallback, following [the review runbook](docs/operations/CLAUDE_SOURCE_REVIEW.md).
   Resolve the exact provider/model route before inferring reviewer availability.
 - The owner delegates merging ready pull requests into `main` to the primary
   development agent within the authorized task scope; no per-PR confirmation
