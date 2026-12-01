@@ -1,7 +1,7 @@
 # Agents Projects Hub recovery capsule
 
 This source tree declares Hub `0.11.38` and targets state schema `62`. The published
-0.11.37 release uses schema 61. Bind the capsule by exact source revision. This is a bounded local
+0.11.38 release uses schema 61. Bind the capsule by exact source revision. This is a bounded local
 recovery guide, not authority to weaken policy, retry ambiguous work, expose
 private state, or perform a rollout.
 
