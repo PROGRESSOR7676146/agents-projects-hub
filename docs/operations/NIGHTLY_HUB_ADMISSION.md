@@ -87,10 +87,15 @@ python -I -B scripts/hub_deploy_nightly.py ACTION \
 
 - `execute` also takes `--deadline` (Unix seconds) and `--recovery-reserve`
   (seconds). Forward service and file effects stop at the deadline minus the
-  reserve. After stopping the monitor timer, the executor allows up to 60 seconds
-  within the forward budget for an in-flight monitor to finish. Before stopping
-  application services it checks the timer, monitor and Hub work again. On timeout
-  it enters recovery with the application services untouched. The same lock remains held during recovery. The budget must cover
+  reserve. After stopping the monitor timer, the executor polls for an in-flight
+  monitor to finish. The polling limit is 60 seconds, evaluated between systemd
+  reads. The forward cutoff also bounds each read. Before stopping application
+  services, the executor checks the timer, monitor and Hub work again.
+  If polling times out, the application services are still running. Recovery
+  attempts to restore the timer's original state. If the monitor is still busy,
+  the window requires inspection. Once the monitor is idle, use explicit
+  recovery and independent observation as described below.
+  The same lock remains held during recovery. The budget must cover
   the measured installation topology and a rollback. When the restart set
   includes Hermes Gateway, pass the canonical `--gateway-home` used by that
   Gateway. The executor verifies the Gateway's peer and pending work through
