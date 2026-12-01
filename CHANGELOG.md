@@ -9,6 +9,14 @@ and releases use semantic versioning while the public API is still evolving.
   one pinned Telegram widget and open its result. Requires the external sender and numeric Hub
   bot identity. State schema 62 adds widget bindings and delivery evidence.
 
+## [0.11.39] - 2026-12-01
+
+- Schema-62 rollback artifact for 0.11.40. Same code as 0.11.38 plus the
+  additive schema-62 migration (private widget tables, no widget). New
+  document-loss declarations and receipt-bound spool cleanup are off in this
+  artifact; agent mail stays on. A 61 -> 62 deploy of 0.11.40 names this
+  release as its rollback. State schema 62.
+
 ## [0.11.38] - 2026-12-01
 
 - Stop the monitor timer and let an active monitor finish before stopping Hub

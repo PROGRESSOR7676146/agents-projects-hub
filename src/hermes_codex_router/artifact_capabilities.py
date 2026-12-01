@@ -17,7 +17,10 @@ RECEIPT_BOUND_ARTIFACT_CLEANUP = True
 # is the schema-60 rollback artifact for 0.11.29 and ships both flags off;
 # 0.11.29, the install target, ships both on.  0.11.30 is the schema-61
 # rollback artifact for 0.11.31 and ships them off with AGENT_MAIL; 0.11.31,
-# the install target, ships all three on.
+# the install target, ships all three on.  0.11.39 is the schema-62 rollback
+# artifact for 0.11.40: the accepted schema-61 code plus the schema-62
+# migration, without the widget, and ships both flags off with AGENT_MAIL on;
+# 0.11.40, the install target, ships all three on.
 EXPLICIT_ARTIFACT_LOSS_DECLARATION = True
 
 # ADR 0112: agent mail between configured topics. The schema-61 rollback
