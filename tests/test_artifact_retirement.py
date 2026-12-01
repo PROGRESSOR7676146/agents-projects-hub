@@ -14,6 +14,7 @@ from unittest.mock import patch
 from hermes_codex_router import artifact_capabilities, migrations
 from hermes_codex_router.artifacts import artifact_spool_root, remove_spooled_artifact
 from hermes_codex_router.observed_delivery import archive_recovery_notice
+from hermes_codex_router.schema_compatibility import TARGET_SCHEMA_VERSION
 from hermes_codex_router.state import HubState
 from tests import test_outbox_sender as fixtures
 from tests.schema_fixtures import project_historical_database
@@ -252,7 +253,9 @@ class ArtifactRetirementTests(unittest.TestCase):
             self.fixture.config.state_path, "artifact-legacy-prefix-schema57.db"
         )
         result = migrations.migrate_database(historical)
-        self.assertEqual((result.previous_version, result.current_version), (57, 61))
+        self.assertEqual(
+            (result.previous_version, result.current_version), (57, TARGET_SCHEMA_VERSION)
+        )
         with closing(sqlite3.connect(historical)) as database:
             self.assertEqual(self._retirements(database, outbox.outbox_id), [])
 
@@ -420,7 +423,9 @@ class ArtifactRetirementTests(unittest.TestCase):
 
         historical = self._project_schema57(self.fixture.config.state_path, "artifact-schema57.db")
         result = migrations.migrate_database(historical)
-        self.assertEqual((result.previous_version, result.current_version), (57, 61))
+        self.assertEqual(
+            (result.previous_version, result.current_version), (57, TARGET_SCHEMA_VERSION)
+        )
         with closing(sqlite3.connect(historical)) as database:
             self.assertEqual(len(self._retirements(database, exact_outbox)), 1)
             self.assertEqual(self._retirements(database, legacy_outbox), [])
@@ -453,7 +458,9 @@ class ArtifactRetirementTests(unittest.TestCase):
             database.execute(str(trigger[0]))
 
         result = migrations.migrate_database(historical)
-        self.assertEqual((result.previous_version, result.current_version), (57, 61))
+        self.assertEqual(
+            (result.previous_version, result.current_version), (57, TARGET_SCHEMA_VERSION)
+        )
         with closing(sqlite3.connect(historical)) as database:
             self.assertEqual(self._retirements(database, outbox_id), [])
 
