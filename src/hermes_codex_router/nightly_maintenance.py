@@ -26,6 +26,7 @@ from .hub_config import load_hub_config
 from .maintenance_window import MaintenanceWindow, Observation, Unit
 from .unix_listener_custody import process_identity, verify_listener
 
+_MONITOR_DRAIN_SECONDS = 60
 _GATEWAY = "hermes-gateway.service"
 _PROVISIONER = "agents-projects-hub-project-provisioner.service"
 _POLLER_PREFIX = "agents-projects-hub@"
@@ -354,6 +355,19 @@ class NightlyMaintenance:
             lambda: self._ready(name),
         )
 
+    def _wait_for_scheduled_monitor(self) -> None:
+        deadline = time.monotonic() + _MONITOR_DRAIN_SECONDS
+        while True:
+            self.deploy.need(
+                self._observe(self.timer) == "inactive", "monitor timer is not stopped"
+            )
+            if self._observe(self.monitor) == "inactive":
+                return
+            left = deadline - time.monotonic()
+            self.deploy.need(left > 0, "monitor did not become idle before timeout")
+            # The executor's sleep also enforces the forward cutoff and termination request.
+            self.sleep(min(1.0, left))
+
     def stop(self, window: Path, plan: dict[str, Any]) -> None:
         self._quiescent()
         self.deploy.need(self._native() == self.native, "native custody changed")
@@ -368,6 +382,8 @@ class NightlyMaintenance:
             current = {**self.cycle.initial, **self.timer_cycle.initial}
             self.deploy.need(current == self.initial, "service inventory changed")
         self.timer_cycle.stop(self.timer)
+        if not self.recovering:
+            self._wait_for_scheduled_monitor()
         for name in (*reversed(self.admissions), *reversed(self.consumers)):
             self.deploy.need(
                 self._observe(self.timer) == self._observe(self.monitor) == "inactive",
@@ -383,7 +399,11 @@ class NightlyMaintenance:
     def _monitor(self, window: Path) -> bool:
         try:
             before = self._properties(self.monitor, _MONITOR_PROPERTIES)
-            self.deploy.need(self._observe(self.monitor) == "inactive", "monitor not idle")
+            if self._observe(self.monitor) != "inactive":
+                self.deploy._journal(
+                    window, "nightly_monitor_incomplete", role=self.role, reason="monitor not idle"
+                )
+                return False
             not_before = time.monotonic_ns() // 1000
             self._effect(window, "monitor", lambda: self.manager.start(self.monitor))
             after = self._properties(self.monitor, _MONITOR_PROPERTIES)
