@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.38] - 2026-12-01
+
+- Stop the monitor timer and let an active monitor finish before stopping Hub
+  services for a nightly update. If work arrives or the wait reaches the
+  recovery reserve, leave application services running. State schema stays at 61.
+
 ## [0.11.37] - 2026-11-29
 
 - Prepare and verify a same-schema nightly deployment against the exact Hub
