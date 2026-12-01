@@ -5,9 +5,15 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.40] - 2026-12-01
+
 - Select a project with `/widget` in the owner's private Hub chat to follow its current turn in
   one pinned Telegram widget and open its result. Requires the external sender and numeric Hub
   bot identity. State schema 62 adds widget bindings and delivery evidence.
+- Open the topic provider's models from project controls.
+- Keep reply choices when the Hub appends attachment notices.
+- Let an in-flight scheduled monitor finish before nightly service stops (also in 0.11.38).
+- A 61 -> 62 deploy names 0.11.39 as its rollback release.
 
 ## [0.11.39] - 2026-12-01
 
