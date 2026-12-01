@@ -29,6 +29,7 @@ class SimulatedMaintenance(NightlyMaintenance):
         super().__init__(deploy, runner, lambda _: None, manager=manager)
         self.monitor_run = 0
         self.monitor_us = 0
+        self.scheduled_monitor_running = False
         self.monitor_good = True
         self.before_stop = lambda: None
 
@@ -73,6 +74,8 @@ class SimulatedMaintenance(NightlyMaintenance):
             "MainPID": "0" if state == "inactive" else "123",
             "ControlGroup": "",
         }
+        if name == self.monitor and self.scheduled_monitor_running:
+            data.update(ActiveState="activating", SubState="start", Job="123", MainPID="456")
         return {key: data[key] for key in keys}
 
 
@@ -241,6 +244,85 @@ class NightlyTests(admission_fixture.TicketFixture):
         self.assertEqual(result["outcome"], "ROLLED_BACK")
         self.assertEqual(result["git_sha"], self.old_sha)
         self.assertEqual(self.manager.calls.count(("start", self.install["controller_unit"])), 2)
+
+    def test_scheduled_monitor_finishes_before_any_service_stop(self):
+        request = self.publish()
+        self.ops_adapter.scheduled_monitor_running = True
+        calls_while_waiting = []
+
+        def finish_monitor(_):
+            calls_while_waiting.append(list(self.manager.calls))
+            self.ops_adapter.scheduled_monitor_running = False
+
+        self.ops_adapter.sleep = finish_monitor
+        self.execute(request)
+        self.assertEqual(calls_while_waiting, [[("stop", "monitor.timer")]])
+        self.assertEqual(self.observe(request)["outcome"], "ACCEPTED")
+
+    def test_work_arriving_while_monitor_drains_prevents_service_stop(self):
+        request = self.publish()
+        self.ops_adapter.scheduled_monitor_running = True
+
+        def admit_job(_):
+            with closing(sqlite3.connect(self.db)) as db, db:
+                db.execute("INSERT INTO provider_jobs VALUES ('fixture','queued')")
+            self.ops_adapter.scheduled_monitor_running = False
+
+        self.ops_adapter.sleep = admit_job
+        self.execute(request)
+        self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
+        self.assertNotIn(("stop", "controller.service"), self.manager.calls)
+        self.assertEqual(len(deploy._busy(self.install)), 1)
+
+    def test_monitor_wait_cannot_spend_recovery_reserve(self):
+        request = self.publish()
+        self.clock = self.budget.cutoff - 0.5
+        self.ops_adapter.scheduled_monitor_running = True
+        self.ops_adapter.sleep = self.budget.sleep
+        result = self.execute(request)
+        rows = deploy._journal_rows(self.ops / result["id"] / "journal.jsonl")
+        self.assertIn({"phase": "apply_failed", "error": "nightly execution budget expired"}, rows)
+        self.assertIn(
+            {
+                "phase": "nightly_monitor_incomplete",
+                "role": "old_runtime",
+                "reason": "monitor not idle",
+            },
+            rows,
+        )
+        self.assertEqual(
+            self.manager.calls, [("stop", "monitor.timer"), ("start", "monitor.timer")]
+        )
+        self.assertEqual(self.observe(request)["outcome"], "INSPECTION_REQUIRED")
+
+    def test_monitor_timeout_preserves_services_until_explicit_recovery(self):
+        request = self.publish()
+        self.ops_adapter.scheduled_monitor_running = True
+
+        def advance(seconds):
+            self.clock += seconds
+
+        self.ops_adapter.sleep = advance
+        with patch("hermes_codex_router.nightly_maintenance.time", wraps=time) as clock:
+            clock.monotonic.side_effect = lambda: self.clock
+            result = self.execute(request)
+        self.assertEqual(self.clock, 60)
+        self.assertEqual(self.observe(request)["outcome"], "INSPECTION_REQUIRED")
+        self.assertEqual(
+            self.manager.calls, [("stop", "monitor.timer"), ("start", "monitor.timer")]
+        )
+        rows = deploy._journal_rows(self.ops / result["id"] / "journal.jsonl")
+        self.assertIn(
+            {"phase": "apply_failed", "error": "monitor did not become idle before timeout"}, rows
+        )
+        self.assertNotIn("nightly_cutover", [row["phase"] for row in rows])
+        self.assertEqual(self.execute(request), result)
+        fresh = SimulatedMaintenance(self.combined_runner, self.manager)
+        nightly.recover(self.install, request, self.budget, fresh)
+        self.ops_adapter = fresh
+        verified = self.observe(request)
+        self.assertEqual((verified["outcome"], verified["git_sha"]), ("ROLLED_BACK", self.old_sha))
+        self.assertEqual(self.manager.calls.count(("stop", "monitor.timer")), 1)
 
     def test_inactive_timer_stays_inactive(self):
         request = self.publish()
