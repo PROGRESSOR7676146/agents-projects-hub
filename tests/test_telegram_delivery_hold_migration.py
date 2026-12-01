@@ -8,6 +8,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 from hermes_codex_router import migrations
+from hermes_codex_router.schema_compatibility import TARGET_SCHEMA_VERSION
 from hermes_codex_router.state import HubState
 from tests import test_outbox_sender as fixtures
 from tests.schema_fixtures import project_historical_database
@@ -74,7 +75,9 @@ class TelegramDeliveryHoldMigrationTests(unittest.TestCase):
             before = snapshot(old)
             old_objects = objects(old)
         result = migrations.migrate_database(self.path)
-        self.assertEqual((result.previous_version, result.current_version), (55, 61))
+        self.assertEqual(
+            (result.previous_version, result.current_version), (55, TARGET_SCHEMA_VERSION)
+        )
         assert result.backup_path is not None
         self.assertEqual(result.backup_path.stat().st_mode & 0o777, 0o600)
         with closing(sqlite3.connect(result.backup_path)) as backup:

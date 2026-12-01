@@ -34,6 +34,7 @@ from hermes_codex_router.database_backup import backup_database
 from hermes_codex_router.delivery_receipts import DeliveryReceipts
 from hermes_codex_router.observed_delivery import archive_recovery_notice
 from hermes_codex_router.schema_artifact_losses import ARTIFACT_LOSS_SCHEMA_OBJECTS
+from hermes_codex_router.schema_compatibility import TARGET_SCHEMA_VERSION
 from hermes_codex_router.state import HubState, StateError
 from tests.schema_fixtures import project_historical_database
 
@@ -1146,7 +1147,9 @@ class ArtifactLossTests(unittest.TestCase):
                 ).fetchone()
             )
         result = migrations.migrate_database(legacy, create_backup=False)
-        self.assertEqual((result.previous_version, result.current_version), (58, 61))
+        self.assertEqual(
+            (result.previous_version, result.current_version), (58, TARGET_SCHEMA_VERSION)
+        )
         with sqlite3.connect(legacy) as connection:
             self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
@@ -1276,7 +1279,7 @@ class ArtifactLossTests(unittest.TestCase):
 
         inventory = inspect_artifact_recovery_inventory(damaged, self.spool)
 
-        self.assertEqual(inventory.schema_version, 61)
+        self.assertEqual(inventory.schema_version, TARGET_SCHEMA_VERSION)
         self.assertFalse(inventory.ledger_valid)
         self.assertEqual(inventory.coverage, "incomplete")
         self.assertEqual(inventory.entries[0].availability, "unresolved_missing")
