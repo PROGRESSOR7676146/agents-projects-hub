@@ -96,11 +96,18 @@ def git_env(index: Path | None = None) -> dict[str, str]:
     return env
 
 
-def run_git(cwd: Path, *args: str, index: Path | None = None, timeout: float = 600) -> bytes:
+def run_git(
+    cwd: Path,
+    *args: str,
+    index: Path | None = None,
+    timeout: float = 600,
+    stdin: bytes | None = None,
+) -> bytes:
     """Raw stdout bytes: no newline translation, so any file name survives."""
     try:
         completed = subprocess.run(
             ("git", "-C", str(cwd), *args),
+            input=stdin,
             capture_output=True,
             env=git_env(index),
             timeout=timeout,
@@ -126,8 +133,12 @@ def git_ok(cwd: Path, *args: str) -> bool:
     return True
 
 
-def filters_configured(cwd: Path) -> bool:
-    """A clean filter rewrites file content before Git compares it."""
+def filtered_paths(cwd: Path) -> list[str]:
+    """Tracked files whose configured clean filter rewrites content before Git compares it.
+
+    A driver configured for everything (such as Git LFS) matters only for the
+    paths whose ``filter`` attribute names it.
+    """
     completed = subprocess.run(
         (
             "git",
@@ -145,7 +156,19 @@ def filters_configured(cwd: Path) -> bool:
     )
     if completed.returncode not in (0, 1):  # 1 means none configured
         raise PruneError(f"git config failed in {cwd}")
-    return bool(completed.stdout.strip())
+    drivers = {
+        line.removeprefix("filter.").rsplit(".", 1)[0]
+        for line in os.fsdecode(completed.stdout).splitlines()
+    }
+    if not drivers:
+        return []
+    tracked = run_git(cwd, "ls-files", "-z")
+    fields = run_git(cwd, "check-attr", "--stdin", "-z", "filter", stdin=tracked).split(b"\0")
+    return [
+        os.fsdecode(fields[i])
+        for i in range(0, len(fields) - 2, 3)
+        if os.fsdecode(fields[i + 2]) in drivers
+    ]
 
 
 def nul_paths(raw: bytes) -> list[str]:
@@ -289,8 +312,9 @@ class Snapshot:
 
 def snapshot(path: Path, admin: Path) -> Snapshot:
     head = git_text(path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-    if filters_configured(path):
-        raise Keep("clean or process filters can hide changes from diff; look by hand")
+    filtered = filtered_paths(path)
+    if filtered:
+        raise Keep(f"a clean filter applies to {filtered[0]} and can hide changes; look by hand")
     if any(
         item.startswith(b"160000 ") for item in run_git(path, "ls-files", "-s", "-z").split(b"\0")
     ):
