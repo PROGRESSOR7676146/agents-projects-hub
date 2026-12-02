@@ -447,6 +447,25 @@ def affected_test_modules(root: Path = ROOT) -> frozenset[str] | None:
     return frozenset(affected)
 
 
+def note_worktree_count() -> None:
+    """Print the upkeep note when linked worktrees pile up (ADR 0119); never fails."""
+    try:
+        subprocess.run(
+            (
+                sys.executable,
+                str(ROOT / "scripts" / "prune-worktrees.py"),
+                "warn",
+                "--repo",
+                str(ROOT),
+            ),
+            cwd=ROOT,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def check_release_lock() -> None:
     expected = ROOT / "requirements-release.lock"
     with tempfile.TemporaryDirectory(prefix="hub-release-lock-") as directory:
@@ -582,6 +601,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 run_test_modules(jobs=jobs, only=only)
 
             stages.append(("affected tests", affected_tests))
+            stages.append(("worktree count", note_worktree_count))
     else:
         stages.append(
             (

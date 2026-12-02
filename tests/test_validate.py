@@ -67,6 +67,9 @@ class ValidationTests(unittest.TestCase):
                 side_effect=lambda: calls.append("release-lock check"),
             ),
             patch.object(validator, "run_test_modules", side_effect=run_test_modules),
+            patch.object(
+                validator, "note_worktree_count", side_effect=lambda: calls.append("worktree note")
+            ),
             patch("sys.argv", ["validate.py", *args]),
             redirect_stdout(output),
             redirect_stderr(output),
@@ -85,6 +88,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(calls[0], "test environment preflight")
         self.assertIn(f"all test modules jobs={validator.default_test_jobs()}", calls)
+        self.assertNotIn("worktree note", calls)
 
     def test_short_profiles_do_not_add_unrelated_environment_tests(self) -> None:
         for profile in ("commit", "focused"):
@@ -297,6 +301,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("affected ['test_example'] jobs=2", calls)
         self.assertNotIn("all test modules jobs=2", calls)
+        self.assertEqual(calls[-1], "worktree note")
 
     def test_affected_modules_follow_the_change(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
