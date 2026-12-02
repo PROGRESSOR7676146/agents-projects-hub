@@ -19,12 +19,16 @@ REQUEST_REFUSAL_CODES = frozenset(
         "claude_identity_ambiguous",
         "claude_image_input_unverified",
         "claude_material_notice_unverified",
+        "claude_model_not_found",
+        "claude_model_unavailable",
         "claude_permission_host_unverified",
         "claude_resume_invalid",
         "claude_session_mode_changed",
         "claude_stream_input_unverified",
         "claude_session_local_busy",
         "external_session_identity_unsupported",
+        # The route refused one selected model; other models still work.
+        "model_unavailable",
     }
 )
 # The same worker refusing this many requests in a row without a success is

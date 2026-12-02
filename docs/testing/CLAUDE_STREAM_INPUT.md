@@ -91,6 +91,12 @@ then completed normally.
 
 The tests cover both orders of the refusal result and lifecycle record, foreign
 bindings, duplicate events, pending corrections, earlier work and missing proof.
+Any HTTP 4xx/5xx refusal bound to the submitted input settles the same way; its
+status and error type only select the notice. A reduced 429 "usage credits are
+required for this model" refusal, observed through a model route, becomes a
+model-choice notice. The proof that no work began is the lifecycle itself: one
+acknowledged input, `queued` and `started` only, and no activity other than the
+synthetic error record.
 The image note is accepted only immediately after an observed Read image result
 with matching tool identity and dimensions. It cannot acknowledge a submitted
 input or complete a turn. The fictional worker test also checks a single saved

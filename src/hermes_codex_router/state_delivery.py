@@ -24,7 +24,7 @@ from .session_handoff import (
     split_handoff_suffix,
 )
 from .session_handoff import fits as handoff_fits
-from .telegram_multipart import split_telegram_html
+from .telegram_multipart import TELEGRAM_HTML_LIMIT, split_telegram_html
 
 if TYPE_CHECKING:
     from .task_lifecycle import TaskLifecycleState
@@ -32,7 +32,9 @@ if TYPE_CHECKING:
 MAX_PROGRESS_ATTEMPTS = 20
 PROGRESS_INTERVAL_SECONDS = 120
 PROGRESS_LEASE_SECONDS = 120
-_MAX_PROGRESS_SOURCE_LENGTH = 600
+# A progress note is one Telegram message; a longer note is visibly cut.
+PROGRESS_CUT_NOTICE = "\n…(сообщение сокращено)"
+_PROGRESS_BOUNDARY_SEARCH = 300
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,13 +164,28 @@ class DeliveryStateFacade:
         return current.astimezone(timezone.utc)
 
     def _progress_html(self, text: str) -> str:
-        bounded = text.strip()[:_MAX_PROGRESS_SOURCE_LENGTH]
-        if not bounded:
+        source = text.strip()
+        if not source:
             raise self._state_error("progress delivery requires visible text")
-        rendered = escape(bounded)
-        if len(rendered) > 4096:
-            raise self._state_error("progress delivery exceeds Telegram limit")
-        return rendered
+        rendered = escape(source)
+        if len(rendered) <= TELEGRAM_HTML_LIMIT:
+            return rendered
+        # Cut the source, never an escaped entity, and prefer a word boundary.
+        budget = TELEGRAM_HTML_LIMIT - len(PROGRESS_CUT_NOTICE)
+        kept = used = 0
+        for character in source:
+            used += len(escape(character))
+            if used > budget:
+                break
+            kept += 1
+        prefix = source[:kept]
+        boundary = max(prefix.rfind(" "), prefix.rfind("\n"))
+        if boundary > kept - _PROGRESS_BOUNDARY_SEARCH:
+            prefix = prefix[:boundary]
+        prefix = prefix.rstrip()
+        if not prefix:
+            raise self._state_error("progress delivery requires visible text")
+        return escape(prefix) + PROGRESS_CUT_NOTICE
 
     @staticmethod
     def outbox_record(row: sqlite3.Row) -> TelegramOutboxRecord:

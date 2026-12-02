@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Mapping, MutableMapping
 from urllib.parse import urlsplit
 
-from .antigravity_model import model_arguments
+from .antigravity_model import model_arguments, route_refused_turn_model, turn_models
 from .claude_cli_capabilities import (
     ClaudeCliCapabilities,
     ClaudeCliCapabilityError,
@@ -1327,6 +1327,13 @@ class ExternalCliAdapter:
                     raise ProviderUnavailableError(
                         "unsupported_network_location",
                         "Antigravity is unavailable from the computer's current network location.",
+                    )
+                if route_refused_turn_model(
+                    f"{result.stderr}\n{result.stdout}"[:8000], turn_models(result.args, model)
+                ):
+                    raise ProviderUnavailableError(
+                        "model_unavailable",
+                        "The provider route does not serve the selected model.",
                     )
             raise ExternalRuntimeError(f"{self.runtime} failed safely: {detail}")
         values = _json_values(result.stdout)

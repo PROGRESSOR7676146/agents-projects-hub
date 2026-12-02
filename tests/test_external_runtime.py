@@ -1575,6 +1575,58 @@ class ExternalRuntimeTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "unsupported_network_location")
         self.assertNotIn("400", raised.exception.public_message)
 
+    def test_antigravity_route_refusing_the_turn_model_is_a_definite_refusal(self) -> None:
+        refusal = (
+            "error: agent executor error: generating and executing: Error 400, Message: "
+            '{"error":{"message":"unknown provider for model {named}",'
+            '"type":"invalid_request_error","code":"model_not_found","param":"model"}}, '
+            "Status: 400 Bad Request"
+        )
+
+        def failing(named: str) -> Callable[..., subprocess.CompletedProcess[str]]:
+            def run(argv: tuple[str, ...], **_: object) -> subprocess.CompletedProcess[str]:
+                return subprocess.CompletedProcess(argv, 1, "", refusal.replace("{named}", named))
+
+            return run
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for named, effort in (
+                ("example-model", None),
+                ("example-model", "high"),
+                ("example-model-high", "high"),
+            ):
+                with self.subTest(named=named, effort=effort):
+                    adapter = ExternalCliAdapter("antigravity", run=failing(named))
+                    with self.assertRaises(ProviderUnavailableError) as raised:
+                        adapter.run_turn(
+                            cwd=root, prompt="work", model="example-model", effort=effort
+                        )
+                    self.assertEqual(raised.exception.code, "model_unavailable")
+                    self.assertNotIn("400", raised.exception.public_message)
+            # Another model's refusal, or no selected model, proves nothing
+            # about this turn: the failure stays an ordinary uncertain one.
+            for named, model in (
+                ("other-model", "example-model"),
+                ("example-model-other", "example-model"),
+                ("example-model", None),
+            ):
+                with self.subTest(named=named, model=model):
+                    adapter = ExternalCliAdapter("antigravity", run=failing(named))
+                    with self.assertRaises(ExternalRuntimeError) as raised:
+                        adapter.run_turn(cwd=root, prompt="work", model=model)
+                    self.assertNotIsInstance(raised.exception, ProviderUnavailableError)
+            without_code = refusal.replace("model_not_found", "invalid_model")
+            adapter = ExternalCliAdapter(
+                "antigravity",
+                run=lambda argv, **_: subprocess.CompletedProcess(
+                    argv, 1, "", without_code.replace("{named}", "example-model")
+                ),
+            )
+            with self.assertRaises(ExternalRuntimeError) as raised:
+                adapter.run_turn(cwd=root, prompt="work", model="example-model")
+            self.assertNotIsInstance(raised.exception, ProviderUnavailableError)
+
     def test_opencode_limit_log_interrupts_cli_that_does_not_exit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

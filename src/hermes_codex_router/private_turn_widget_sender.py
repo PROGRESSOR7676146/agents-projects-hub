@@ -8,7 +8,12 @@ from datetime import datetime, timedelta, timezone
 
 from .diagnostic_log import survived
 from .private_turn_widget_state import PrivateWidgetStore, WidgetOperation
-from .private_turn_widget_view import WIDGET_HTML, private_widget_caption, private_widget_data
+from .private_turn_widget_view import (
+    WIDGET_HTML,
+    private_widget_caption,
+    private_widget_data,
+    private_widget_rejection_notice,
+)
 from .state import HubState
 from .telegram import TelegramError, has_native_not_sent_proof
 from .topic_panel_sender import PanelTelegram
@@ -111,9 +116,14 @@ class PrivateWidgetSender:
                 self.store.fail(operation, "not_sent", settled(), retry_after=60)
             else:
                 reason = f"api_{status}" if status and 400 <= status < 500 else "send_unknown"
-                self.store.fail(operation, reason, settled())
-                self._event("warning", "private_widget_stopped", f"{operation.kind}/{reason}")
+                stopped = self.store.fail(operation, reason, settled())
+                detail = f"{operation.kind}/{reason}"
+                if error.widget_not_allowed:
+                    detail += "/widget_not_allowed"
+                self._event("warning", "private_widget_stopped", detail)
                 if reason != "send_unknown":
+                    if stopped:
+                        self._notify_rejection(operation, error)
                     return
             self._failure(error)
         except Exception as error:
@@ -123,6 +133,21 @@ class PrivateWidgetSender:
         else:
             self.store.confirm(operation, message_id, settled())
             self._success()
+
+    def _notify_rejection(self, operation: WidgetOperation, error: TelegramError) -> None:
+        """Tell the owner once why the card stopped; never retried (advisory).
+
+        The proven rejection already stopped the card, so a lost or ambiguous
+        notice changes nothing and is not sent again.
+        """
+        try:
+            self._api.send_html(
+                operation.owner_id,
+                1,
+                private_widget_rejection_notice(error.status_code, error.widget_not_allowed),
+            )
+        except Exception as notice_error:
+            survived("private_widget_sender.rejection_notice", notice_error)
 
     def _send(self, operation: WidgetOperation) -> int:
         if operation.kind == "create":

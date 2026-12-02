@@ -38,6 +38,41 @@ def permission_denial(input_uuid: str) -> dict:
     )
 
 
+USAGE_CREDITS = (
+    "API Error: Request rejected (429) · Usage credits are required for this model. "
+    "(reset after 1s)"
+)
+
+
+def usage_credit_message(input_uuid: str) -> dict:
+    """The CLI's synthetic assistant record of a refused first request."""
+    return native_event(
+        "assistant",
+        parent_tool_use_id=None,
+        is_api_error_message=True,
+        api_error_status=429,
+        api_error_type="rate_limit_error",
+        error="rate_limit",
+        user_message_uuid=input_uuid,
+        user_message_uuids=[input_uuid],
+        message={"model": "<synthetic>", "content": [{"type": "text", "text": USAGE_CREDITS}]},
+    )
+
+
+def usage_credit_refusal(input_uuid: str) -> dict:
+    return native_event(
+        "result",
+        subtype="success",
+        is_error=True,
+        api_error_status=429,
+        api_error_type="rate_limit_error",
+        terminal_reason="api_error",
+        user_message_uuid=input_uuid,
+        user_message_uuids=[input_uuid],
+        result=USAGE_CREDITS,
+    )
+
+
 def image_events() -> tuple[dict, dict, dict]:
     tool = "toolu_example_read"
     read = native_event(
@@ -186,6 +221,62 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
                 self.assertNotIn("Example", failure.exception.public_message)
                 self.assertEqual(self.receipts, [self.identifier])
 
+    def test_any_bound_http_refusal_before_work_is_terminal(self) -> None:
+        cases = (
+            (429, "rate_limit_error", "rate_limit", USAGE_CREDITS, "claude_model_unavailable"),
+            (
+                429,
+                "rate_limit_error",
+                "rate_limit",
+                "Request rejected (429)",
+                "claude_rate_limited",
+            ),
+            (404, "not_found_error", "model_not_found", "Example", "claude_model_not_found"),
+            (529, "overloaded_error", "overloaded", "Example", "claude_provider_overloaded"),
+            (400, None, "invalid_request", "Example", "claude_provider_failure"),
+        )
+        for status, kind, error, text, code in cases:
+            for cancel_first in (True, False):
+                with self.subTest(status=status, code=code, cancel_first=cancel_first):
+                    self.setUp()
+                    self.begin()
+                    typed = {} if kind is None else {"api_error_type": kind}
+                    synthetic = usage_credit_message(self.identifier)
+                    synthetic.pop("api_error_type")
+                    synthetic.update(api_error_status=status, error=error, **typed)
+                    synthetic["message"]["content"][0]["text"] = text
+                    refusal = usage_credit_refusal(self.identifier)
+                    refusal.pop("api_error_type")
+                    refusal.update(api_error_status=status, result=text, **typed)
+                    self.feed(synthetic)
+                    ordered = [self.lifecycle("cancelled"), refusal]
+                    self.feed(*(ordered if cancel_first else reversed(ordered)))
+                    with self.assertRaises(ClaudeTerminalFailure) as failure:
+                        self.finish(returncode=1)
+                    self.assertEqual(failure.exception.code, code)
+                    self.assertNotIn("Usage credits", failure.exception.public_message)
+                    self.assertEqual(self.receipts, [self.identifier])
+
+    def test_model_refusal_copy_names_the_model_choice(self) -> None:
+        self.begin()
+        self.feed(usage_credit_message(self.identifier), usage_credit_refusal(self.identifier))
+        self.feed(self.lifecycle("cancelled"))
+        with self.assertRaises(ClaudeTerminalFailure) as failure:
+            self.finish(returncode=1)
+        self.assertIn("модель", failure.exception.public_message)
+        self.assertIn("/model", failure.exception.public_message)
+
+    def test_http_refusal_after_model_work_stays_unverified(self) -> None:
+        self.begin()
+        self.feed(image_events()[0])
+        with self.assertRaises(ClaudeStreamError):
+            self.feed(
+                usage_credit_message(self.identifier),
+                usage_credit_refusal(self.identifier),
+                self.lifecycle("cancelled"),
+            )
+            self.finish(returncode=1)
+
     def test_cancellation_requires_confirmed_single_input_and_exact_denial_without_work(
         self,
     ) -> None:
@@ -205,7 +296,7 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
             "earlier_work",
             "earlier_hook",
             "wrong_reason",
-            "non_permission_403",
+            "invalid_error_type",
             "pending_correction",
         ):
             with self.subTest(mismatch=mismatch):
@@ -245,8 +336,8 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
                     result["parent_tool_use_id"] = "toolu_foreign"
                 if mismatch == "wrong_reason":
                     result["terminal_reason"] = "interrupted"
-                if mismatch == "non_permission_403":
-                    result["api_error_type"] = "unknown"
+                if mismatch == "invalid_error_type":
+                    result["api_error_type"] = "Not an identifier"
                 if mismatch == "success":
                     result.update(is_error=False, api_error_status=None, result="Example success")
                 with self.assertRaises(ClaudeStreamError):
