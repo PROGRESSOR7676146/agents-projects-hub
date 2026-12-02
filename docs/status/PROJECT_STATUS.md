@@ -303,13 +303,14 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   prior bounded-summary return pending separate native-resume acceptance.
 - Private last-known-good provider catalogs with bounded callback keys. The
   deterministic monitor refreshes stale Codex, OpenCode, and Antigravity
-  catalogs every hour without invoking a model; failed discovery preserves
+  catalogs hourly while the Hub is in use and every 12 hours when idle, without
+  invoking a model; failed discovery waits for the same interval and preserves
   the last good snapshot and raises one edge-triggered warning. The monitor
   never executes an account helper; a Codex catalog cached from the retired
   multi-auth matrix is replaced by native `model/list` metadata on the next
   refresh.
 - Route-checked model menus (ADR 0120, source; installed acceptance pending).
-  With `catalog_route_environment`, each monitor cycle reads the loopback
+  With `catalog_route_environment`, each refresh interval reads the loopback
   route's model metadata and the Codex and Antigravity menus leave out models
   whose wire name it does not serve; AGY levels include `xhigh`; an Antigravity
   launch with a recently confirmed unserved model is refused before start; an

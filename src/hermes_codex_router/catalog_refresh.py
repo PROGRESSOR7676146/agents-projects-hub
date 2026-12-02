@@ -26,7 +26,7 @@ from .provider_catalog import (
     opencode_models,
     provider_source_version,
 )
-from .provider_catalog_cache import ProviderCatalogCache
+from .provider_catalog_cache import PROVIDER_SELECTED, ProviderCatalogCache
 from .served_models import ROUTE_RULES, read_served_models, record_route
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
@@ -92,10 +92,23 @@ def _replace_legacy_fallback(
         pass
 
 
+# Owner decision (2026-12-02): hourly while the Hub is in use, much rarer when idle.
+ACTIVE_REFRESH = DEFAULT_CATALOG_TTL
+IDLE_REFRESH = timedelta(hours=12)
+ACTIVITY_WINDOW = timedelta(hours=3)
+
+
+def refresh_interval(last_activity_at: datetime | None, now: datetime) -> timedelta:
+    """Hourly unless the last incoming message is older than the activity window."""
+    if last_activity_at is not None and now - last_activity_at > ACTIVITY_WINDOW:
+        return IDLE_REFRESH
+    return ACTIVE_REFRESH
+
+
 def check_routes(
-    config: HubConfig, cache: ProviderCatalogCache, *, now: datetime
+    config: HubConfig, cache: ProviderCatalogCache, *, now: datetime, max_age: timedelta
 ) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...], tuple[str, ...]]:
-    """Read each configured route once per cycle; metadata only, never inference."""
+    """Read each due route once (metadata only, never inference); judge from evidence."""
     reads: dict[Path, dict[str, frozenset[str]] | None] = {}
     hidden: dict[str, tuple[str, ...]] = {}
     failed: list[str] = []
@@ -117,23 +130,36 @@ def check_routes(
             pass  # Monitoring continues; the next cycle retries.
         if path is None:
             continue
-        if path not in reads:
+        if cache.route_due(agent.agent_id, max_age=max_age, now=now):
+            if path not in reads:
+                try:
+                    reads[path] = read_served_models(path)
+                except (ProviderCatalogError, OSError, ValueError):
+                    reads[path] = None
+            served = reads[path]
             try:
-                reads[path] = read_served_models(path)
+                if served is None:
+                    raise ProviderCatalogError("route model list is unavailable")
+                record_route(cache, agent, served, now=now)
             except (ProviderCatalogError, OSError, ValueError):
-                reads[path] = None
-        served = reads[path]
-        try:
-            if served is None:
-                raise ProviderCatalogError("route model list is unavailable")
-            outcome = record_route(cache, agent, served, now=now)
-        except (ProviderCatalogError, OSError, ValueError):
-            # Route unknown: the last good result and its age stay in place.
-            failed.append(agent.agent_id)
+                # Route unknown: the last good result and its age stay in place,
+                # and the next read waits for the same interval.
+                failed.append(agent.agent_id)
+                try:
+                    cache.mark_route_failure(agent.agent_id, observed_at=now)
+                except OSError:
+                    pass
+        # Judged from the last good evidence every cycle, so results do not flap.
+        snapshot = cache.load(agent.agent_id)
+        route = snapshot.route if snapshot is not None else None
+        if snapshot is None or route is None:
             continue
-        if outcome.snapshot is not None and outcome.snapshot.hidden:
-            hidden[agent.agent_id] = outcome.snapshot.hidden
-        if not outcome.default_served:
+        if snapshot.hidden:
+            hidden[agent.agent_id] = snapshot.hidden
+        if (
+            agent.default_model != PROVIDER_SELECTED
+            and route.wire_name(agent.default_model) not in route.served
+        ):
             default_unserved.append(agent.agent_id)
     return hidden, tuple(failed), tuple(default_unserved)
 
@@ -142,17 +168,21 @@ def refresh_provider_catalogs(
     config: HubConfig,
     *,
     now: datetime | None = None,
-    max_age: timedelta = DEFAULT_CATALOG_TTL,
+    max_age: timedelta | None = None,
+    last_activity_at: datetime | None = None,
     run: Run = subprocess.run,
 ) -> CatalogRefreshResult:
     """Refresh stale catalogs from deterministic provider CLIs.
 
     This belongs to the monitor plane, never to Telegram command handling. A
-    failed refresh preserves the last known-good snapshot.
+    failed refresh preserves the last known-good snapshot. Without an explicit
+    age, the interval follows Hub activity (`refresh_interval`).
     """
     observed_at = now or datetime.now(timezone.utc)
     if observed_at.tzinfo is None:
         observed_at = observed_at.replace(tzinfo=timezone.utc)
+    if max_age is None:
+        max_age = refresh_interval(last_activity_at, observed_at)
     cache = ProviderCatalogCache(config.state_path.with_name("provider-model-catalogs.json"))
     refreshed: list[str] = []
     failed: list[str] = []
@@ -176,8 +206,8 @@ def refresh_provider_catalogs(
                     )
                 elif (
                     before is not None
-                    and before.source_version == ROUTE_SOURCE
-                    and not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at)
+                    and (before.source_version == ROUTE_SOURCE or before.last_failure_at)
+                    and not cache.due(agent.agent_id, max_age=max_age, now=observed_at)
                 ):
                     continue
                 else:
@@ -204,8 +234,8 @@ def refresh_provider_catalogs(
             native_source = native_codex_catalog_source(config.codex_model_provider)
             if (
                 before is not None
-                and before.source_version == native_source
-                and not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at)
+                and (before.source_version == native_source or before.last_failure_at)
+                and not cache.due(agent.agent_id, max_age=max_age, now=observed_at)
             ):
                 continue
             previous = cache.load(agent.agent_id, include_hidden=True)
@@ -231,7 +261,7 @@ def refresh_provider_catalogs(
             continue
         before = cache.load(agent.agent_id, include_hidden=True)
         legacy = before is not None and before.source_version == LEGACY_FALLBACK
-        if not legacy and not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at):
+        if not legacy and not cache.due(agent.agent_id, max_age=max_age, now=observed_at):
             continue
         previous_ids = {item.model_id for item in before.models} if before else set()
         if agent.runtime == "opencode":
@@ -262,7 +292,9 @@ def refresh_provider_catalogs(
         if before is not None and new_ids:
             added[agent.agent_id] = new_ids
 
-    hidden, route_failed, default_unserved = check_routes(config, cache, now=observed_at)
+    hidden, route_failed, default_unserved = check_routes(
+        config, cache, now=observed_at, max_age=max_age
+    )
     # Report only additions the menu actually shows after this cycle's route check.
     for agent_id, new_ids in tuple(added.items()):
         visible = [model_id for model_id in new_ids if model_id not in hidden.get(agent_id, ())]

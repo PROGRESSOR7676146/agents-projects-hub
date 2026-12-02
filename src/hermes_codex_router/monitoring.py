@@ -246,6 +246,21 @@ def _codex_listener(config: HubConfig, checks: list[object]) -> tuple[str, bool,
     return state, has_fallback, not has_fallback or plane_server
 
 
+def _last_inbound_update(snapshot: dict[str, object]) -> datetime | None:
+    """When any Hub bot last accepted a Telegram update: the activity signal."""
+    offsets = snapshot.get("bot_offsets")
+    moments: list[datetime] = []
+    for row in offsets if isinstance(offsets, list) else []:
+        value = row.get("updated_at") if isinstance(row, dict) else None
+        try:
+            moment = datetime.fromisoformat(value) if isinstance(value, str) else None
+        except ValueError:
+            moment = None
+        if moment is not None:
+            moments.append(moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc))
+    return max(moments, default=None)
+
+
 def _catalog_alerts(
     config: HubConfig, refresh: CatalogRefreshResult
 ) -> tuple[OperationalAlert, ...]:
@@ -292,7 +307,9 @@ def _run_monitor_once(
     health.publish()
     try:
         snapshot = state.status_snapshot()
-        catalog_refresh = refresh_provider_catalogs(config)
+        catalog_refresh = refresh_provider_catalogs(
+            config, last_activity_at=_last_inbound_update(snapshot)
+        )
         hermes_health = _hermes_health(config)
         repairs: list[str] = []
         if repair and hermes_health is not None:

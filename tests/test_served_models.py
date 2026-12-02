@@ -280,7 +280,8 @@ class LaunchCheckTests(unittest.TestCase):
         self.assertFalse(unserved("gemini-3.8-flash", later))
         self.assertFalse(unserved("provider-selected", later))
         self.assertFalse(unserved("gemini-4-neon", later, "/home/example/other-route"))
-        self.assertFalse(unserved("gemini-4-neon", NOW + timedelta(hours=1)))
+        self.assertTrue(unserved("gemini-4-neon", NOW + timedelta(hours=1, minutes=30)))
+        self.assertFalse(unserved("gemini-4-neon", NOW + timedelta(hours=2)))
         self.assertFalse(unserved("gemini-4-neon", NOW - timedelta(minutes=1)))
 
     def test_adapter_refuses_an_unserved_model_before_launch(self) -> None:
@@ -364,16 +365,61 @@ class RefreshRouteTests(unittest.TestCase):
             self.assertEqual(result.default_unserved, ("codex",))
             self.assertEqual(result.route_failed, ())
 
-            with patch(
-                "hermes_codex_router.catalog_refresh.read_served_models",
-                side_effect=ProviderCatalogError("down"),
+            read_path = "hermes_codex_router.catalog_refresh.read_served_models"
+            # Within the interval nothing is read again, and the results hold.
+            with patch(read_path, side_effect=AssertionError("read twice")):
+                quiet = refresh_provider_catalogs(config, now=NOW + timedelta(minutes=5))
+            self.assertEqual(
+                (quiet.hidden, quiet.default_unserved, quiet.route_failed),
+                ({"antigravity": ("gemini-4-neon",)}, ("codex",), ()),
+            )
+
+            def failing(argv: tuple[str, ...], **_: object) -> subprocess.CompletedProcess[str]:
+                return subprocess.CompletedProcess(argv, 1, "", "down")
+
+            later = NOW + timedelta(hours=2)
+            with (
+                patch(read_path, side_effect=ProviderCatalogError("down")),
+                patch(
+                    "hermes_codex_router.catalog_refresh.native_codex_models",
+                    side_effect=OSError("no socket"),
+                ),
             ):
-                failed = refresh_provider_catalogs(config, now=NOW + timedelta(minutes=5))
+                failed = refresh_provider_catalogs(config, now=later, run=failing)
             self.assertEqual(failed.route_failed, ("antigravity", "codex"))
             snapshot = cache.load("antigravity")
             assert snapshot is not None and snapshot.route is not None
             self.assertEqual(snapshot.route.checked_at, NOW)
             self.assertEqual(snapshot.hidden, ("gemini-4-neon",))
+            # Neither the failed read nor the failed discovery is retried every cycle.
+            with (
+                patch(read_path, side_effect=AssertionError("route retried at once")),
+                patch(
+                    "hermes_codex_router.catalog_refresh.native_codex_models",
+                    side_effect=AssertionError("discovery retried at once"),
+                ),
+            ):
+                again = refresh_provider_catalogs(
+                    config, now=later + timedelta(minutes=5), run=failing
+                )
+            self.assertEqual((again.route_failed, again.failed), ((), ()))
+
+    def test_refresh_interval_follows_hub_activity(self) -> None:
+        from hermes_codex_router.catalog_refresh import refresh_interval
+        from hermes_codex_router.monitoring import _last_inbound_update
+
+        self.assertEqual(refresh_interval(None, NOW), timedelta(hours=1))
+        self.assertEqual(refresh_interval(NOW - timedelta(hours=2), NOW), timedelta(hours=1))
+        self.assertEqual(refresh_interval(NOW - timedelta(hours=4), NOW), timedelta(hours=12))
+        snapshot: dict[str, object] = {
+            "bot_offsets": [
+                {"agent_id": "hub", "updated_at": "2026-12-02T09:00:00+00:00"},
+                {"agent_id": "codex", "updated_at": "2026-12-02T11:30:00+00:00"},
+                {"agent_id": "broken", "updated_at": "yesterday"},
+            ]
+        }
+        self.assertEqual(_last_inbound_update(snapshot), NOW - timedelta(minutes=30))
+        self.assertIsNone(_last_inbound_update({}))
 
     def test_removed_route_setting_clears_the_filter(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

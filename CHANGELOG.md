@@ -10,8 +10,9 @@ and releases use semantic versioning while the public API is still evolving.
   when it serves them again, and new served models appear on their own. An Antigravity turn with
   a model the route does not serve is refused before start with a pointer to `/model`, and an
   unserved default model raises a warning. Antigravity `xhigh` is now a level, not a separate
-  model, and the stale built-in Antigravity model list is gone. Model lists are reread every hour
-  instead of every 12 hours, and a model the route starts serving is marked new in the selector.
+  model, and the stale built-in Antigravity model list is gone. Model lists and the route are
+  reread hourly while the Hub is in use and every 12 hours when idle (a failed read waits the same
+  interval), and a model the route starts serving is marked new in the selector.
 - When Claude's provider refuses the first request of a turn with any HTTP error, before any model
   output, the turn now fails with a short notice instead of an unknown outcome that paused the
   project. A model that needs usage credits or does not exist points to `/model`. A refusal
