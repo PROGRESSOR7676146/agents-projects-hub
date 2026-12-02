@@ -94,6 +94,9 @@ _ENTRIES = {
         "Hermes has pending Telegram updates", impact="diagnostic"
     ),
     "provider_catalog_stale": _runbook("A provider catalogue refresh failed"),
+    "provider_default_model_unserved": _runbook(
+        "A provider's default model is not served by its route"
+    ),
     "dispatch_stuck": _runbook(
         "A dispatch has exceeded its expected interval", _AUDIT, _INSPECT, impact="blocking"
     ),

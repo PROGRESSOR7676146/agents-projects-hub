@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from .alerts import OperationalAlert, evaluate_operational_alerts
 from .approval_surface import assess_surface, read_snapshot, surface_alerts
-from .catalog_refresh import refresh_provider_catalogs
+from .catalog_refresh import CatalogRefreshResult, refresh_provider_catalogs
 from .diagnostic_log import survived
 from .diagnostics import run_doctor
 from .hermes_health import (
@@ -246,6 +246,36 @@ def _codex_listener(config: HubConfig, checks: list[object]) -> tuple[str, bool,
     return state, has_fallback, not has_fallback or plane_server
 
 
+def _catalog_alerts(
+    config: HubConfig, refresh: CatalogRefreshResult
+) -> tuple[OperationalAlert, ...]:
+    stale_catalogs = ProviderCatalogCache(
+        config.state_path.with_name("provider-model-catalogs.json")
+    ).stale_agents()
+    stale = tuple(
+        OperationalAlert(
+            f"catalog:{agent_id}:stale",
+            "provider_catalog_stale",
+            "warning",
+            "A configured provider model catalog is stale after a failed refresh; "
+            "the last known-good local catalog remains active.",
+        )
+        for agent_id in stale_catalogs
+    )
+    # ADR 0120: the configured default stays selectable but no longer works.
+    return stale + tuple(
+        OperationalAlert(
+            f"catalog:{agent_id}:default-unserved",
+            "provider_default_model_unserved",
+            "warning",
+            "A provider's configured default model is not served by its route; "
+            "work with that model will fail until the route serves it again or "
+            "the default is changed.",
+        )
+        for agent_id in refresh.default_unserved
+    )
+
+
 def _run_monitor_once(
     config: HubConfig,
     state: HubState,
@@ -366,19 +396,7 @@ def _run_monitor_once(
             approval_surface is None or not approval_surface["waiting"] or approval_surface["grace"]
         ):
             unobserved_keys += ("tlive:approval-surface",)
-        stale_catalogs = ProviderCatalogCache(
-            config.state_path.with_name("provider-model-catalogs.json")
-        ).stale_agents()
-        alerts += tuple(
-            OperationalAlert(
-                f"catalog:{agent_id}:stale",
-                "provider_catalog_stale",
-                "warning",
-                "A configured provider model catalog is stale after a failed refresh; "
-                "the last known-good local catalog remains active.",
-            )
-            for agent_id in stale_catalogs
-        )
+        alerts += _catalog_alerts(config, catalog_refresh)
         alerts = classify_alerts(alerts, runtime_health)
         incident_status = _project_incidents(journal, alerts, unobserved_keys=unobserved_keys)
         delivered: list[str] = []

@@ -276,6 +276,7 @@ class ExternalCliAdapter:
         claude_auth_route: str = "cpa",
         claude_token_by_project: Mapping[str, str] | None = None,
         claude_subscription_tokens: Mapping[str, str] | None = None,
+        model_unserved: Callable[[str], bool] | None = None,
         run: Run = subprocess.run,
     ) -> None:
         if runtime not in {"gemini", "antigravity", "opencode", "claude"}:
@@ -289,6 +290,9 @@ class ExternalCliAdapter:
         ):
             raise ExternalRuntimeError("unsupported Claude authentication route")
         self.runtime = runtime
+        # ADR 0120: a recent route check that excludes the model refuses the
+        # launch before start instead of leaving an unknown outcome.
+        self.model_unserved = model_unserved
         self.claude_auth_route = claude_auth_route
         self.claude_token_by_project = token_by_project
         self.claude_subscription_tokens = dict(claude_subscription_tokens or {})
@@ -397,6 +401,11 @@ class ExternalCliAdapter:
             ]
             if session_id:
                 argv.extend(("--conversation", session_id))
+            if model and self.model_unserved is not None and self.model_unserved(model):
+                raise ProviderUnavailableError(
+                    "external_model_unserved",
+                    "The selected model is not served by the provider route.",
+                )
             argv.extend(model_arguments(model, effort))
             return tuple(argv)
         if self.runtime == "claude":

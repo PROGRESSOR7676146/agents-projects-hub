@@ -92,7 +92,6 @@ from .project_resolution import (
     resolve_project_context,
 )
 from .provider_catalog import (
-    ANTIGRAVITY_FALLBACK,
     DEFAULT_CATALOG_TTL,
     ProviderCatalogError,
     ProviderModel,
@@ -1544,10 +1543,15 @@ class ProjectHubService:
             if cached is not None:
                 return cached
             if agent.runtime == "antigravity":
+                # Only the configured choice: a built-in model list goes stale (ADR 0120).
                 cache.store(
                     agent_id,
-                    ANTIGRAVITY_FALLBACK,
-                    source_version="built-in fallback",
+                    (
+                        ProviderModel(
+                            agent.default_model, agent.default_model, (agent.default_effort,)
+                        ),
+                    ),
+                    source_version="configured fallback",
                 )
                 cache.mark_failure(agent_id)
                 fallback = cache.load(agent_id)

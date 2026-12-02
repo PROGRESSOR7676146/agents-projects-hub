@@ -16,15 +16,16 @@ from .external_runtime import ExternalCliAdapter, ProviderLimitError
 from .hub_config import HubConfig
 from .metadata import format_agent_response
 from .provider_catalog import (
-    ANTIGRAVITY_FALLBACK,
     DEFAULT_CATALOG_TTL,
     ProviderCatalogError,
+    ProviderModel,
     antigravity_models,
     opencode_models,
 )
 from .provider_catalog_cache import CatalogSnapshot, ProviderCatalogCache
 from .registry import ExecutionRootError, load_registry, validate_execution_root
 from .routing import decide_targets, parse_command, parse_context_request
+from .served_models import launch_check
 from .state import HubState
 from .telegram import (
     TELEGRAM_HEALTH_FAILURE_THRESHOLD,
@@ -89,6 +90,7 @@ class ExternalAgentService:
             runtime_home=self.agent.runtime_home,
             claude_auth_route=self.agent.auth_route,
             claude_token_by_project=dict(self.agent.subscription_token_by_project),
+            model_unserved=launch_check(config.state_path, self.agent),
         )
         self.usernames = {
             candidate.agent_id: candidate.telegram_username for candidate in config.agents
@@ -203,10 +205,17 @@ class ExternalAgentService:
             if cached is not None:
                 return cached
             if self.agent.runtime == "antigravity":
+                # Only the configured choice: a built-in model list goes stale (ADR 0120).
                 return cache.store(
                     self.agent.agent_id,
-                    ANTIGRAVITY_FALLBACK,
-                    source_version="built-in fallback",
+                    (
+                        ProviderModel(
+                            self.agent.default_model,
+                            self.agent.default_model,
+                            (self.agent.default_effort,),
+                        ),
+                    ),
+                    source_version="configured fallback",
                 )
             raise ProviderCatalogError("provider model catalog is unavailable")
 

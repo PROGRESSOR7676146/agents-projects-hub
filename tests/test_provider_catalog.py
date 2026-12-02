@@ -56,14 +56,59 @@ claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)
             ),
         )
 
-    def test_fallback_includes_gemini_3_8_flash(self) -> None:
+    def test_groups_antigravity_xhigh_with_its_model(self) -> None:
+        output = """Fetching available models...
+gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)
+gemini-4-neon-low\tGemini 4 Neon (Low)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+"""
+        models = antigravity_models(
+            "/usr/bin/agy",
+            run=lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, output, ""),
+        )
+        self.assertEqual(
+            models,
+            (
+                ProviderModel("gemini-4-neon", "Gemini 4 Neon", ("high", "xhigh", "low")),
+                ProviderModel("gemini-pro-orchestrator", "Gemini Pro Orchestrator", ("default",)),
+            ),
+        )
+
+    def test_catalog_ttl_stays_twelve_hours(self) -> None:
         from datetime import timedelta
 
-        from hermes_codex_router.provider_catalog import ANTIGRAVITY_FALLBACK, DEFAULT_CATALOG_TTL
+        from hermes_codex_router.provider_catalog import DEFAULT_CATALOG_TTL
 
         self.assertEqual(DEFAULT_CATALOG_TTL, timedelta(hours=12))
-        model_ids = [m.model_id for m in ANTIGRAVITY_FALLBACK]
-        self.assertIn("gemini-3.8-flash", model_ids)
+
+
+class AntigravitySelectorTests(unittest.TestCase):
+    def test_wire_name_drops_only_a_known_level(self) -> None:
+        from hermes_codex_router.antigravity_model import split_selector, wire_model
+
+        self.assertEqual(wire_model("gemini-3.8-flash"), "gemini-3.8-flash")
+        self.assertEqual(wire_model("gemini-3.8-flash-high"), "gemini-3.8-flash")
+        self.assertEqual(wire_model("gemini-4-neon-xhigh"), "gemini-4-neon")
+        self.assertEqual(wire_model("gemini-3.1-pro"), "gemini-3.1-pro-preview")
+        self.assertEqual(wire_model("gemini-3.1-pro-low"), "gemini-3.1-pro-preview")
+        # An unknown trailing word is part of the name, not a level.
+        self.assertEqual(
+            split_selector("gemini-3.8-flash-tiered"), ("gemini-3.8-flash-tiered", None)
+        )
+        self.assertEqual(split_selector("high"), ("high", None))
+
+    def test_model_arguments_replace_any_known_level(self) -> None:
+        from hermes_codex_router.antigravity_model import model_arguments
+
+        self.assertEqual(model_arguments(None, "high"), ())
+        self.assertEqual(
+            model_arguments("gemini-3.8-flash", "high"), ("--model", "gemini-3.8-flash-high")
+        )
+        self.assertEqual(
+            model_arguments("gemini-4-neon-xhigh", "low"), ("--model", "gemini-4-neon-low")
+        )
+        self.assertEqual(model_arguments("gemini-4-neon", "default"), ("--model", "gemini-4-neon"))
 
 
 if __name__ == "__main__":

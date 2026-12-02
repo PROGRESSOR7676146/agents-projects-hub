@@ -308,6 +308,13 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   never executes an account helper; a Codex catalog cached from the retired
   multi-auth matrix is replaced by native `model/list` metadata on the next
   refresh.
+- Route-checked model menus (ADR 0120, source; installed acceptance pending).
+  With `catalog_route_environment`, each monitor cycle reads the loopback
+  route's model metadata and the Codex and Antigravity menus leave out models
+  whose wire name it does not serve; AGY levels include `xhigh`; an Antigravity
+  launch with a recently confirmed unserved model is refused before start; an
+  unserved default raises a warning. The `models check` baseline diff and the
+  explicit live check are planned.
 - Provider-supplied OpenCode reset telemetry. The isolated OpenCode worker watches only runtime-log bytes
   appended after its owned process starts, recognizes the provider's exact
   usage-limit/reset phrase even when the CLI omits HTTP status, terminates a CLI

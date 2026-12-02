@@ -28,6 +28,7 @@ class IngressHealthTests(unittest.TestCase):
             auth_route=None,
             subscription_token_by_project=(),
             telegram_username="fixture_bot",
+            catalog_route_environment=None,
         )
         config = cast(
             HubConfig,

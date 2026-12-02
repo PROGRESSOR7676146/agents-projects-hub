@@ -1,5 +1,17 @@
 # Next session: integrate stop fixes, then Claude developer workflow
 
+## Next: model menu update check (ADR 0120 layer C, 2026-12-02)
+
+Layer B (route-checked Codex and Antigravity menus, launch check) is in source.
+Next slice: `models check` rebuilds the menus, compares them with an explicitly
+accepted baseline (added, removed, no longer served, default or selected model
+affected) and exits nonzero on breakage. `--live` runs one minimal turn per
+offered model at its lowest level plus default and selected pairs, records
+results against a stack fingerprint and hides rejected models on that
+fingerprint; timeouts, limits and outages stay inconclusive. Live mode runs only
+on explicit invocation, never from a timer. For Claude, prefer the newest model
+per family that a live check has not rejected.
+
 ## Next: Telegram decision for uncertain Claude work (2026-11-17)
 
 Stabilization order agreed with the owner: (1) host-turn subagent fix —

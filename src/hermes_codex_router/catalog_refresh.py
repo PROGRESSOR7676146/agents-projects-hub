@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from pathlib import Path
 from typing import Callable
 
 from .claude_catalog import (
@@ -26,6 +27,7 @@ from .provider_catalog import (
     provider_source_version,
 )
 from .provider_catalog_cache import ProviderCatalogCache
+from .served_models import ROUTE_RULES, read_served_models, record_route
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -58,6 +60,43 @@ class CatalogRefreshResult:
     refreshed: tuple[str, ...]
     failed: tuple[str, ...]
     added: dict[str, tuple[str, ...]]
+    # Route checks (ADR 0120): menus hide what the route does not serve.
+    hidden: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    route_failed: tuple[str, ...] = ()
+    default_unserved: tuple[str, ...] = ()
+
+
+def check_routes(
+    config: HubConfig, cache: ProviderCatalogCache, *, now: datetime
+) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...], tuple[str, ...]]:
+    """Read each configured route once per cycle; metadata only, never inference."""
+    reads: dict[Path, dict[str, frozenset[str]] | None] = {}
+    hidden: dict[str, tuple[str, ...]] = {}
+    failed: list[str] = []
+    default_unserved: list[str] = []
+    for agent in config.agents:
+        path = agent.catalog_route_environment
+        if path is None or agent.managed_externally or agent.runtime not in ROUTE_RULES:
+            continue
+        if path not in reads:
+            try:
+                reads[path] = read_served_models(path)
+            except (ProviderCatalogError, OSError, ValueError):
+                reads[path] = None
+        served = reads[path]
+        try:
+            if served is None:
+                raise ProviderCatalogError("route model list is unavailable")
+            outcome = record_route(cache, agent, served, now=now)
+        except (ProviderCatalogError, OSError, ValueError):
+            # Route unknown: the last good result and its age stay in place.
+            failed.append(agent.agent_id)
+            continue
+        if outcome.snapshot is not None and outcome.snapshot.hidden:
+            hidden[agent.agent_id] = outcome.snapshot.hidden
+        if not outcome.default_served:
+            default_unserved.append(agent.agent_id)
+    return hidden, tuple(failed), tuple(default_unserved)
 
 
 def refresh_provider_catalogs(
@@ -180,4 +219,7 @@ def refresh_provider_catalogs(
         if before is not None and new_ids:
             added[agent.agent_id] = new_ids
 
-    return CatalogRefreshResult(tuple(refreshed), tuple(failed), added)
+    hidden, route_failed, default_unserved = check_routes(config, cache, now=observed_at)
+    return CatalogRefreshResult(
+        tuple(refreshed), tuple(failed), added, hidden, route_failed, default_unserved
+    )

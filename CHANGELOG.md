@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Codex and Antigravity model menus can follow what the loopback route actually serves
+  (`catalog_route_environment`, ADR 0120): models the route does not serve leave the menu, return
+  when it serves them again, and new served models appear on their own. An Antigravity turn with
+  a model the route does not serve is refused before start with a pointer to `/model`, and an
+  unserved default model raises a warning. Antigravity `xhigh` is now a level, not a separate
+  model, and the stale built-in Antigravity model list is gone.
 - When Claude's provider refuses the first request of a turn with any HTTP error, before any model
   output, the turn now fails with a short notice instead of an unknown outcome that paused the
   project. A model that needs usage credits or does not exist points to `/model`. A refusal

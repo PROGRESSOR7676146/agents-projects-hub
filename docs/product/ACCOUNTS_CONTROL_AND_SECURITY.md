@@ -66,6 +66,11 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   or loopback route model metadata, never inference, invalidate
   removed choices and retain a visibly selected obsolete choice without automatic reset; Codex
   discovery MUST use native metadata without threads, inference or account helpers.
+  - With a configured private loopback route (ADR 0120), Codex and Antigravity menus MUST leave
+    out discovered models whose wire name the route's model metadata does not serve, keep the
+    configured default selectable, warn when it is unserved, and treat a failed or implausible
+    read as unknown. An Antigravity launch whose model a recent successful read excludes MUST be
+    refused before start. Failed discovery MUST fall back only to the configured default.
 - **REQ-CMD-003 (Implemented):** Accounts MUST use only private configuration and saved/passive
   telemetry, with masked identities and honest unknowns. Codex account lists MUST be refused,
   OpenCode exact exhaustion/reset requires observed rejection, and unsafe, stale or mismatched

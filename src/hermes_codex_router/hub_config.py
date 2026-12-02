@@ -55,6 +55,9 @@ class AgentDefinition:
     # Subscription only: project_id -> environment variable naming that project's
     # fixed account token; other projects use CLAUDE_CODE_OAUTH_TOKEN.
     subscription_token_by_project: tuple[tuple[str, str], ...] = ()
+    # Codex/Antigravity: private loopback route file whose model list the menu
+    # is checked against (ADR 0120). Absent: the menu is not route-checked.
+    catalog_route_environment: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -707,6 +710,18 @@ def _parse_agent(
             raise HubConfigError(f"runtime_home for {agent_id} is not a directory")
         if runtime_home.stat().st_mode & 0o077:
             raise HubConfigError(f"runtime_home for {agent_id} must have mode 0700")
+    catalog_route_value = data.get("catalog_route_environment")
+    catalog_route_environment = None
+    if catalog_route_value is not None:
+        if runtime not in {"codex", "antigravity"}:
+            raise HubConfigError(
+                f"catalog_route_environment is supported only for Codex and Antigravity, "
+                f"not {agent_id}"
+            )
+        # Read on every check: a missing or unsafe file means "route unknown".
+        catalog_route_environment = _absolute_path(
+            catalog_route_value, f"catalog_route_environment for {agent_id}", must_exist=False
+        )
     service_unit = data.get("service_unit")
     if service_unit is not None and (
         not isinstance(service_unit, str) or not SERVICE_UNIT.fullmatch(service_unit)
@@ -728,6 +743,7 @@ def _parse_agent(
         model_catalog=model_catalog,
         auth_route=auth_route,
         subscription_token_by_project=tuple(sorted(token_map.items())),
+        catalog_route_environment=catalog_route_environment,
     )
 
 

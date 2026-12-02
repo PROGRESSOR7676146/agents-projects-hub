@@ -214,17 +214,20 @@ def route_claude_models(
     return tuple(models)
 
 
-def fetch_route_model_rows(route_environment: Path) -> list[object]:
-    """Read the loopback proxy's model list; metadata only, never inference."""
+def fetch_route_model_rows(route_environment: Path, *, anthropic: bool = True) -> list[object]:
+    """Read the loopback proxy's model list; metadata only, never inference.
+
+    The Anthropic form carries display names for Claude. Other providers use the
+    plain form, whose rows keep each provider's own model names (ADR 0120).
+    """
     from .claude_local import read_route_environment
 
     route = read_route_environment(route_environment)
+    headers = {"Authorization": "Bearer " + route["ANTHROPIC_AUTH_TOKEN"]}
+    if anthropic:
+        headers["anthropic-version"] = "2023-06-01"
     request = urllib.request.Request(
-        route["ANTHROPIC_BASE_URL"].rstrip("/") + "/v1/models",
-        headers={
-            "Authorization": "Bearer " + route["ANTHROPIC_AUTH_TOKEN"],
-            "anthropic-version": "2023-06-01",
-        },
+        route["ANTHROPIC_BASE_URL"].rstrip("/") + "/v1/models", headers=headers
     )
 
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
