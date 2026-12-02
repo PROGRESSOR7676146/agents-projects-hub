@@ -99,6 +99,7 @@ SITES = frozenset(
         "outbox_sender.claude_activity",
         "outbox_sender.delivery_wait_notices",
         "outbox_sender.private_widget",
+        "private_widget_sender.rejection_notice",
         "private_widget_sender.send",
         "private_widget_sender.snapshot",
         "topic_panel_sender.snapshot",

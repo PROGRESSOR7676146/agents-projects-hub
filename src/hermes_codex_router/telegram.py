@@ -65,6 +65,7 @@ class TelegramError(RuntimeError):
         retry_after: int | None = None,
         private_chat_unavailable: bool = False,
         message_not_modified: bool = False,
+        widget_not_allowed: bool = False,
     ) -> None:
         super().__init__(message)
         self.operation = operation if operation in self._OPERATIONS else "unknown"
@@ -84,6 +85,12 @@ class TelegramError(RuntimeError):
         # A proven edit rejection: the message already shows exactly this request.
         self.message_not_modified = (
             message_not_modified is True
+            and self.failure_class == "api_rejection"
+            and self.status_code == 400
+        )
+        # A proven refusal: Telegram does not let this bot send widgets.
+        self.widget_not_allowed = (
+            widget_not_allowed is True
             and self.failure_class == "api_rejection"
             and self.status_code == 400
         )
@@ -191,6 +198,15 @@ def _message_not_modified(document: object, status: int | None) -> bool:
     )
 
 
+def _widget_not_allowed(document: object, status: int | None) -> bool:
+    """Keep only a boolean from Telegram's exact widget refusal."""
+    return (
+        isinstance(document, dict)
+        and status == 400
+        and document.get("description") == "Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED"
+    )
+
+
 def _api_result(method: str, document: object) -> Any:
     if isinstance(document, dict) and document.get("ok") is True:
         return document.get("result")
@@ -203,6 +219,7 @@ def _api_result(method: str, document: object) -> Any:
         retry_after=_retry_after(document),
         private_chat_unavailable=_private_chat_unavailable(document, status),
         message_not_modified=_message_not_modified(document, status),
+        widget_not_allowed=_widget_not_allowed(document, status),
     )
 
 
@@ -214,6 +231,7 @@ def _transport_error(
     retry_after: int | None = None
     private_chat_unavailable = False
     message_not_modified = False
+    widget_not_allowed = False
     not_sent = (
         native_send_proof
         and isinstance(exc, urllib.error.URLError)
@@ -239,6 +257,9 @@ def _transport_error(
             document, status_code
         )
         message_not_modified = failure_class == "api_rejection" and _message_not_modified(
+            document, status_code
+        )
+        widget_not_allowed = failure_class == "api_rejection" and _widget_not_allowed(
             document, status_code
         )
     elif isinstance(exc, urllib.error.URLError):
@@ -270,6 +291,7 @@ def _transport_error(
         retry_after=retry_after,
         private_chat_unavailable=private_chat_unavailable,
         message_not_modified=message_not_modified,
+        widget_not_allowed=widget_not_allowed,
     )
 
 

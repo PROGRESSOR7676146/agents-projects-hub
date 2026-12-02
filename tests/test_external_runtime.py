@@ -1575,6 +1575,24 @@ class ExternalRuntimeTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "unsupported_network_location")
         self.assertNotIn("400", raised.exception.public_message)
 
+    def test_antigravity_model_refusal_after_launch_stays_uncertain(self) -> None:
+        # The route's refusal names the turn's model but not which request
+        # failed: AGY may have acted on an earlier answer. Only a check before
+        # launch could prove that no work began.
+        refusal = (
+            "error: agent executor error: generating and executing: Error 400, Message: "
+            '{"error":{"message":"unknown provider for model example-model",'
+            '"type":"invalid_request_error","code":"model_not_found","param":"model"}}'
+        )
+        adapter = ExternalCliAdapter(
+            "antigravity",
+            run=lambda argv, **_: subprocess.CompletedProcess(argv, 1, "", refusal),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ExternalRuntimeError) as raised:
+                adapter.run_turn(cwd=Path(directory), prompt="work", model="example-model")
+        self.assertNotIsInstance(raised.exception, ProviderUnavailableError)
+
     def test_opencode_limit_log_interrupts_cli_that_does_not_exit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

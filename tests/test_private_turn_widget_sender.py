@@ -145,3 +145,41 @@ class PrivateWidgetSenderTests(unittest.TestCase):
         self.fixture.config.registry_path.unlink()
         self.cycle()
         self.assertEqual(self.bot.widget_calls, [])
+
+    def events(self) -> list[str]:
+        rows = self.sender.state._connection.execute(
+            "SELECT detail FROM runtime_events WHERE code='private_widget_stopped'"
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def test_rejected_create_tells_the_owner_once_and_never_retries(self) -> None:
+        for blocked, expected, detail in (
+            (True, "не разрешает ботам", "create/api_400/widget_not_allowed"),
+            (False, "отклонил запрос (HTTP 400)", "create/api_400"),
+        ):
+            with self.subTest(blocked=blocked):
+                self.setUp()
+                self.select()
+                self.bot.error = TelegramError(
+                    "rejected",
+                    failure_class="api_rejection",
+                    status_code=400,
+                    widget_not_allowed=blocked,
+                )
+                for _ in range(5):
+                    self.cycle()
+                self.assertEqual([name for name, _ in self.bot.widget_calls], ["sendWidget"])
+                notices = [sent for sent in self.bot.sent if sent[0] == 42]
+                self.assertEqual(len(notices), 1, self.bot.sent)
+                self.assertIn(expected, notices[0][2])
+                self.assertIn("/widget", notices[0][2])
+                self.assertEqual(self.events(), [detail])
+
+    def test_notice_failure_is_not_retried_and_keeps_the_card_stopped(self) -> None:
+        self.select()
+        self.bot.error = TelegramError("rejected", failure_class="api_rejection", status_code=400)
+        self.bot.send_error = TelegramError("unknown", failure_class="network_timeout")
+        for _ in range(5):
+            self.cycle()
+        self.assertEqual([name for name, _ in self.bot.widget_calls], ["sendWidget"])
+        self.assertEqual(self.events(), ["create/api_400"])

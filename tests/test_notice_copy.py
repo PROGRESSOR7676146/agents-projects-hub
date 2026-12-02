@@ -85,6 +85,7 @@ class NoticeCopyTests(unittest.TestCase):
             "claude_authentication_failed",
             "claude_billing_error",
             "claude_model_not_found",
+            "claude_model_unavailable",
             "claude_provider_overloaded",
             "claude_provider_unavailable",
             "claude_turn_limit",
@@ -110,6 +111,15 @@ class NoticeCopyTests(unittest.TestCase):
         self.assert_copy(limit_notice("Claude"), STATUS_LIMIT)
         for category in APPROVAL_CATEGORIES:
             self.assert_copy(approval_notice_html(category), STATUS_LIMIT)
+
+    def test_model_refusals_point_to_the_model_menu(self) -> None:
+        for notice in (
+            _terminal_failure_message("claude_model_not_found"),
+            _terminal_failure_message("claude_model_unavailable"),
+        ):
+            self.assertIn("модель", notice)
+            self.assertIn("/model", notice)
+            self.assertNotIn("Итог неизвестен", notice)
 
     def test_indeterminate_notice_never_promises_a_replay(self) -> None:
         for notice in (

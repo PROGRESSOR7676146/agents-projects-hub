@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Collection
 
 from .claude_stream import ClaudeStreamError
+
+_ERROR_TYPE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
 def is_event_uuid(value: object) -> bool:
@@ -103,14 +106,23 @@ class ClaudeInputLifecycle:
         self.finish()
 
     def _bound_api_error(self, event: dict[str, object]) -> bool:
+        """An exact HTTP refusal of this input's own request.
+
+        Its status only selects the notice; the proof that no work began is
+        the lifecycle itself: one acknowledged input, ``queued`` and
+        ``started`` only, and no activity except this synthetic error record.
+        """
+        status = event.get("api_error_status")
+        kind = event.get("api_error_type")
         return (
             event.get("session_id") == self.session_id
             and event.get("parent_tool_use_id") is None
             and event.get("user_message_uuid") == self.initial_uuid
             and event.get("user_message_uuids") == [self.initial_uuid]
-            and type(event.get("api_error_status")) is int
-            and event.get("api_error_status") == 403
-            and event.get("api_error_type") == "permission_error"
+            and type(status) is int
+            and 400 <= status <= 599
+            # The CLI copies the body's error type only as an identifier.
+            and (kind is None or isinstance(kind, str) and _ERROR_TYPE.fullmatch(kind) is not None)
         )
 
     def finish(self) -> None:

@@ -533,6 +533,16 @@ def _terminal_failure_code(
     if isinstance(subtype, str) and subtype in subtype_codes:
         return subtype_codes[subtype]
     status = terminal.get("api_error_status")
+    result = terminal.get("result")
+    if (
+        type(status) is int
+        and status == 429
+        and not quota_rejected
+        and isinstance(result, str)
+        and "usage credits are required for this model" in result.casefold()
+    ):
+        # The account cannot use this model at all; waiting will not help.
+        return "claude_model_unavailable"
     if type(status) is int and status == 429:
         return rate_limit
     if (
@@ -548,6 +558,8 @@ def _terminal_failure_code(
     if type(status) is int and status in {500, 502, 503, 504}:
         # Reached only after the CLI's own retries: a network, DNS or upstream outage.
         return "claude_provider_unavailable"
+    if type(status) is int and status in {400, 404} and assistant_error == "model_not_found":
+        return "claude_model_not_found"
     if subtype == "success":
         # The reinterpreted native HTTP failure is proven by the exact status;
         # assistant text must not turn another 4xx/5xx into quota evidence.
@@ -593,7 +605,11 @@ def _terminal_failure_message(code: str) -> str:
         "claude_billing_error": ("Claude: отказ по оплате.", check_route),
         "claude_model_not_found": (
             "Claude: выбранная модель не найдена.",
-            "Выберите другую модель.",
+            "Выберите другую модель: /model.",
+        ),
+        "claude_model_unavailable": (
+            "Claude: выбранная модель недоступна этому аккаунту, провайдер отклонил запрос.",
+            "Выберите другую модель: /model.",
         ),
         "claude_provider_overloaded": ("Claude временно перегружен.", inspect_work),
         "claude_provider_unavailable": (

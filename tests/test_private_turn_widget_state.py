@@ -102,6 +102,17 @@ class PrivateTurnWidgetStateTests(unittest.TestCase):
         self.store.confirm(replacement, 42, self.now)
         self.assertIsNone(self.claim("create").message_id)
 
+    def test_rejection_reports_a_stop_only_for_the_card_it_targeted(self):
+        self.select()
+        stale = self.claim("create")
+        self.select(bot=11)
+        # The stale operation settles, but the replacement card keeps going.
+        self.assertFalse(self.store.fail(stale, "api_400", self.now))
+        current = self.claim("create")
+        self.assertEqual(current.bot_id, 11)
+        self.assertTrue(self.store.fail(current, "api_400", self.now))
+        self.assertEqual(self.store.due(self.now), ())
+
     def test_stale_selection_cannot_send_or_stop_new_selection(self):
         self.select()
         (old,) = self.store.due(self.now)

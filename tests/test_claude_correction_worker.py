@@ -16,7 +16,12 @@ from hermes_codex_router.external_runtime import ExternalCliAdapter
 from hermes_codex_router.root_blockers import persistent_root_blocker
 from tests import test_claude_native_worker as fixtures
 from tests.delivery_fixture import complete_final_delivery
-from tests.test_claude_stream_stability import image_events, permission_denial
+from tests.test_claude_stream_stability import (
+    image_events,
+    permission_denial,
+    usage_credit_message,
+    usage_credit_refusal,
+)
 from tests.test_external_runtime import fictional_claude_source
 
 
@@ -111,6 +116,40 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
         self.assertEqual(len(parts), 1)
         self.assertIn("HTTP 403", parts[0].telegram_html)
         self.assertNotIn("Example organization", parts[0].telegram_html)
+
+    def test_cancelled_model_refusal_fails_without_pause_and_names_the_choice(self) -> None:
+        # Reduced from an observed CPA route: the selected model needs usage
+        # credits, so the first request returns 429 before any model output.
+        parent = self.fixture.enqueue(1)
+        refusal_json = json.dumps(usage_credit_refusal("example-input"))
+        synthetic_json = json.dumps(usage_credit_message("example-input"))
+        adapter = self.script_adapter(
+            "frame=json.loads(sys.stdin.readline())\n"
+            "def lifecycle(state):emit(dict(type='command_lifecycle',session_id=native,"
+            "command_uuid=frame['uuid'],state=state,uuid=str(uuid.uuid4())))\n"
+            "lifecycle('queued');lifecycle('started');emit(dict(frame,isReplay=True))\n"
+            "bound=dict(session_id=native,user_message_uuid=frame['uuid'],"
+            "user_message_uuids=[frame['uuid']])\n"
+            f"emit(dict(json.loads({synthetic_json!r}),**bound))\n"
+            f"emit(dict(json.loads({refusal_json!r}),**bound))\n"
+            "lifecycle('cancelled');sys.exit(1)\n"
+        )
+        worker = self.worker(adapter)
+        self.assertTrue(worker.run_cycle())
+        state = worker.state
+        job = state.get_provider_job(parent)
+        self.assertEqual((job.status, job.error_code), ("failed", "claude_model_unavailable"))
+        self.fixture.assert_no_result(state, parent)
+        self.assertIsNone(persistent_root_blocker(state._connection, topic_id=job.topic_id))
+        outbox = state.get_telegram_outbox_for_job(parent)
+        assert outbox is not None
+        parts = state.get_telegram_outbox_parts(outbox.outbox_id)
+        self.assertEqual(len(parts), 1)
+        self.assertIn("/model", parts[0].telegram_html)
+        self.assertNotIn("Итог неизвестен", parts[0].telegram_html)
+        self.assertNotIn("Usage credits", parts[0].telegram_html)
+        # One model refusal is a request refusal, not a provider outage.
+        self.assertNotEqual(worker._provider_state, "unavailable")
 
     def test_cancelled_after_read_work_keeps_unknown_and_blocks_replay(self) -> None:
         parent = self.fixture.enqueue(1)

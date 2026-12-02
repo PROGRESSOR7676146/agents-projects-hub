@@ -274,7 +274,9 @@ class PrivateWidgetStore:
             )
         # An ambiguous operation on the current card can have reached Telegram
         # even after a project switch. Freeze that card until an owner re-opens.
-        self.db.execute(
+        # The result says whether this owner's card actually changed: a stale
+        # operation settles without touching a replacement card.
+        changed = self.db.execute(
             """UPDATE private_turn_widgets SET stopped_reason=?,due_at=?,generation=generation+1
                WHERE owner_id=? AND bot_id=? AND message_id IS ?
                  AND ((generation=? AND stopped_reason IS NULL) OR
@@ -289,7 +291,7 @@ class PrivateWidgetStore:
                 retry_after is None,
             ),
         )
-        return True
+        return changed.rowcount > 0
 
     def _settle(
         self,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import socket
 import ssl
 import tempfile
@@ -137,6 +138,52 @@ class TelegramUpdateTests(unittest.TestCase):
         rendered = f"{error}\n{error.safe_detail(consecutive_failures=1, last_success=None)}"
         self.assertNotIn("super-secret-token", rendered)
         self.assertNotIn("secret rejection detail", rendered)
+
+    def test_exact_widget_refusal_is_kept_only_as_a_boolean(self) -> None:
+        cases = (
+            ("Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED", 400, True),
+            ("Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED extra private-token", 400, False),
+            ("Bad Request: chat not found", 400, False),
+            ("Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED", 403, False),
+        )
+        for description, status, expected in cases:
+            with self.subTest(description=description, status=status):
+                document = {"ok": False, "error_code": status, "description": description}
+                telegram = TelegramBotApi(
+                    "123456:example",
+                    opener=lambda *_args, document=document, **_kwargs: io.BytesIO(
+                        json.dumps(document).encode()
+                    ),
+                )
+                with self.assertRaises(TelegramError) as raised:
+                    telegram.call("sendWidget", chat_id=42)
+                self.assertIs(raised.exception.widget_not_allowed, expected)
+                self.assertNotIn("private-token", repr(vars(raised.exception)))
+
+    def test_http_widget_refusal_sets_the_same_boolean(self) -> None:
+        body = {
+            "ok": False,
+            "error_code": 400,
+            "description": "Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED",
+        }
+        failure = urllib.error.HTTPError(
+            "https://api.telegram.org/bot123456:super-secret-token/sendWidget",
+            400,
+            "Bad Request",
+            Message(),
+            io.BytesIO(json.dumps(body).encode()),
+        )
+        telegram = TelegramBotApi(
+            "123456:super-secret-token",
+            opener=lambda *_args, **_kwargs: (_ for _ in ()).throw(failure),
+        )
+        with self.assertRaises(TelegramError) as raised:
+            telegram.call("sendWidget", chat_id=42)
+        self.assertEqual(
+            (raised.exception.failure_class, raised.exception.status_code),
+            ("api_rejection", 400),
+        )
+        self.assertTrue(raised.exception.widget_not_allowed)
 
     def test_untrusted_diagnostic_fields_fail_to_bounded_unknown_values(self) -> None:
         error = TelegramError(

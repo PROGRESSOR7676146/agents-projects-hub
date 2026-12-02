@@ -325,6 +325,23 @@ def private_widget_data(
     return json.dumps(card, ensure_ascii=False, separators=(",", ":"))
 
 
+def private_widget_rejection_notice(status: int | None, widget_not_allowed: bool) -> str:
+    """Plain owner copy for a card that Telegram refused (ADR 0106 shape)."""
+    if widget_not_allowed:
+        text = (
+            "⛔ Карточка «Текущий ход» не появилась: Telegram сейчас не разрешает ботам "
+            "отправлять виджеты. Hub остановил карточку и больше не пытается.\n"
+            "Попробовать снова позже — /widget."
+        )
+    else:
+        code = f" (HTTP {status})" if status is not None else ""
+        text = (
+            f"⛔ Карточка «Текущий ход» остановлена: Telegram отклонил запрос{code}. "
+            "Hub больше не пытается.\nВключить снова — /widget."
+        )
+    return text
+
+
 def private_widget_caption(data: str) -> str:
     """Readable fallback on clients without widgets, also used by pin previews."""
     card = json.loads(data)

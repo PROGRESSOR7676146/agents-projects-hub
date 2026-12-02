@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -19,6 +20,9 @@ from hermes_codex_router.state import (
     TelegramOutboxRecord,
 )
 from hermes_codex_router.state_delivery import (
+    PROGRESS_CUT_NOTICE,
+)
+from hermes_codex_router.state_delivery import (
     ProgressDeliveryRecord as FacadeProgressDeliveryRecord,
 )
 from hermes_codex_router.state_delivery import (
@@ -27,6 +31,7 @@ from hermes_codex_router.state_delivery import (
 from hermes_codex_router.state_delivery import (
     TelegramOutboxRecord as FacadeTelegramOutboxRecord,
 )
+from hermes_codex_router.telegram_multipart import TELEGRAM_HTML_LIMIT
 
 
 class DeliveryStateFacadeTests(unittest.TestCase):
@@ -135,6 +140,31 @@ class DeliveryStateFacadeTests(unittest.TestCase):
         restored = self.state.get_telegram_outbox(outbox.outbox_id)
         self.assertEqual((restored.status, restored.attempt_count), ("sending", 1))
         self.assertEqual(restored.lease_token, leased.lease_token)
+
+    def progress_html(self, message_id: int, text: str) -> str:
+        executing, token = self.executing_job(message_id)
+        journal = ExecutionJournal(self.state, progress_enabled=True)
+        project_root = self.base / f"fictional-project-{message_id}"
+        project_root.mkdir()
+        journal.record_thread(executing.job_id, token, "fictional-thread", project_root)
+        journal.record_turn(executing.job_id, token, "fictional-turn")
+        journal.record_item(executing.job_id, token, "fictional-item", text, "commentary")
+        (delivery,) = ProgressDeliveryQueue(self.state).for_job(executing.job_id)
+        return delivery.telegram_html
+
+    def test_progress_keeps_long_commentary_whole_up_to_one_message(self) -> None:
+        text = "Fictional plan step & <detail>. " * 90
+        rendered = self.progress_html(804, text)
+        self.assertEqual(rendered, html.escape(text.strip()))
+        self.assertGreater(len(text.strip()), 2500)
+
+    def test_progress_beyond_one_message_is_visibly_cut_at_a_safe_boundary(self) -> None:
+        rendered = self.progress_html(805, "Fictional & detail " * 600)
+        self.assertLessEqual(len(rendered), TELEGRAM_HTML_LIMIT)
+        self.assertTrue(rendered.endswith(PROGRESS_CUT_NOTICE), rendered[-80:])
+        body = rendered[: -len(PROGRESS_CUT_NOTICE)]
+        self.assertEqual(html.escape(html.unescape(body)), body)
+        self.assertNotRegex(body, r"&[a-z]*$")
 
     def test_progress_fault_rolls_back_journal_item_and_delivery_together(self) -> None:
         executing, token = self.executing_job(803)
