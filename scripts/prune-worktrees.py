@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import stat as stat_mode
 import subprocess
 import sys
 import tarfile
@@ -123,6 +124,28 @@ def git_ok(cwd: Path, *args: str) -> bool:
     except PruneError:
         return False
     return True
+
+
+def filters_configured(cwd: Path) -> bool:
+    """A clean filter rewrites file content before Git compares it."""
+    completed = subprocess.run(
+        (
+            "git",
+            "-C",
+            str(cwd),
+            "config",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(clean|process)$",
+        ),
+        capture_output=True,
+        env=git_env(),
+        timeout=60,
+        check=False,
+    )
+    if completed.returncode not in (0, 1):  # 1 means none configured
+        raise PruneError(f"git config failed in {cwd}")
+    return bool(completed.stdout.strip())
 
 
 def nul_paths(raw: bytes) -> list[str]:
@@ -243,6 +266,7 @@ class Snapshot:
     files: list[str]  # untracked and non-rebuildable ignored files to archive
     nested: list[str]
     stats: dict[str, tuple[int, int, int]]
+    index: tuple[int, int, int]
     activity: float
 
     @property
@@ -258,12 +282,19 @@ class Snapshot:
         digest = hashlib.sha256()
         for part in (self.head.encode(), self.staged, self.unstaged):
             digest.update(len(part).to_bytes(8, "big") + part)
-        digest.update(json.dumps(sorted(self.stats.items()), ensure_ascii=True).encode())
+        listing = [sorted(self.stats.items()), self.index, self.untracked, self.nested]
+        digest.update(json.dumps(listing, ensure_ascii=True).encode())
         return digest.hexdigest()
 
 
 def snapshot(path: Path, admin: Path) -> Snapshot:
     head = git_text(path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    if filters_configured(path):
+        raise Keep("clean or process filters can hide changes from diff; look by hand")
+    if any(
+        item.startswith(b"160000 ") for item in run_git(path, "ls-files", "-s", "-z").split(b"\0")
+    ):
+        raise Keep("has submodules; look by hand")
     flags = run_git(path, "ls-files", "-v", "-z")
     if any(item[:1].islower() or item[:1] == b"S" for item in flags.split(b"\0") if item):
         raise Keep("assume-unchanged or skip-worktree entries can hide changes; look by hand")
@@ -284,27 +315,46 @@ def snapshot(path: Path, admin: Path) -> Snapshot:
         | {name for name in ignored if not name.endswith("/") and not rebuildable(name)}
     )
     stats = {name: signature(path / name) for name in sorted(set(files) | set(changed))}
-    stats["<index>"] = signature(admin / "index")
+    index = signature(admin / "index")
     activity = max(
         [path.lstat().st_mtime]
-        + [stat[1] / 1e9 for stat in stats.values() if stat[1] >= 0]
+        + [stat[1] / 1e9 for stat in [*stats.values(), index] if stat[1] >= 0]
         + [
             (admin / name).lstat().st_mtime
             for name in ("HEAD", "ORIG_HEAD", "logs/HEAD")
             if (admin / name).exists()
         ]
     )
-    return Snapshot(head, staged, unstaged, untracked, files, nested, stats, activity)
+    return Snapshot(head, staged, unstaged, untracked, files, nested, stats, index, activity)
 
 
-def read_only_dir(path: Path) -> str | None:
-    """A directory the removal could not empty, which would leave a half-removed tree."""
+def removal_blocker(path: Path) -> str | None:
+    """Why ``git worktree remove`` could fail halfway and leave a half-removed tree."""
+    uid = os.getuid()
+
+    def blocked(directory: Path, label: str) -> str | None:
+        info = directory.lstat()
+        if info.st_uid != uid:
+            return f"{label} is owned by another user"
+        if not os.access(directory, os.W_OK | os.X_OK):
+            return f"{label} is read-only"
+        return None
+
+    parent = path.parent.lstat()
     if not os.access(path.parent, os.W_OK | os.X_OK):
-        return str(path.parent)
-    for root, dirs, _ in os.walk(path):
-        if not os.access(root, os.W_OK | os.X_OK):
-            return str(Path(root).relative_to(path)) or "."
-        dirs[:] = [name for name in dirs if not (Path(root) / name).is_symlink()]
+        return "the parent directory is read-only"
+    if parent.st_mode & stat_mode.S_ISVTX and path.lstat().st_uid != uid:
+        return "the worktree is owned by another user in a sticky directory"
+    for root, dirs, names in os.walk(path):
+        here = Path(root)
+        reason = blocked(here, f"directory {here.relative_to(path)}")
+        if reason:
+            return reason
+        if here.lstat().st_mode & stat_mode.S_ISVTX:
+            for name in dirs + names:
+                if (here / name).lstat().st_uid != uid:
+                    return f"{(here / name).relative_to(path)} is owned by another user"
+        dirs[:] = [name for name in dirs if not (here / name).is_symlink()]
     return None
 
 
@@ -350,7 +400,7 @@ def classify(
     try:
         if entry.locked is not None:
             raise Keep(f"locked: {entry.locked or 'no reason given'}")
-        if path in opts.protected:
+        if path in opts.protected or path.resolve() in opts.protected:
             raise Keep("protected by --protect")
         owner = lane_owner(path, opts.roots)
         if owner is not None:
@@ -395,9 +445,9 @@ def classify(
     if snap.nested:
         decision.reason = f"contains a nested repository ({snap.nested[0]}); look by hand"
         return decision
-    blocked = read_only_dir(path)
+    blocked = removal_blocker(path)
     if blocked is not None:
-        decision.reason = f"read-only directory {blocked} would block removal; look by hand"
+        decision.reason = f"{blocked}; removal could stop halfway, look by hand"
         return decision
     decision.archive_bytes = snap.archive_bytes
     if decision.archive_bytes > opts.max_archive_bytes:
@@ -493,10 +543,10 @@ def keep_commits(repo: Path, decision: Decision, base: str, day: str, name: str)
     """Pin the head and every reflog commit that no branch, tag, base or archive ref holds."""
     path = Path(decision.path)
     assert decision.snap is not None
-    try:
-        reflog = git_text(path, "log", "-g", "--format=%H", "HEAD").split()
-    except PruneError:
-        reflog = []
+    admin = admin_dir(path)
+    has_reflog = admin is not None and (admin / "logs" / "HEAD").exists()
+    # A reflog that cannot be read is an error, never an empty one.
+    reflog = git_text(path, "log", "-g", "--format=%H", "HEAD").split() if has_reflog else []
     refs: list[str] = []
     for commit in dict.fromkeys([decision.snap.head, *reflog]):
         if not unreachable(repo, commit, base):
@@ -665,7 +715,11 @@ def main(argv: list[str] | None = None, *, now: float | None = None) -> int:
         grace_hours=args.grace_hours,
         max_archive_bytes=args.max_archive_mb << 20,
         roots=[],
-        protected={Path(p).expanduser().absolute() for p in args.protect},
+        protected={
+            form
+            for p in args.protect
+            for form in (Path(p).expanduser().absolute(), Path(p).expanduser().resolve())
+        },
     )
     try:
         if args.command == "status":

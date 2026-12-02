@@ -50,8 +50,9 @@ the head and the files, and a reflog of commits no branch may hold.
    missing directory, whose registration may still hold staged work; a
    worktree any visible process uses as its directory or has a file open in;
    one with a Git operation in progress, unmerged index entries, submodules,
-   a nested repository, index flags that can hide changes, a read-only
-   directory, or more than 200 MB of patches and files to archive.
+   a nested repository, index flags or configured clean filters that can hide
+   changes, a read-only directory or one owned by another user, or more than
+   200 MB of patches and files to archive.
 6. The lock is how a worktree that must stay idle longer is kept; its reason
    names the owner, the purpose and the event that ends it. A note in the
    private handoff alone does not protect a worktree from the sweep. A Hub

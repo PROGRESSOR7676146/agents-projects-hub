@@ -228,9 +228,79 @@ class PruneWorktreesTests(unittest.TestCase):
         (path / "ro").chmod(0o500)
         self.addCleanup((path / "ro").chmod, 0o700)
         _, payload = self.cli("apply", 8)
-        self.assertIn("read-only directory ro", self.decision(payload, path)[1])
+        self.assertIn("directory ro is read-only", self.decision(payload, path)[1])
         self.assertEqual(payload["results"], [])
         self.assertTrue((path / "ro" / "file.txt").is_file())
+
+    def test_worktree_of_another_user_is_kept(self) -> None:
+        path = self.add("foreign", "-b", "foreign")
+        (path / "notes.txt").write_text("draft\n")
+        with mock.patch.object(PRUNE.os, "getuid", return_value=os.getuid() + 1):
+            _, payload = self.cli("apply", 8)
+        self.assertIn("owned by another user", self.decision(payload, path)[1])
+        self.assertTrue(path.is_dir())
+
+    def test_hidden_state_keeps_the_worktree(self) -> None:
+        filtered = self.add("filtered", "-b", "filtered")
+        submodule = self.add("submodule", "-b", "submodule")
+        head = self.git("rev-parse", "HEAD")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{head},vendor", cwd=submodule)
+        self.git("commit", "-q", "-m", "gitlink", cwd=submodule)
+        self.git("config", "filter.strip.clean", "cat")
+        _, payload = self.cli("apply", 8)
+        self.assertIn("filters can hide changes", self.decision(payload, filtered)[1])
+        self.assertTrue(filtered.is_dir())
+        self.git("config", "--unset", "filter.strip.clean")
+        _, payload = self.cli("apply", 8)
+        self.assertIn("has submodules", self.decision(payload, submodule)[1])
+        self.assertTrue(submodule.is_dir())
+
+    def test_protect_matches_a_symlinked_path(self) -> None:
+        path = self.add("linked", "-b", "linked")
+        alias = self.repo.parent / "alias"
+        os.symlink(path, alias)
+        _, payload = self.cli("apply", 8, "--protect", str(alias))
+        self.assertEqual(self.decision(payload, path), ("keep", "protected by --protect"))
+
+    def test_fresh_file_named_like_an_internal_key_is_activity(self) -> None:
+        path = self.add("named", "-b", "named")
+        admin = Path(self.git("rev-parse", "--absolute-git-dir", cwd=path))
+        (path / "<index>").write_text("edited just now\n")
+        old = time.time() - 30 * DAY
+        for item in (admin / "HEAD", admin / "index", admin / "logs" / "HEAD", path):
+            os.utime(item, (old, old))
+        _, payload = self.cli("status", 0)
+        self.assertEqual(self.decision(payload, path), ("keep", "active"))
+
+    def test_unreadable_reflog_stops_before_removal(self) -> None:
+        path = self.add("reflog", "-b", "reflog")
+        (path / "notes.txt").write_text("draft\n")
+        real = PRUNE.run_git
+
+        def failing(cwd: Path, *args: str, **kwargs: object) -> bytes:
+            if args[:2] == ("log", "-g"):
+                raise PRUNE.PruneError("simulated timeout")
+            return real(cwd, *args, **kwargs)
+
+        with mock.patch.object(PRUNE, "run_git", failing):
+            code, payload = self.cli("apply", 8)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.result(payload, path)["action"], "failed")
+        self.assertTrue(path.is_dir())
+
+    def test_nested_repository_created_during_the_sweep_keeps_the_worktree(self) -> None:
+        path = self.add("late", "-b", "late")
+        (path / "notes.txt").write_text("draft\n")
+        real = PRUNE.write_archive
+
+        def archive_then_clone(decision: object, target: Path) -> None:
+            real(decision, target)
+            self.git("init", "-q", str(path / "clone"))
+
+        with mock.patch.object(PRUNE, "write_archive", archive_then_clone):
+            _, payload = self.cli("apply", 8)
+        self.assertIn("changed during the sweep", self.result(payload, path)["reason"])
+        self.assertTrue((path / "clone" / ".git").is_dir())
 
     def test_failed_removal_stops_and_keeps_the_archive(self) -> None:
         first = self.add("a-first", "-b", "first")
