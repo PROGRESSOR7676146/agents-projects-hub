@@ -402,6 +402,7 @@ class ProviderCatalogCache:
                         and wire_name(rule, model_id) in served
                     ):
                         row["visible_since"] = checked_at.isoformat()
+            raw.pop("route_failed_at", None)
             raw["route"] = {
                 "checked_at": checked_at.isoformat(),
                 "rule": rule,
@@ -418,9 +419,10 @@ class ProviderCatalogCache:
         with catalog_write_lock(self):
             value = self._read()
             raw = value["providers"].get(agent_id)
-            if not isinstance(raw, dict) or "route" not in raw:
+            if not isinstance(raw, dict) or not {"route", "route_failed_at"} & set(raw):
                 return False
-            del raw["route"]
+            raw.pop("route", None)
+            raw.pop("route_failed_at", None)
             self._write(value)
             return True
 
@@ -464,6 +466,39 @@ class ProviderCatalogCache:
         if evaluated.tzinfo is None:
             evaluated = evaluated.replace(tzinfo=timezone.utc)
         return evaluated - snapshot.updated_at > max_age
+
+    def due(self, agent_id: str, *, max_age: timedelta, now: datetime) -> bool:
+        """Whether discovery should run: requested, missing or old, and not just failed."""
+        raw = self._read()["providers"].get(agent_id)
+        if isinstance(raw, dict) and raw.get("refresh_requested") is True:
+            return True
+        snapshot = self.load(agent_id)
+        if snapshot is None:
+            return True
+        failed_at = snapshot.last_failure_at
+        if failed_at is not None and timedelta(0) <= now - failed_at < max_age:
+            return False
+        return now - snapshot.updated_at > max_age
+
+    def route_due(self, agent_id: str, *, max_age: timedelta, now: datetime) -> bool:
+        """Whether to read the route: a discovered menu exists and the evidence is old."""
+        raw = self._read()["providers"].get(agent_id)
+        snapshot = self.load(agent_id)
+        if not isinstance(raw, dict) or snapshot is None:
+            return False  # Nothing to filter yet; discovery comes first.
+        failed_at = _timestamp(raw.get("route_failed_at"))
+        if failed_at is not None and timedelta(0) <= now - failed_at < max_age:
+            return False
+        route = snapshot.route
+        return route is None or not timedelta(0) <= now - route.checked_at < max_age
+
+    def mark_route_failure(self, agent_id: str, *, observed_at: datetime) -> None:
+        with catalog_write_lock(self):
+            value = self._read()
+            raw = value["providers"].get(agent_id)
+            if isinstance(raw, dict):
+                raw["route_failed_at"] = observed_at.isoformat()
+                self._write(value)
 
     def stale_agents(
         self,

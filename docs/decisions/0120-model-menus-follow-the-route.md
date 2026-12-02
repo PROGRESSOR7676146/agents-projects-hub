@@ -39,13 +39,17 @@ the Claude route list remain the sources. AGY levels come from one closed
 vocabulary (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`). An unknown
 trailing word stays part of the model name. Failed discovery falls back only to
 the configured default model, never to a built-in list. The monitor rereads
-these sources every hour (metadata only), so a new model reaches the selector
-without a manual refresh.
+these sources on the refresh interval (metadata only), so a new model reaches
+the selector without a manual refresh. The interval follows Hub use (owner
+decision, 2026-12-02): one hour while any Hub bot accepted a Telegram update in
+the last three hours, else twelve hours. When use resumes, the next monitor
+cycle (five minutes) refreshes what is older than an hour. A failed read waits
+for the same interval instead of retrying every cycle.
 
 **B. Passive route check (implemented).** A Codex or Antigravity agent may name
 a private loopback route file, `catalog_route_environment`, in the same format
-as the Claude route environment. Every monitor cycle reads that route's model
-list once: metadata only, without inference, proxies or redirects, with a
+as the Claude route environment. The monitor reads that route's model list
+once per refresh interval: metadata only, without inference, proxies or redirects, with a
 bounded response. The check records which names the route serves for the
 agent's owner (`openai` for Codex, `antigravity` for AGY).
 
@@ -65,7 +69,7 @@ agent's owner (`openai` for Codex, `antigravity` for AGY).
   setting clears the old route result on the next cycle, even if the new route
   cannot be read yet.
 - An Antigravity launch is refused before start (`external_model_unserved`)
-  when a read of the same route file, under one hour old and not dated in the
+  when a read of the same route file, under two hours old and not dated in the
   future, shows its model is not served. This includes the configured default:
   the menu still offers it, but a turn with it could only fail later with an
   unknown outcome. No work ran, and the owner is pointed to `/model`. Older
@@ -101,11 +105,14 @@ checks cover only what is used, so they never spend tokens on unused models:
 ## Consequences
 
 - A model that the CLI offers and the route serves joins the menu on its own
-  within about an hour, marked new. A model the route stops serving leaves the
-  menu within one monitor cycle.
+  within about an hour while the Hub is in use, marked new. A model the route
+  stops serving leaves the menu at the next route read.
 - The menu is only as current as the last successful route read; the age is
-  kept, and the launch check ignores evidence older than an hour. A changed
-  default reaches the stored route result on the next cycle.
+  kept, and the launch check ignores evidence older than two hours, so after an
+  idle night the first turns rely on the provider until the next read. Hidden
+  models and the unserved-default warning are judged from the last good read on
+  every cycle, without a request. A changed default reaches the stored route
+  result on the next read.
 - The AGY wire rule is a small table that the next AGY update could invalidate.
   The planned update check is the guard: a wrong rule shows up as a hidden
   working model or a refused turn in the acceptance diff.

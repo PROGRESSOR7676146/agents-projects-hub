@@ -29,8 +29,9 @@ ROUTE_RULES: Mapping[str, tuple[str, str]] = {
     "codex": ("openai", "exact"),
     "antigravity": ("antigravity", "antigravity"),
 }
-# A launch refusal needs a recent observation; older evidence only shapes the menu.
-PREFLIGHT_MAX_AGE = timedelta(hours=1)
+# A launch refusal needs a recent observation (an active Hub rereads hourly);
+# older evidence only shapes the menu.
+PREFLIGHT_MAX_AGE = timedelta(hours=2)
 
 
 class RouteAgent(Protocol):

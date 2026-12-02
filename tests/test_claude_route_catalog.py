@@ -189,7 +189,7 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
             with self.assertRaises(ProviderCatalogError):
                 fetch_route_model_rows(route)
 
-    def refresh(self, claude: Any, **patches: Any):
+    def refresh(self, claude: Any, *, now: datetime | None = None, **patches: Any):
         from hermes_codex_router.catalog_refresh import refresh_provider_catalogs
 
         route = self.base / "route.environment"
@@ -208,7 +208,9 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
         with patch(
             "hermes_codex_router.catalog_refresh.fetch_route_model_rows", **patches
         ) as fetch:
-            result = refresh_provider_catalogs(cast(Any, config), now=datetime.now(timezone.utc))
+            result = refresh_provider_catalogs(
+                cast(Any, config), now=now or datetime.now(timezone.utc)
+            )
         return result, fetch
 
     def test_monitor_refresh_stores_the_route_catalog_and_keeps_it_on_failure(self) -> None:
@@ -223,7 +225,7 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
         _, fetch = self.refresh(claude, side_effect=AssertionError("fetched while fresh"))
         fetch.assert_not_called()
         # Stale and failing: the last good catalog stays.
-        with patch.object(ProviderCatalogCache, "is_stale", return_value=True):
+        with patch.object(ProviderCatalogCache, "due", return_value=True):
             result, fetch = self.refresh(claude, side_effect=OSError("route down"))
         fetch.assert_called_once()
         self.assertIn("claude", result.failed)
@@ -252,7 +254,10 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
         self.assertIsNotNone(after_failure.last_failure_at)
         self.assertEqual(self.cache.stale_agents(now=now), ("claude",))
 
-        result, _ = self.refresh(claude, return_value=ROWS)
+        # A failed read is retried after the refresh interval, not every cycle.
+        _, fetch = self.refresh(claude, side_effect=AssertionError("retried at once"))
+        fetch.assert_not_called()
+        result, _ = self.refresh(claude, now=now + timedelta(hours=2), return_value=ROWS)
         self.assertEqual(result.refreshed, ("claude",))
         recovered = self.cache.load("claude")
         assert recovered is not None
@@ -285,7 +290,7 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
         claude = agent()
         route_claude_snapshot(self.cache, claude, ROWS)
         with (
-            patch.object(ProviderCatalogCache, "is_stale", return_value=True),
+            patch.object(ProviderCatalogCache, "due", return_value=True),
             patch.object(ProviderCatalogCache, "mark_failure", side_effect=OSError("read-only")),
         ):
             result, _ = self.refresh(claude, side_effect=OSError("route down"))
