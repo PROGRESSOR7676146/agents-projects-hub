@@ -5,14 +5,16 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
-- A provider that refuses the turn's own model before any work (Claude: an HTTP refusal bound to
-  the first request; Antigravity: the route does not serve the selected model) now fails the
-  turn with a short "choose another model: /model" notice instead of an unknown outcome that
-  paused the project. A refusal after any model output stays uncertain.
+- When Claude's provider refuses the first request of a turn with any HTTP error, before any model
+  output, the turn now fails with a short notice instead of an unknown outcome that paused the
+  project. A model that needs usage credits or does not exist points to `/model`. A refusal
+  after any model output stays uncertain, and so does an Antigravity model refusal, which does
+  not show which request failed.
 - Progress notes keep up to one Telegram message instead of 600 characters; a longer note is
   cut at a word boundary with a visible mark.
-- When Telegram refuses the `/widget` card, the owner gets one plain notice instead of silence.
-  Telegram's exact "widgets not allowed" refusal is named in the notice and the runtime event.
+- When Telegram refuses the current `/widget` card, Hub tries once to tell the owner in plain
+  words instead of stopping silently. Telegram's exact "widgets not allowed" refusal is named in
+  the notice and the runtime event.
 
 ## [0.11.40] - 2026-12-01
 

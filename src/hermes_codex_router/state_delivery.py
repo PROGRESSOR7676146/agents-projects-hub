@@ -179,7 +179,7 @@ class DeliveryStateFacade:
                 break
             kept += 1
         prefix = source[:kept]
-        boundary = max(prefix.rfind(" "), prefix.rfind("\n"))
+        boundary = max(prefix.rfind(space) for space in (" ", "\n", "\t"))
         if boundary > kept - _PROGRESS_BOUNDARY_SEARCH:
             prefix = prefix[:boundary]
         prefix = prefix.rstrip()

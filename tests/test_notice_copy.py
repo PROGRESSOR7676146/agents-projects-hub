@@ -116,7 +116,6 @@ class NoticeCopyTests(unittest.TestCase):
         for notice in (
             _terminal_failure_message("claude_model_not_found"),
             _terminal_failure_message("claude_model_unavailable"),
-            not_started_notice("Antigravity", "model_unavailable", ""),
         ):
             self.assertIn("модель", notice)
             self.assertIn("/model", notice)

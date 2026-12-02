@@ -27,8 +27,6 @@ REQUEST_REFUSAL_CODES = frozenset(
         "claude_stream_input_unverified",
         "claude_session_local_busy",
         "external_session_identity_unsupported",
-        # The route refused one selected model; other models still work.
-        "model_unavailable",
     }
 )
 # The same worker refusing this many requests in a row without a success is

@@ -537,6 +537,7 @@ def _terminal_failure_code(
     if (
         type(status) is int
         and status == 429
+        and not quota_rejected
         and isinstance(result, str)
         and "usage credits are required for this model" in result.casefold()
     ):

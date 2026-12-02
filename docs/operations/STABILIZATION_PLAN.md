@@ -145,10 +145,10 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
   and check the unsupported-client caption separately. A server receipt proves the API operation;
   only the client check establishes what the owner sees. Telegram currently refuses bot
   widgets in production (`INPUT_MEDIA_WIDGET_NOT_ALLOWED`); the owner then gets one notice.
-- Definite model refusal: after installation, a turn on a model the route refuses ends as
-  failed with one "choose another model: /model" notice, and the project is not paused. Check
-  one Claude refusal (bound HTTP error, cancelled lifecycle) and one Antigravity
-  `model_not_found` for the turn's own model.
+- Definite Claude refusal: after installation, a Claude turn on a model the route refuses
+  before any output ends as failed with one "choose another model: /model" notice, and the
+  project is not paused. An Antigravity model refusal still pauses; a check before launch is
+  planned with the model menu fix.
 
 - Claude CLI store (ADR 0113, v0.11.32): pending the migration deploy, the host update
   tool's nightly `claude-promote` call and the first promotion and rollback in

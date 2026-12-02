@@ -266,6 +266,38 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
         self.assertIn("модель", failure.exception.public_message)
         self.assertIn("/model", failure.exception.public_message)
 
+    def test_activity_after_accepted_cancellation_still_fails_closed(self) -> None:
+        for cancel_first in (True, False):
+            with self.subTest(cancel_first=cancel_first):
+                self.setUp()
+                self.begin()
+                self.feed(usage_credit_message(self.identifier))
+                ordered = [self.lifecycle("cancelled"), usage_credit_refusal(self.identifier)]
+                self.feed(*(ordered if cancel_first else reversed(ordered)))
+                with self.assertRaises(ClaudeStreamError):
+                    self.feed(native_event("assistant", message={"content": []}))
+                    self.finish(returncode=1)
+
+    def test_named_usage_limit_outranks_the_model_credit_text(self) -> None:
+        events = (
+            native_event(
+                "rate_limit_event",
+                rate_limit_info={"status": "rejected", "rateLimitType": "five_hour"},
+            ),
+            usage_credit_refusal(self.identifier),
+        )
+        for limit_rejected in (True, False):
+            with self.subTest(limit_rejected=limit_rejected):
+                output = "".join(
+                    json.dumps(event) + "\n" for event in events[0 if limit_rejected else 1 :]
+                )
+                with self.assertRaises(ClaudeTerminalFailure) as failure:
+                    parse_claude_stream(output, expected_session_id=SESSION, returncode=1)
+                self.assertEqual(
+                    failure.exception.code,
+                    "claude_quota_exhausted" if limit_rejected else "claude_model_unavailable",
+                )
+
     def test_http_refusal_after_model_work_stays_unverified(self) -> None:
         self.begin()
         self.feed(image_events()[0])
