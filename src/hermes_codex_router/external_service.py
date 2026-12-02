@@ -12,19 +12,21 @@ from .artifact_delivery import deliver_staged_artifacts_immediately
 from .artifacts import create_job_staging
 from .diagnostic_log import survived
 from .external_admission import record_external_turn
-from .external_runtime import ExternalCliAdapter, ProviderLimitError
+from .external_runtime import ExternalCliAdapter, ProviderLimitError, ProviderUnavailableError
 from .hub_config import HubConfig
 from .metadata import format_agent_response
+from .notice_copy import not_started_notice
 from .provider_catalog import (
-    ANTIGRAVITY_FALLBACK,
     DEFAULT_CATALOG_TTL,
     ProviderCatalogError,
+    ProviderModel,
     antigravity_models,
     opencode_models,
 )
 from .provider_catalog_cache import CatalogSnapshot, ProviderCatalogCache
 from .registry import ExecutionRootError, load_registry, validate_execution_root
 from .routing import decide_targets, parse_command, parse_context_request
+from .served_models import launch_check
 from .state import HubState
 from .telegram import (
     TELEGRAM_HEALTH_FAILURE_THRESHOLD,
@@ -40,6 +42,19 @@ from .telegram_activity import telegram_activity
 from .telegram_interaction import telegram_contract_version, telegram_turn_prompt
 from .telegram_multipart import send_telegram_html_parts
 from .topic_execution import require_inline_topic
+
+
+def direct_failure_html(display_name: str, error: Exception) -> str:
+    """Owner-facing text for a failed direct-message turn."""
+    if isinstance(error, ProviderLimitError):
+        return html.escape(
+            f"{display_name}: {error.limit.window} limit exhausted. "
+            "Reset time was recorded; use /accounts for the current value."
+        )
+    if isinstance(error, ProviderUnavailableError):
+        # A refusal before start, such as a model the route does not serve (ADR 0120).
+        return not_started_notice(display_name, error.code, error.public_message)
+    return html.escape(f"{display_name} failed safely ({type(error).__name__}).")
 
 
 class ExternalAgentService:
@@ -89,6 +104,7 @@ class ExternalAgentService:
             runtime_home=self.agent.runtime_home,
             claude_auth_route=self.agent.auth_route,
             claude_token_by_project=dict(self.agent.subscription_token_by_project),
+            model_unserved=launch_check(config.state_path, self.agent),
         )
         self.usernames = {
             candidate.agent_id: candidate.telegram_username for candidate in config.agents
@@ -200,13 +216,21 @@ class ExternalAgentService:
             return cache.store(self.agent.agent_id, models, source_version="provider CLI")
         except (OSError, RuntimeError, ProviderCatalogError):
             cache.mark_failure(self.agent.agent_id)
-            if cached is not None:
+            # The retired built-in list is not a last good discovery (ADR 0120).
+            if cached is not None and cached.source_version != "built-in fallback":
                 return cached
             if self.agent.runtime == "antigravity":
+                # Only the configured choice: a built-in model list goes stale (ADR 0120).
                 return cache.store(
                     self.agent.agent_id,
-                    ANTIGRAVITY_FALLBACK,
-                    source_version="built-in fallback",
+                    (
+                        ProviderModel(
+                            self.agent.default_model,
+                            self.agent.default_model,
+                            (self.agent.default_effort,),
+                        ),
+                    ),
+                    source_version="configured fallback",
                 )
             raise ProviderCatalogError("provider model catalog is unavailable")
 
@@ -673,14 +697,11 @@ class ExternalAgentService:
                 self.state.record_runtime_event(
                     self.agent.agent_id, "warning", "provider_limit", exc.limit.to_json()
                 )
-                visible = (
-                    f"{self.agent.display_name}: {exc.limit.window} limit exhausted. "
-                    "Reset time was recorded; use /accounts for the current value."
-                )
-            else:
-                visible = f"{self.agent.display_name} failed safely ({type(exc).__name__})."
             send_telegram_html_parts(
-                self.telegram, message.chat_id, message.thread_id, html.escape(visible)
+                self.telegram,
+                message.chat_id,
+                message.thread_id,
+                direct_failure_html(self.agent.display_name, exc),
             )
             return True
         self.state.finish_dispatch(dispatch_id, success=True)

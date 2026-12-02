@@ -1280,6 +1280,36 @@ class HubConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(HubConfigError, "runtime_home.*0700"):
             load_hub_config(self.write_config(agents=[agent]))
 
+    def test_catalog_route_environment_only_for_route_checked_runtimes(self) -> None:
+        route = self.base / "route.environment"
+        codex = {
+            "agent_id": "codex",
+            "display_name": "Codex",
+            "telegram_username": "project_codex_bot",
+            "runtime": "codex",
+            "token_file": str(self.token),
+            "terminal_enabled": True,
+            "catalog_route_environment": str(route),
+        }
+        config = load_hub_config(self.write_config(agents=[codex]))
+        # The file is read on each check; a missing one only means "route unknown".
+        self.assertEqual(config.require_agent("codex").catalog_route_environment, route)
+        hermes = {
+            "agent_id": "hermes",
+            "display_name": "Hermes",
+            "telegram_username": "project_hermes_bot",
+            "runtime": "hermes",
+            "managed_externally": True,
+            "terminal_enabled": False,
+            "catalog_route_environment": str(route),
+        }
+        with self.assertRaisesRegex(HubConfigError, "catalog_route_environment"):
+            load_hub_config(self.write_config(agents=[codex, hermes]))
+        with self.assertRaisesRegex(HubConfigError, "absolute"):
+            load_hub_config(
+                self.write_config(agents=[dict(codex, catalog_route_environment="route.env")])
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

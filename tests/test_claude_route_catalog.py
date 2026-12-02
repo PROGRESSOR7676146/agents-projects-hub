@@ -46,6 +46,7 @@ def agent(**changes: object) -> Any:
         "auth_route": "cpa",
         "runtime": "claude",
         "managed_externally": False,
+        "catalog_route_environment": None,
     }
     values.update(changes)
     return SimpleNamespace(**values)

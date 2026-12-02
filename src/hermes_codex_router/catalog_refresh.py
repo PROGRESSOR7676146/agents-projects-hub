@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from pathlib import Path
 from typing import Callable
 
 from .claude_catalog import (
@@ -15,7 +16,7 @@ from .claude_catalog import (
     route_claude_snapshot,
 )
 from .codex_appserver import CodexAppServerClient, UnixWebSocketTransport
-from .hub_config import HubConfig
+from .hub_config import AgentDefinition, HubConfig
 from .model_selection import available_openai_models
 from .provider_catalog import (
     DEFAULT_CATALOG_TTL,
@@ -26,6 +27,7 @@ from .provider_catalog import (
     provider_source_version,
 )
 from .provider_catalog_cache import ProviderCatalogCache
+from .served_models import ROUTE_RULES, read_served_models, record_route
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -58,6 +60,82 @@ class CatalogRefreshResult:
     refreshed: tuple[str, ...]
     failed: tuple[str, ...]
     added: dict[str, tuple[str, ...]]
+    # Route checks (ADR 0120): menus hide what the route does not serve.
+    hidden: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    route_failed: tuple[str, ...] = ()
+    default_unserved: tuple[str, ...] = ()
+
+
+# A cache written by releases that still shipped a built-in Antigravity list.
+LEGACY_FALLBACK = "built-in fallback"
+
+
+def _mark_failure(cache: ProviderCatalogCache, agent_id: str, observed_at: datetime) -> None:
+    try:
+        cache.mark_failure(agent_id, observed_at=observed_at)
+    except OSError:
+        pass  # Reporting a cache failure must not stop monitoring.
+
+
+def _replace_legacy_fallback(
+    cache: ProviderCatalogCache, agent: AgentDefinition, observed_at: datetime
+) -> None:
+    """The retired built-in list is not a last good discovery (ADR 0120)."""
+    try:
+        cache.store(
+            agent.agent_id,
+            (ProviderModel(agent.default_model, agent.default_model, (agent.default_effort,)),),
+            source_version="configured fallback",
+            observed_at=observed_at,
+        )
+    except OSError:
+        pass
+
+
+def check_routes(
+    config: HubConfig, cache: ProviderCatalogCache, *, now: datetime
+) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...], tuple[str, ...]]:
+    """Read each configured route once per cycle; metadata only, never inference."""
+    reads: dict[Path, dict[str, frozenset[str]] | None] = {}
+    hidden: dict[str, tuple[str, ...]] = {}
+    failed: list[str] = []
+    default_unserved: list[str] = []
+    for agent in config.agents:
+        if agent.runtime not in ROUTE_RULES or agent.managed_externally:
+            continue
+        path = agent.catalog_route_environment
+        try:
+            # A removed or replaced route setting must not keep filtering the menu.
+            current = cache.load(agent.agent_id)
+            if (
+                current is not None
+                and current.route is not None
+                and (path is None or current.route.route_file != str(path))
+            ):
+                cache.clear_route(agent.agent_id)
+        except OSError:
+            pass  # Monitoring continues; the next cycle retries.
+        if path is None:
+            continue
+        if path not in reads:
+            try:
+                reads[path] = read_served_models(path)
+            except (ProviderCatalogError, OSError, ValueError):
+                reads[path] = None
+        served = reads[path]
+        try:
+            if served is None:
+                raise ProviderCatalogError("route model list is unavailable")
+            outcome = record_route(cache, agent, served, now=now)
+        except (ProviderCatalogError, OSError, ValueError):
+            # Route unknown: the last good result and its age stay in place.
+            failed.append(agent.agent_id)
+            continue
+        if outcome.snapshot is not None and outcome.snapshot.hidden:
+            hidden[agent.agent_id] = outcome.snapshot.hidden
+        if not outcome.default_served:
+            default_unserved.append(agent.agent_id)
+    return hidden, tuple(failed), tuple(default_unserved)
 
 
 def refresh_provider_catalogs(
@@ -130,28 +208,31 @@ def refresh_provider_catalogs(
                 and not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at)
             ):
                 continue
-            previous_ids = {item.model_id for item in before.models} if before else set()
+            previous = cache.load(agent.agent_id, include_hidden=True)
+            previous_ids = {item.model_id for item in previous.models} if previous else set()
             try:
-                snapshot = cache.store(
+                discovered = native_codex_models(config)
+                cache.store(
                     agent.agent_id,
-                    native_codex_models(config),
+                    discovered,
                     source_version=native_source,
                     observed_at=observed_at,
                 )
             except (OSError, RuntimeError):
-                cache.mark_failure(agent.agent_id, observed_at=observed_at)
+                _mark_failure(cache, agent.agent_id, observed_at)
                 failed.append(agent.agent_id)
                 continue
             refreshed.append(agent.agent_id)
             new_ids = tuple(
-                item.model_id for item in snapshot.models if item.model_id not in previous_ids
+                item.model_id for item in discovered if item.model_id not in previous_ids
             )
             if new_ids:
                 added[agent.agent_id] = new_ids
             continue
-        if not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at):
+        before = cache.load(agent.agent_id, include_hidden=True)
+        legacy = before is not None and before.source_version == LEGACY_FALLBACK
+        if not legacy and not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at):
             continue
-        before = cache.load(agent.agent_id)
         previous_ids = {item.model_id for item in before.models} if before else set()
         if agent.runtime == "opencode":
             executable = agent.executable or "opencode"
@@ -163,21 +244,32 @@ def refresh_provider_catalogs(
             discover = partial(antigravity_models, executable, run=run)
         try:
             models = discover()
-            snapshot = cache.store(
+            cache.store(
                 agent.agent_id,
                 models,
                 source_version=provider_source_version(executable, run=run),
                 observed_at=observed_at,
             )
         except (OSError, subprocess.SubprocessError, ProviderCatalogError, RuntimeError):
-            cache.mark_failure(agent.agent_id, observed_at=observed_at)
+            if legacy:
+                _replace_legacy_fallback(cache, agent, observed_at)
+            _mark_failure(cache, agent.agent_id, observed_at)
             failed.append(agent.agent_id)
             continue
         refreshed.append(agent.agent_id)
-        new_ids = tuple(
-            item.model_id for item in snapshot.models if item.model_id not in previous_ids
-        )
+        # From the discovery itself: a model the route hides is still reported.
+        new_ids = tuple(item.model_id for item in models if item.model_id not in previous_ids)
         if before is not None and new_ids:
             added[agent.agent_id] = new_ids
 
-    return CatalogRefreshResult(tuple(refreshed), tuple(failed), added)
+    hidden, route_failed, default_unserved = check_routes(config, cache, now=observed_at)
+    # Report only additions the menu actually shows after this cycle's route check.
+    for agent_id, new_ids in tuple(added.items()):
+        visible = [model_id for model_id in new_ids if model_id not in hidden.get(agent_id, ())]
+        if visible:
+            added[agent_id] = tuple(visible)
+        else:
+            del added[agent_id]
+    return CatalogRefreshResult(
+        tuple(refreshed), tuple(failed), added, hidden, route_failed, default_unserved
+    )

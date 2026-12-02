@@ -166,6 +166,16 @@ configured socket replaces other-source cache, with no threads/inference/helper.
 Controller Refresh requests monitor; only empty cache uses default. Claude display/
 callbacks/refresh use current config locally, invalidating removed choices despite
 fresh cache; obsolete selection remains visible without reset/replacement.
+ADR 0120: `catalog_route_environment` (Codex/Antigravity, private loopback file in
+the Claude route format) is read each monitor cycle via plain `GET /v1/models`;
+owner `openai`/`antigravity`; AGY wire = selector minus closed level suffix, plus
+`gemini-3.1-pro` → `gemini-3.1-pro-preview`. Route block survives discovery
+writes; every cache write takes one reentrant lock; malformed or blank rows or
+an owner with no models = unknown; an unconfigured route clears it. The menu
+always offers the configured default. Launch refusal `external_model_unserved`
+(default included) needs a read of the same route file, 0 ≤ age < one hour.
+Discovery TTL one hour. A row the route starts serving gets `visible_since`,
+which drives the seven-day "new" mark; the first route check sets none.
 
 ### REQ-CMD-003
 

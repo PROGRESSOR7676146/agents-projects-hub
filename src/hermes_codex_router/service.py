@@ -92,7 +92,6 @@ from .project_resolution import (
     resolve_project_context,
 )
 from .provider_catalog import (
-    ANTIGRAVITY_FALLBACK,
     DEFAULT_CATALOG_TTL,
     ProviderCatalogError,
     ProviderModel,
@@ -1510,7 +1509,7 @@ class ProjectHubService:
             # Queue callbacks never share a productive client's RPC reader.
             # The independent monitor owns discovery in either queue runtime.
             # Refresh invalidates freshness, not the selectable last-good models.
-            if cached is None:
+            if cached is None or cached.source_version == "built-in fallback":
                 cached = cache.store(
                     agent_id,
                     (
@@ -1541,13 +1540,19 @@ class ProjectHubService:
             )
         except (OSError, RuntimeError, subprocess.SubprocessError):
             cache.mark_failure(agent_id)
-            if cached is not None:
+            # The retired built-in list is not a last good discovery (ADR 0120).
+            if cached is not None and cached.source_version != "built-in fallback":
                 return cached
             if agent.runtime == "antigravity":
+                # Only the configured choice: a built-in model list goes stale (ADR 0120).
                 cache.store(
                     agent_id,
-                    ANTIGRAVITY_FALLBACK,
-                    source_version="built-in fallback",
+                    (
+                        ProviderModel(
+                            agent.default_model, agent.default_model, (agent.default_effort,)
+                        ),
+                    ),
+                    source_version="configured fallback",
                 )
                 cache.mark_failure(agent_id)
                 fallback = cache.load(agent_id)

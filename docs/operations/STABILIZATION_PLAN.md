@@ -147,8 +147,15 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
   widgets in production (`INPUT_MEDIA_WIDGET_NOT_ALLOWED`); the owner then gets one notice.
 - Definite Claude refusal: after installation, a Claude turn on a model the route refuses
   before any output ends as failed with one "choose another model: /model" notice, and the
-  project is not paused. An Antigravity model refusal still pauses; a check before launch is
-  planned with the model menu fix.
+  project is not paused. An Antigravity model refusal still pauses unless the launch check of
+  ADR 0120 refuses it first.
+- Route-checked menus (ADR 0120): with `catalog_route_environment` set for Codex and
+  Antigravity, the menus show only models the route serves, a newly served alias appears within
+  one monitor cycle, and an Antigravity turn with an unserved model ends with one "choose
+  another model: /model" notice and no pause; a model the route starts serving appears within
+  an hour with the "new" mark. Layer C (`models check` with a diff and an explicit `--live` check
+  of open sessions' models only; other models checked by a new session's first turn) is the next
+  source slice; every stack update and Hub deploy acceptance runs it once it exists.
 
 - Claude CLI store (ADR 0113, v0.11.32): pending the migration deploy, the host update
   tool's nightly `claude-promote` call and the first promotion and rollback in

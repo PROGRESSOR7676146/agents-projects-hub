@@ -700,6 +700,43 @@ class ExternalQueueWorkerTests(unittest.TestCase):
         finally:
             worker.close()
 
+    def test_unserved_model_refusal_fails_and_leaves_the_project_running(self) -> None:
+        first = self.enqueue("antigravity", 41)
+        adapter = Adapter("antigravity")
+        answer = adapter.run_turn
+
+        def refuse_first(**kwargs: object) -> ExternalTurnResult:
+            if adapter.calls == 0:
+                adapter.calls += 1
+                raise ProviderUnavailableError(
+                    "external_model_unserved",
+                    "The selected model is not served by the provider route.",
+                )
+            return answer(**kwargs)
+
+        adapter.run_turn = refuse_first  # type: ignore[method-assign]
+        worker = self.worker("antigravity", adapter)
+        try:
+            self.assertTrue(worker.run_cycle())
+            job = worker.state.get_provider_job(first)
+            self.assertEqual(
+                (job.status, job.error_class, job.error_code),
+                ("failed", "provider_unavailable", "external_model_unserved"),
+            )
+            outbox = worker.state.lease_telegram_outbox("antigravity", "test-sender")
+            assert outbox is not None and outbox.lease_token is not None
+            self.assertIn("не обслуживает маршрут", outbox.telegram_html)
+            self.assertIn("/model", outbox.telegram_html)
+            complete_final_delivery(
+                worker.state, outbox.outbox_id, outbox.lease_token, telegram_message_id=401
+            )
+            # No unknown outcome holds the project: the next request runs.
+            second = self.enqueue("antigravity", 42)
+            self.assertTrue(worker.run_cycle())
+            self.assertEqual(worker.state.get_provider_job(second).status, "result_ready")
+        finally:
+            worker.close()
+
     def test_stop_after_provider_lease_returns_unstarted_job_to_queue(self) -> None:
         job_id = self.enqueue("opencode", 30)
         worker = self.worker("opencode", Adapter("opencode"))
