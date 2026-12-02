@@ -5,6 +5,8 @@ Date: 2026-11-07
 Owner: repository owner
 Amends: [ADR 0087](0087-autonomous-project-upkeep.md) (the elevated-privilege
 reservation and rule 4)
+Amended by: [ADR 0119](0119-stale-worktree-sweep.md) (rule 4: every sweep archives
+and removes worktrees idle for seven days with a tool)
 
 ## Context
 

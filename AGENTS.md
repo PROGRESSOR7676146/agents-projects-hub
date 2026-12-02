@@ -164,8 +164,11 @@ ask for approval one action at a time.
   form or superseded; merge green Dependabot updates; fix and rebase their own
   pull requests; deploy releases as the deploy timing below allows; roll back
   on a failed check; delete branches whose commits are in `main`;
-  remove clean merged worktrees; settle stale uncertain jobs and deliveries
-  through supported Hub commands; keep the handoff and plans current.
+  sweep worktrees with `scripts/prune-worktrees.py`: clean merged ones go,
+  ones idle for seven days go after their work is archived and verified
+  ([ADR 0119](docs/decisions/0119-stale-worktree-sweep.md)); settle stale
+  uncertain jobs and deliveries through supported Hub commands; keep the
+  handoff and plans current.
 - **The owner keeps:** restoring data from a backup, and any step whose only
   way back is a backup restore; credentials and accounts, such as
   `claude setup-token`; steps that need `sudo`; permanent deletion of data or

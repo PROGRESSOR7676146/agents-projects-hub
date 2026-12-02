@@ -1,7 +1,7 @@
 # Routine upkeep sweep
 
 Status: active
-Last updated: 2026-11-26
+Last updated: 2026-12-02
 
 [ADR 0087](../decisions/0087-autonomous-project-upkeep.md) owns what agents
 do on their own and what stays with the owner;
@@ -29,6 +29,15 @@ state. Keep it bounded: a sweep that finds nothing to do should take minutes.
 3. Delete remote branches whose head is reachable from `main`. Keep the
    default, protected, release and recorded long-lived branches, branches with
    an open pull request or an active session, and every unmerged branch.
+4. Sweep the worktrees ([ADR 0119](../decisions/0119-stale-worktree-sweep.md)):
+   run `python3 scripts/prune-worktrees.py status`, then `apply`. It removes
+   clean worktrees merged into `origin/main` after a day of idleness, and any
+   other worktree after seven idle days, once its changes and files are
+   archived and verified and its commits are kept by a branch or an archive
+   ref. It leaves locked worktrees, possible Hub lanes, missing directories and
+   worktrees in use, and says why. Report what it removed, archived and kept.
+   To keep a worktree idle for longer, lock it:
+   `git worktree lock --reason "<owner, purpose, ending event>" <path>`.
 
 ## 2. Installation
 
@@ -37,12 +46,10 @@ coordinate with any other session that is changing it. Use only passive
 checks: `status`, `doctor` and the audits. Never run a live model probe.
 
 1. Read the private handoff and recheck its claims against the live system.
-2. Inspect worktrees for tracked, staged and untracked state. Remove only the
-   clean ones whose head is merged.
-3. Resolve stale uncertain jobs and settle stale deliveries as
+2. Resolve stale uncertain jobs and settle stale deliveries as
    [ADR 0087](../decisions/0087-autonomous-project-upkeep.md) rule 5 allows,
    through the supported commands in [queue recovery](QUEUE_RECOVERY.md).
-4. Take the newest release tag on `main` as the target. Deploy it by day only
+3. Take the newest release tag on `main` as the target. Deploy it by day only
    when the owner explicitly asked to install it or to make a named change
    live on this installation ([ADR 0115](../decisions/0115-owner-requested-day-deploys.md)).
    A request to implement, test, merge, release or tag is not such a request.
@@ -61,7 +68,7 @@ checks: `status`, `doctor` and the audits. Never run a live model probe.
    when the missing condition is one of the reserved steps. A release that
    needs a root-owned runtime installed with `sudo` is such a step: prepare
    the rest and ask for that one command.
-5. On a failed check, roll back at once and record the target as failed. If
+4. On a failed check, roll back at once and record the target as failed. If
    the rollback cannot be verified, stop all changes, keep the evidence and
    tell the owner at once.
 
@@ -117,7 +124,7 @@ what this session created.
    and other evidence stay.
 4. Record in the private handoff what is kept, its purpose and the event that
    ends it. Unrecorded leftovers older than seven days are removed by the
-   sweep in section 2 under the same checks.
+   sweep in section 1 (worktrees) or 2 under the same checks.
 
 ## 4. Report
 
