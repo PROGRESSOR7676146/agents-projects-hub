@@ -165,7 +165,7 @@ ask for approval one action at a time.
   pull requests; deploy releases as the deploy timing below allows; roll back
   on a failed check; delete branches whose commits are in `main`;
   sweep worktrees with `scripts/prune-worktrees.py`: clean merged ones go,
-  ones idle for seven days go after their work is archived
+  ones idle for seven days go after their work is archived and verified
   ([ADR 0119](docs/decisions/0119-stale-worktree-sweep.md)); settle stale
   uncertain jobs and deliveries through supported Hub commands; keep the
   handoff and plans current.

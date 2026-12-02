@@ -460,7 +460,7 @@ def note_worktree_count() -> None:
             ),
             cwd=ROOT,
             check=False,
-            timeout=30,
+            timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
         pass

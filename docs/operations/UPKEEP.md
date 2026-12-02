@@ -30,13 +30,14 @@ state. Keep it bounded: a sweep that finds nothing to do should take minutes.
    default, protected, release and recorded long-lived branches, branches with
    an open pull request or an active session, and every unmerged branch.
 4. Sweep the worktrees ([ADR 0119](../decisions/0119-stale-worktree-sweep.md)):
-   run `scripts/prune-worktrees.py status`, then `apply`. It removes clean
-   worktrees merged into `origin/main` after a day of idleness, and any other
-   worktree after seven idle days, once its uncommitted and untracked files are
-   archived and its head is kept by a branch or an archive ref. It leaves
-   locked worktrees, Hub lanes and worktrees in use, and says why. Report what
-   it removed, archived and kept. To keep a worktree idle for longer, lock it
-   with `git worktree lock --reason "<owner, purpose, ending event>"`.
+   run `python3 scripts/prune-worktrees.py status`, then `apply`. It removes
+   clean worktrees merged into `origin/main` after a day of idleness, and any
+   other worktree after seven idle days, once its changes and files are
+   archived and verified and its commits are kept by a branch or an archive
+   ref. It leaves locked worktrees, possible Hub lanes, missing directories and
+   worktrees in use, and says why. Report what it removed, archived and kept.
+   To keep a worktree idle for longer, lock it:
+   `git worktree lock --reason "<owner, purpose, ending event>" <path>`.
 
 ## 2. Installation
 
