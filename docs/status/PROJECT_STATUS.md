@@ -53,6 +53,7 @@ Offline evidence only; live checks: [backlog](../operations/STABILIZATION_PLAN.m
 | Explicit Codex provider routing | Implemented | Pending | [ADR 0028](../decisions/0028-explicit-codex-provider-routing.md) |
 | Summary-free Codex `/local` and `/return` | Implemented | Required per deployed revision | [REQ-WRITER-006](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0011](../decisions/0011-explicit-native-session-ownership-transfer.md) |
 | Project-group provisioning | Implemented offline; deployment opt-in | Pending canary | [REQ-ONBOARD-006](../product/ONBOARDING_AND_ACCEPTANCE.md), [ADR 0024](../decisions/0024-user-authorized-project-group-provisioning.md) |
+| Missing registry entry recovery | Implemented offline | Live use not verified | [Owner-local registry recovery](../operations/REGISTRY_RECOVERY.md) |
 | Registered-project editing (schema 29) | Implemented offline | Pending canary | [REQ-PROJECT-EDIT-001](../product/ONBOARDING_AND_ACCEPTANCE.md), [ADR 0027](../decisions/0027-no-silent-session-rebind-on-project-relocation.md) |
 | Scoped acceptance actor | Implemented | Live authorization pending | [AC-F-011](../product/ONBOARDING_AND_ACCEPTANCE.md), [ADR 0003](../decisions/0003-scoped-telegram-acceptance-actor.md) |
 | Immutable releases and rollback rehearsal | Implemented offline | Deployment-owned | [REQ-OPS-010](../product/PERSISTENCE_AND_RECOVERY.md), [ADR 0012](../decisions/0012-verifiable-immutable-deployments.md) |

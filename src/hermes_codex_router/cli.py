@@ -14,6 +14,8 @@ from . import (
     delivery_control_cli,
     delivery_hold_cli,
     installed_backup_cli,
+    project_admin,
+    registry_recovery,
 )
 from .acceptance_actor import (
     AcceptanceActorError,
@@ -264,20 +266,8 @@ def _parser() -> argparse.ArgumentParser:
     project_command_retry.add_argument("--bot-identity", required=True)
     project_command_retry.add_argument("--confirm", required=True)
 
-    project = commands.add_parser("project", help="manage the local project registry")
-    project_commands = project.add_subparsers(dest="project_command", required=True)
-    project_list = project_commands.add_parser("list")
-    project_list.add_argument("registry", type=Path)
-    project_add = project_commands.add_parser("add")
-    project_add.add_argument("registry", type=Path)
-    project_add.add_argument("--id", required=True)
-    project_add.add_argument("--name", required=True)
-    project_add.add_argument("--topic", required=True)
-    project_add.add_argument("--root", required=True, type=Path)
-    for name in ("enable", "disable"):
-        item = project_commands.add_parser(name)
-        item.add_argument("registry", type=Path)
-        item.add_argument("project_id")
+    project_admin.add_project_parser(commands)
+    registry_recovery.add_parser(commands)
 
     lane = commands.add_parser("lane", help="manage worktree-backed parallel lanes")
     lane_commands = lane.add_subparsers(dest="lane_command", required=True)
@@ -919,6 +909,7 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "project-provision-resume": _project_provision_resume_command,
     "project-command-retry": _project_command_retry_command,
     "project": _project_command,
+    "registry-recover": registry_recovery.run,
     "lane": _lane_command,
     "validate": _validate_command,
 }

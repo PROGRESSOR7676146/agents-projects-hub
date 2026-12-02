@@ -7,6 +7,7 @@ Operational truth is split by purpose:
 
 - Repository setup, commands, service topology, and configuration examples:
   [`README.md`](../../README.md).
+- Owner-local repair of missing registry entries: [registry recovery](REGISTRY_RECOVERY.md).
 - Independent Hermes/tlive health and recovery:
   [`RECOVERY_PLANE.ru.md`](../RECOVERY_PLANE.ru.md).
 - Self-contained Hub recovery knowledge published for an independent Hermes
