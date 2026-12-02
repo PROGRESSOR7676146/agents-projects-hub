@@ -1509,7 +1509,7 @@ class ProjectHubService:
             # Queue callbacks never share a productive client's RPC reader.
             # The independent monitor owns discovery in either queue runtime.
             # Refresh invalidates freshness, not the selectable last-good models.
-            if cached is None:
+            if cached is None or cached.source_version == "built-in fallback":
                 cached = cache.store(
                     agent_id,
                     (

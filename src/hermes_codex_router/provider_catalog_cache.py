@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from .antigravity_model import split_selector, wire_model
 from .provider_catalog import ProviderModel
@@ -131,6 +131,17 @@ def _timestamp(value: object) -> datetime | None:
     return result if result.tzinfo is not None else result.replace(tzinfo=timezone.utc)
 
 
+def _text(value: object) -> TypeGuard[str]:
+    """A nonempty string that can be hashed and written back as UTF-8."""
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _route(raw: object) -> RouteCheck | None:
     if not isinstance(raw, dict):
         return None
@@ -141,7 +152,7 @@ def _route(raw: object) -> RouteCheck | None:
         checked_at is None
         or not isinstance(rule, str)
         or rule not in WIRE_RULES
-        or not all(isinstance(item, str) and item for item in (keep, keep_effort, route_file))
+        or not all(_text(item) for item in (keep, keep_effort, route_file))
         or not isinstance(served, list)
         or len(served) > MAX_SERVED_MODELS
         or not all(isinstance(item, str) for item in served)
@@ -149,6 +160,16 @@ def _route(raw: object) -> RouteCheck | None:
         return None
     assert isinstance(keep, str) and isinstance(keep_effort, str) and isinstance(route_file, str)
     return RouteCheck(checked_at, rule, frozenset(served), keep, keep_effort, route_file)
+
+
+def _offers(route: RouteCheck, models: list[CachedProviderModel]) -> bool:
+    """Whether a visible row already offers the configured default and its level."""
+    base, level = split_selector(route.keep) if route.rule == "antigravity" else (route.keep, None)
+    return any(
+        model.model_id == route.keep
+        or (model.model_id == base and level is not None and level in model.efforts)
+        for model in models
+    )
 
 
 def _key(agent_id: str, model_id: str) -> str:
@@ -210,7 +231,7 @@ class ProviderCatalogCache:
             callback_key = row.get("callback_key")
             first_seen_at = _timestamp(row.get("first_seen_at"))
             if (
-                not isinstance(model_id, str)
+                not _text(model_id)
                 or not isinstance(label, str)
                 or not isinstance(efforts, list)
                 or not efforts
@@ -241,11 +262,7 @@ class ProviderCatalogCache:
             )
             if not include_hidden:
                 models = [model for model in models if model.model_id not in hidden]
-                offered = {model.model_id for model in models}
-                if route.keep != PROVIDER_SELECTED and not (
-                    route.keep in offered
-                    or (route.rule == "antigravity" and split_selector(route.keep)[0] in offered)
-                ):
+                if route.keep != PROVIDER_SELECTED and not _offers(route, models):
                     models.append(
                         CachedProviderModel(
                             route.keep,

@@ -16,7 +16,7 @@ from .claude_catalog import (
     route_claude_snapshot,
 )
 from .codex_appserver import CodexAppServerClient, UnixWebSocketTransport
-from .hub_config import HubConfig
+from .hub_config import AgentDefinition, HubConfig
 from .model_selection import available_openai_models
 from .provider_catalog import (
     DEFAULT_CATALOG_TTL,
@@ -66,6 +66,32 @@ class CatalogRefreshResult:
     default_unserved: tuple[str, ...] = ()
 
 
+# A cache written by releases that still shipped a built-in Antigravity list.
+LEGACY_FALLBACK = "built-in fallback"
+
+
+def _mark_failure(cache: ProviderCatalogCache, agent_id: str, observed_at: datetime) -> None:
+    try:
+        cache.mark_failure(agent_id, observed_at=observed_at)
+    except OSError:
+        pass  # Reporting a cache failure must not stop monitoring.
+
+
+def _replace_legacy_fallback(
+    cache: ProviderCatalogCache, agent: AgentDefinition, observed_at: datetime
+) -> None:
+    """The retired built-in list is not a last good discovery (ADR 0120)."""
+    try:
+        cache.store(
+            agent.agent_id,
+            (ProviderModel(agent.default_model, agent.default_model, (agent.default_effort,)),),
+            source_version="configured fallback",
+            observed_at=observed_at,
+        )
+    except OSError:
+        pass
+
+
 def check_routes(
     config: HubConfig, cache: ProviderCatalogCache, *, now: datetime
 ) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...], tuple[str, ...]]:
@@ -78,12 +104,18 @@ def check_routes(
         if agent.runtime not in ROUTE_RULES or agent.managed_externally:
             continue
         path = agent.catalog_route_environment
-        if path is None:
-            try:
-                # A removed route setting must not keep filtering the menu.
+        try:
+            # A removed or replaced route setting must not keep filtering the menu.
+            current = cache.load(agent.agent_id)
+            if (
+                current is not None
+                and current.route is not None
+                and (path is None or current.route.route_file != str(path))
+            ):
                 cache.clear_route(agent.agent_id)
-            except OSError:
-                pass  # Monitoring continues; the next cycle retries.
+        except OSError:
+            pass  # Monitoring continues; the next cycle retries.
+        if path is None:
             continue
         if path not in reads:
             try:
@@ -187,7 +219,7 @@ def refresh_provider_catalogs(
                     observed_at=observed_at,
                 )
             except (OSError, RuntimeError):
-                cache.mark_failure(agent.agent_id, observed_at=observed_at)
+                _mark_failure(cache, agent.agent_id, observed_at)
                 failed.append(agent.agent_id)
                 continue
             refreshed.append(agent.agent_id)
@@ -197,9 +229,10 @@ def refresh_provider_catalogs(
             if new_ids:
                 added[agent.agent_id] = new_ids
             continue
-        if not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at):
-            continue
         before = cache.load(agent.agent_id, include_hidden=True)
+        legacy = before is not None and before.source_version == LEGACY_FALLBACK
+        if not legacy and not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at):
+            continue
         previous_ids = {item.model_id for item in before.models} if before else set()
         if agent.runtime == "opencode":
             executable = agent.executable or "opencode"
@@ -218,7 +251,9 @@ def refresh_provider_catalogs(
                 observed_at=observed_at,
             )
         except (OSError, subprocess.SubprocessError, ProviderCatalogError, RuntimeError):
-            cache.mark_failure(agent.agent_id, observed_at=observed_at)
+            if legacy:
+                _replace_legacy_fallback(cache, agent, observed_at)
+            _mark_failure(cache, agent.agent_id, observed_at)
             failed.append(agent.agent_id)
             continue
         refreshed.append(agent.agent_id)
@@ -228,6 +263,13 @@ def refresh_provider_catalogs(
             added[agent.agent_id] = new_ids
 
     hidden, route_failed, default_unserved = check_routes(config, cache, now=observed_at)
+    # Report only additions the menu actually shows after this cycle's route check.
+    for agent_id, new_ids in tuple(added.items()):
+        visible = [model_id for model_id in new_ids if model_id not in hidden.get(agent_id, ())]
+        if visible:
+            added[agent_id] = tuple(visible)
+        else:
+            del added[agent_id]
     return CatalogRefreshResult(
         tuple(refreshed), tuple(failed), added, hidden, route_failed, default_unserved
     )

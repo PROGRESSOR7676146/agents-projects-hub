@@ -59,8 +59,9 @@ agent's owner (`openai` for Codex, `antigravity` for AGY).
   owner means "route unknown": the last good result and its age stay in place.
 - Discovery writes keep the last route result, so a new model list is checked
   on the next cycle without flapping. Every read-modify-write of the shared
-  catalog file takes one reentrant file lock. Removing the route setting clears
-  the route result on the next cycle.
+  catalog file takes one reentrant file lock. Removing or replacing the route
+  setting clears the old route result on the next cycle, even if the new route
+  cannot be read yet.
 - An Antigravity launch is refused before start (`external_model_unserved`)
   when a read of the same route file, under one hour old and not dated in the
   future, shows its model is not served. This includes the configured default:
