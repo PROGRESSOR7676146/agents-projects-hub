@@ -191,6 +191,20 @@ class LaunchCheckTests(unittest.TestCase):
         )
         self.assertEqual(argv[-2:], ("--model", "gemini-3.8-flash-high"))
 
+    def test_direct_message_shows_the_plain_refusal(self) -> None:
+        from hermes_codex_router.external_service import direct_failure_html
+
+        text = direct_failure_html(
+            "Antigravity",
+            ProviderUnavailableError("external_model_unserved", "The selected model is unserved."),
+        )
+        self.assertIn("не обслуживает маршрут", text)
+        self.assertIn("/model", text)
+        self.assertEqual(
+            direct_failure_html("Antigravity", RuntimeError("x")),
+            "Antigravity failed safely (RuntimeError).",
+        )
+
     def test_only_route_checked_antigravity_agents_get_a_check(self) -> None:
         self.assertIsNone(launch_check(self.root / "state.db", replace(self.agy, runtime="codex")))
         self.assertIsNone(

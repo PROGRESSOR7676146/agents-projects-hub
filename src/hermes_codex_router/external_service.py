@@ -12,9 +12,10 @@ from .artifact_delivery import deliver_staged_artifacts_immediately
 from .artifacts import create_job_staging
 from .diagnostic_log import survived
 from .external_admission import record_external_turn
-from .external_runtime import ExternalCliAdapter, ProviderLimitError
+from .external_runtime import ExternalCliAdapter, ProviderLimitError, ProviderUnavailableError
 from .hub_config import HubConfig
 from .metadata import format_agent_response
+from .notice_copy import not_started_notice
 from .provider_catalog import (
     DEFAULT_CATALOG_TTL,
     ProviderCatalogError,
@@ -41,6 +42,19 @@ from .telegram_activity import telegram_activity
 from .telegram_interaction import telegram_contract_version, telegram_turn_prompt
 from .telegram_multipart import send_telegram_html_parts
 from .topic_execution import require_inline_topic
+
+
+def direct_failure_html(display_name: str, error: Exception) -> str:
+    """Owner-facing text for a failed direct-message turn."""
+    if isinstance(error, ProviderLimitError):
+        return html.escape(
+            f"{display_name}: {error.limit.window} limit exhausted. "
+            "Reset time was recorded; use /accounts for the current value."
+        )
+    if isinstance(error, ProviderUnavailableError):
+        # A refusal before start, such as a model the route does not serve (ADR 0120).
+        return not_started_notice(display_name, error.code, error.public_message)
+    return html.escape(f"{display_name} failed safely ({type(error).__name__}).")
 
 
 class ExternalAgentService:
@@ -682,14 +696,11 @@ class ExternalAgentService:
                 self.state.record_runtime_event(
                     self.agent.agent_id, "warning", "provider_limit", exc.limit.to_json()
                 )
-                visible = (
-                    f"{self.agent.display_name}: {exc.limit.window} limit exhausted. "
-                    "Reset time was recorded; use /accounts for the current value."
-                )
-            else:
-                visible = f"{self.agent.display_name} failed safely ({type(exc).__name__})."
             send_telegram_html_parts(
-                self.telegram, message.chat_id, message.thread_id, html.escape(visible)
+                self.telegram,
+                message.chat_id,
+                message.thread_id,
+                direct_failure_html(self.agent.display_name, exc),
             )
             return True
         self.state.finish_dispatch(dispatch_id, success=True)
