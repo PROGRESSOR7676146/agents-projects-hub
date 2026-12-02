@@ -486,7 +486,9 @@ class TestEnvironmentPreflightTests(unittest.TestCase):
         )
 
     def test_short_private_temporary_root_passes(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="preflight-ok-") as directory:
+        # This root nests another tempfile directory and a real AF_UNIX name.
+        # Leave room for private, non-system TMPDIR paths without a long label.
+        with tempfile.TemporaryDirectory(prefix="") as directory:
             result = self.run_preflight(Path(directory))
         self.assertEqual(result.returncode, 0, result.stderr)
 

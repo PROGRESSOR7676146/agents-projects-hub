@@ -3,26 +3,48 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import stat
 import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 from .registry import PROJECT_ID, RegistryError, load_registry
 
 
 @contextmanager
-def registry_lock(path: Path) -> Iterator[None]:
+def registry_lock(path: Path, *, dir_fd: int | None = None) -> Iterator[int]:
     """Serialize local registry read/modify/write operations across processes."""
-    descriptor = os.open(path.with_name(f".{path.name}.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    name = f".{path.name}.lock"
+    lock_path = name if dir_fd is not None else path.with_name(name)
+    descriptor = os.open(
+        lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=dir_fd
+    )
+    locked = False
     try:
-        os.chmod(path.with_name(f".{path.name}.lock"), 0o600)
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise RegistryError("registry lock must be a regular file without hard links")
         fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
+        locked = True
+        current = os.stat(lock_path, dir_fd=dir_fd, follow_symlinks=False)
+        if (current.st_dev, current.st_ino, current.st_nlink) != (info.st_dev, info.st_ino, 1):
+            raise RegistryError("registry lock changed")
+        os.fchmod(descriptor, 0o600)
+        yield descriptor
     finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
+        active = sys.exception()
+        try:
+            try:
+                if locked:
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
+        except Exception:
+            if active is None:
+                raise
 
 
 def _read(path: Path) -> dict[str, object]:
@@ -230,3 +252,20 @@ def set_project_enabled(registry_path: Path, project_id: str, enabled: bool) -> 
             selected["enabled"] = previous
             _atomic_write(registry_path, document)
             raise
+
+
+def add_project_parser(commands: Any) -> None:
+    project = commands.add_parser("project", help="manage the local project registry")
+    project_commands = project.add_subparsers(dest="project_command", required=True)
+    project_list = project_commands.add_parser("list")
+    project_list.add_argument("registry", type=Path)
+    project_add = project_commands.add_parser("add")
+    project_add.add_argument("registry", type=Path)
+    project_add.add_argument("--id", required=True)
+    project_add.add_argument("--name", required=True)
+    project_add.add_argument("--topic", required=True)
+    project_add.add_argument("--root", required=True, type=Path)
+    for name in ("enable", "disable"):
+        item = project_commands.add_parser(name)
+        item.add_argument("registry", type=Path)
+        item.add_argument("project_id")

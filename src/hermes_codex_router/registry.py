@@ -99,10 +99,12 @@ def _is_within(path: Path, parent: Path) -> bool:
     return True
 
 
-def load_registry(path: Path, *, require_exists: bool = True) -> ProjectRegistry:
+def load_registry(
+    path: Path, *, require_exists: bool = True, source: bytes | None = None
+) -> ProjectRegistry:
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        document = json.loads(path.read_text(encoding="utf-8") if source is None else source)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RegistryError(f"cannot read registry: {exc}") from exc
     root = _expect_dict(document, "registry")
     if root.get("schema_version") != 1:
