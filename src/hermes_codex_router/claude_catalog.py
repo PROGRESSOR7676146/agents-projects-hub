@@ -6,21 +6,22 @@ the loopback proxy's model list (no inference) and keeps Anthropic-owned models.
 
 from __future__ import annotations
 
-import fcntl
 import http.client
 import json
-import os
 import re
 import time
 import urllib.request
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
 from .provider_catalog import DEFAULT_CATALOG_TTL, ProviderCatalogError, ProviderModel
-from .provider_catalog_cache import CatalogSnapshot, ProviderCatalogCache
+from .provider_catalog_cache import (
+    CatalogSnapshot,
+    ProviderCatalogCache,
+    catalog_write_lock,
+)
 
 CLAUDE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 _EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
@@ -33,22 +34,6 @@ _ROUTE_DEADLINE_SECONDS = 15.0
 _FAMILIES = ("fable", "opus", "sonnet", "haiku")
 _MAX_ROUTE_BYTES = 1024 * 1024
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,127}")
-
-
-@contextmanager
-def catalog_write_lock(cache: ProviderCatalogCache) -> Iterator[None]:
-    """Serialize the monitor's route store with the Controller's fallback store."""
-    cache.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    descriptor = os.open(
-        cache.path.with_name(cache.path.name + ".lock"),
-        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
-        0o600,
-    )
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(descriptor)
 
 
 class ClaudeRouteSettings(Protocol):

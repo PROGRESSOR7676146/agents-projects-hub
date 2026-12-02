@@ -75,8 +75,15 @@ def check_routes(
     failed: list[str] = []
     default_unserved: list[str] = []
     for agent in config.agents:
+        if agent.runtime not in ROUTE_RULES or agent.managed_externally:
+            continue
         path = agent.catalog_route_environment
-        if path is None or agent.managed_externally or agent.runtime not in ROUTE_RULES:
+        if path is None:
+            try:
+                # A removed route setting must not keep filtering the menu.
+                cache.clear_route(agent.agent_id)
+            except OSError:
+                pass  # Monitoring continues; the next cycle retries.
             continue
         if path not in reads:
             try:
@@ -169,11 +176,13 @@ def refresh_provider_catalogs(
                 and not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at)
             ):
                 continue
-            previous_ids = {item.model_id for item in before.models} if before else set()
+            previous = cache.load(agent.agent_id, include_hidden=True)
+            previous_ids = {item.model_id for item in previous.models} if previous else set()
             try:
-                snapshot = cache.store(
+                discovered = native_codex_models(config)
+                cache.store(
                     agent.agent_id,
-                    native_codex_models(config),
+                    discovered,
                     source_version=native_source,
                     observed_at=observed_at,
                 )
@@ -183,14 +192,14 @@ def refresh_provider_catalogs(
                 continue
             refreshed.append(agent.agent_id)
             new_ids = tuple(
-                item.model_id for item in snapshot.models if item.model_id not in previous_ids
+                item.model_id for item in discovered if item.model_id not in previous_ids
             )
             if new_ids:
                 added[agent.agent_id] = new_ids
             continue
         if not cache.is_stale(agent.agent_id, max_age=max_age, now=observed_at):
             continue
-        before = cache.load(agent.agent_id)
+        before = cache.load(agent.agent_id, include_hidden=True)
         previous_ids = {item.model_id for item in before.models} if before else set()
         if agent.runtime == "opencode":
             executable = agent.executable or "opencode"
@@ -202,7 +211,7 @@ def refresh_provider_catalogs(
             discover = partial(antigravity_models, executable, run=run)
         try:
             models = discover()
-            snapshot = cache.store(
+            cache.store(
                 agent.agent_id,
                 models,
                 source_version=provider_source_version(executable, run=run),
@@ -213,9 +222,8 @@ def refresh_provider_catalogs(
             failed.append(agent.agent_id)
             continue
         refreshed.append(agent.agent_id)
-        new_ids = tuple(
-            item.model_id for item in snapshot.models if item.model_id not in previous_ids
-        )
+        # From the discovery itself: a model the route hides is still reported.
+        new_ids = tuple(item.model_id for item in models if item.model_id not in previous_ids)
         if before is not None and new_ids:
             added[agent.agent_id] = new_ids
 

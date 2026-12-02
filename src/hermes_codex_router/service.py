@@ -1540,7 +1540,8 @@ class ProjectHubService:
             )
         except (OSError, RuntimeError, subprocess.SubprocessError):
             cache.mark_failure(agent_id)
-            if cached is not None:
+            # The retired built-in list is not a last good discovery (ADR 0120).
+            if cached is not None and cached.source_version != "built-in fallback":
                 return cached
             if agent.runtime == "antigravity":
                 # Only the configured choice: a built-in model list goes stale (ADR 0120).

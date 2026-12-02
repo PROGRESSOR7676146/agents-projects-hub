@@ -52,15 +52,23 @@ agent's owner (`openai` for Codex, `antigravity` for AGY).
   `gemini-3.1-pro-preview`.
 - The menu leaves out discovered models whose wire name the route does not
   serve. A model returns as soon as the route serves it. The configured default
-  always stays selectable, and an unserved default raises a warning.
-- A read that fails, has a malformed row, or lists no models for the owner
-  means "route unknown": the last good result and its age stay in place.
+  is always offered, even when discovery does not list it, so a menu never
+  becomes empty and the raw discovery is never overwritten. An unserved default
+  raises a warning, which stays open while the route cannot be read.
+- A read that fails, has a malformed or blank row, or lists no models for the
+  owner means "route unknown": the last good result and its age stay in place.
 - Discovery writes keep the last route result, so a new model list is checked
-  on the next cycle without flapping.
-- An Antigravity launch whose model a successful read in the last hour excludes
-  is refused before start (`external_model_unserved`): no work ran, and the
-  owner is pointed to `/model`. Older evidence still shapes the menu, but it
-  never refuses a launch.
+  on the next cycle without flapping. Every read-modify-write of the shared
+  catalog file takes one reentrant file lock. Removing the route setting clears
+  the route result on the next cycle.
+- An Antigravity launch is refused before start (`external_model_unserved`)
+  when a read of the same route file, under one hour old and not dated in the
+  future, shows its model is not served. This includes the configured default:
+  the menu still offers it, but a turn with it could only fail later with an
+  unknown outcome. No work ran, and the owner is pointed to `/model`. Older
+  evidence still shapes the menu, but it never refuses a launch.
+- A cache left by an earlier release with the retired built-in list is not
+  treated as a last good discovery.
 - Claude needs no separate passive check, because its menu already comes from
   the route list.
 
@@ -83,7 +91,8 @@ runs it.
   marked new. A model the route stops serving leaves the menu within one
   monitor cycle.
 - The menu is only as current as the last successful route read; the age is
-  kept, and the launch check ignores evidence older than an hour.
+  kept, and the launch check ignores evidence older than an hour. A changed
+  default reaches the stored route result on the next cycle.
 - The AGY wire rule is a small table that the next AGY update could invalidate.
   The planned update check is the guard: a wrong rule shows up as a hidden
   working model or a refused turn in the acceptance diff.

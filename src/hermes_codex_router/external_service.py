@@ -216,7 +216,8 @@ class ExternalAgentService:
             return cache.store(self.agent.agent_id, models, source_version="provider CLI")
         except (OSError, RuntimeError, ProviderCatalogError):
             cache.mark_failure(self.agent.agent_id)
-            if cached is not None:
+            # The retired built-in list is not a last good discovery (ADR 0120).
+            if cached is not None and cached.source_version != "built-in fallback":
                 return cached
             if self.agent.runtime == "antigravity":
                 # Only the configured choice: a built-in model list goes stale (ADR 0120).

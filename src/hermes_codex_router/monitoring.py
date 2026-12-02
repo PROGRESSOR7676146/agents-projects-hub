@@ -397,6 +397,10 @@ def _run_monitor_once(
         ):
             unobserved_keys += ("tlive:approval-surface",)
         alerts += _catalog_alerts(config, catalog_refresh)
+        # An unreadable route proves nothing about an earlier unserved default.
+        unobserved_keys += tuple(
+            f"catalog:{agent_id}:default-unserved" for agent_id in catalog_refresh.route_failed
+        )
         alerts = classify_alerts(alerts, runtime_health)
         incident_status = _project_incidents(journal, alerts, unobserved_keys=unobserved_keys)
         delivered: list[str] = []

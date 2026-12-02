@@ -15,9 +15,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
 
-from .claude_catalog import catalog_write_lock, fetch_route_model_rows
+from .claude_catalog import fetch_route_model_rows
 from .provider_catalog import ProviderCatalogError
-from .provider_catalog_cache import CatalogSnapshot, ProviderCatalogCache
+from .provider_catalog_cache import (
+    PROVIDER_SELECTED,
+    CatalogSnapshot,
+    ProviderCatalogCache,
+    wire_name,
+)
 
 # Runtime -> (catalog owner of its models on the route, wire-name rule).
 ROUTE_RULES: Mapping[str, tuple[str, str]] = {
@@ -35,6 +40,10 @@ class RouteAgent(Protocol):
     def runtime(self) -> str: ...
     @property
     def default_model(self) -> str: ...
+    @property
+    def default_effort(self) -> str: ...
+    @property
+    def catalog_route_environment(self) -> Path | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,14 +59,23 @@ def served_by_owner(rows: Sequence[object]) -> dict[str, frozenset[str]]:
         if not isinstance(row, dict):
             raise ProviderCatalogError("route model list row is malformed")
         model_id, owner = row.get("id"), row.get("owned_by")
-        if not isinstance(model_id, str) or not isinstance(owner, str) or not model_id:
+        if (
+            not isinstance(model_id, str)
+            or not isinstance(owner, str)
+            or not model_id.strip()
+            or not owner.strip()
+        ):
             raise ProviderCatalogError("route model list row is malformed")
         grouped.setdefault(owner, set()).add(model_id)
     return {owner: frozenset(ids) for owner, ids in grouped.items()}
 
 
 def read_served_models(route_environment: Path) -> dict[str, frozenset[str]]:
-    return served_by_owner(fetch_route_model_rows(route_environment, anthropic=False))
+    try:
+        rows = fetch_route_model_rows(route_environment, anthropic=False)
+    except RecursionError as error:  # deeply nested JSON within the size bound
+        raise ProviderCatalogError("route model list is malformed") from error
+    return served_by_owner(rows)
 
 
 def record_route(
@@ -74,19 +92,19 @@ def record_route(
         # An owner with no models at all is more likely a renamed scheme or a
         # partial proxy start than a route that serves nothing: route unknown.
         raise ProviderCatalogError(f"route lists no {owner} models")
-    with catalog_write_lock(cache):
-        snapshot = cache.set_route(
-            agent.agent_id,
-            served=names,
-            rule=rule,
-            keep=agent.default_model,
-            checked_at=now,
-        )
-    route = snapshot.route if snapshot is not None else None
+    assert agent.catalog_route_environment is not None
+    snapshot = cache.set_route(
+        agent.agent_id,
+        served=names,
+        rule=rule,
+        keep=agent.default_model,
+        keep_effort=agent.default_effort,
+        route_file=str(agent.catalog_route_environment),
+        checked_at=now,
+    )
+    # Judged from the read itself, so it holds before the first discovery too.
     default_served = (
-        agent.default_model == "provider-selected"
-        or route is None
-        or route.wire_name(agent.default_model) in route.served
+        agent.default_model == PROVIDER_SELECTED or wire_name(rule, agent.default_model) in names
     )
     return RouteOutcome(snapshot, default_served)
 
@@ -96,27 +114,28 @@ def model_unserved(
     agent_id: str,
     model: str,
     *,
+    route_file: str,
     now: datetime | None = None,
 ) -> bool:
-    """True only when a recent successful route read shows the model is not served."""
+    """True only when a recent read of this route shows the model is not served.
+
+    The configured default is refused too: the menu keeps it selectable, but a
+    turn with it would only fail later with an unknown outcome.
+    """
     snapshot = cache.load(agent_id)
     route = snapshot.route if snapshot is not None else None
-    if route is None:
+    if route is None or route.route_file != route_file or model == PROVIDER_SELECTED:
         return False
-    evaluated = now or datetime.now(timezone.utc)
-    if evaluated - route.checked_at > PREFLIGHT_MAX_AGE:
+    age = (now or datetime.now(timezone.utc)) - route.checked_at
+    if not timedelta(0) <= age < PREFLIGHT_MAX_AGE:
         return False
-    return route.wire_name(model) not in route.served and model != route.keep
+    return not route.serves(model)
 
 
-class LaunchAgent(RouteAgent, Protocol):
-    @property
-    def catalog_route_environment(self) -> Path | None: ...
-
-
-def launch_check(state_path: Path, agent: LaunchAgent) -> Callable[[str], bool] | None:
+def launch_check(state_path: Path, agent: RouteAgent) -> Callable[[str], bool] | None:
     """The adapter's pre-start check for a route-checked Antigravity agent."""
     if agent.runtime != "antigravity" or agent.catalog_route_environment is None:
         return None
     cache = ProviderCatalogCache(state_path.with_name("provider-model-catalogs.json"))
-    return lambda model: model_unserved(cache, agent.agent_id, model)
+    route_file = str(agent.catalog_route_environment)
+    return lambda model: model_unserved(cache, agent.agent_id, model, route_file=route_file)

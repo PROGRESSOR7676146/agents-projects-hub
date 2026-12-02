@@ -170,8 +170,10 @@ ADR 0120: `catalog_route_environment` (Codex/Antigravity, private loopback file 
 the Claude route format) is read each monitor cycle via plain `GET /v1/models`;
 owner `openai`/`antigravity`; AGY wire = selector minus closed level suffix, plus
 `gemini-3.1-pro` → `gemini-3.1-pro-preview`. Route block survives discovery
-writes; malformed rows or an owner with no models = unknown. Launch refusal code
-`external_model_unserved` needs a read under one hour old.
+writes; every cache write takes one reentrant lock; malformed or blank rows or
+an owner with no models = unknown; an unconfigured route clears it. The menu
+always offers the configured default. Launch refusal `external_model_unserved`
+(default included) needs a read of the same route file, 0 ≤ age < one hour.
 
 ### REQ-CMD-003
 

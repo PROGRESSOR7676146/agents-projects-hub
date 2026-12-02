@@ -1,19 +1,66 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .antigravity_model import wire_model
+from .antigravity_model import split_selector, wire_model
 from .provider_catalog import ProviderModel
 
 # How a menu model becomes the name its route must serve (ADR 0120).
 WIRE_RULES = frozenset({"exact", "antigravity"})
 MAX_SERVED_MODELS = 1024
+# The default that means "let the provider choose"; it never names a route model.
+PROVIDER_SELECTED = "provider-selected"
+
+_held = threading.local()
+
+
+@contextmanager
+def catalog_write_lock(cache: ProviderCatalogCache) -> Iterator[None]:
+    """Serialize every read-modify-write of the shared catalog file.
+
+    The file holds all providers, so any writer that skips the lock can undo
+    another's update. The lock is reentrant within one thread, so a caller may
+    hold it around several cache operations.
+    """
+    held: dict[Path, int] = getattr(_held, "paths", None) or {}
+    _held.paths = held
+    if cache.path in held:
+        held[cache.path] += 1
+        try:
+            yield
+        finally:
+            held[cache.path] -= 1
+        return
+    cache.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = os.open(
+        cache.path.with_name(cache.path.name + ".lock"),
+        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
+        0o600,
+    )
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        held[cache.path] = 1
+        try:
+            yield
+        finally:
+            del held[cache.path]
+    finally:
+        os.close(descriptor)
+
+
+def wire_name(rule: str, model_id: str) -> str:
+    """The name a provider sends to its route for this menu model."""
+    return wire_model(model_id) if rule == "antigravity" else model_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,14 +96,17 @@ class RouteCheck:
     checked_at: datetime
     rule: str
     served: frozenset[str]
+    # The configured default and its effort: always selectable in the menu.
     keep: str
+    keep_effort: str
+    # The route file this evidence came from; other files ignore it.
+    route_file: str
 
     def wire_name(self, model_id: str) -> str:
-        return wire_model(model_id) if self.rule == "antigravity" else model_id
+        return wire_name(self.rule, model_id)
 
     def serves(self, model_id: str) -> bool:
-        """The configured default stays selectable; Hub never rewrites it."""
-        return model_id == self.keep or self.wire_name(model_id) in self.served
+        return self.wire_name(model_id) in self.served
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,8 +121,8 @@ class CatalogSnapshot:
     route: RouteCheck | None = None
 
 
-def _timestamp(value: str | None) -> datetime | None:
-    if value is None:
+def _timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
         return None
     try:
         result = datetime.fromisoformat(value)
@@ -85,17 +135,20 @@ def _route(raw: object) -> RouteCheck | None:
     if not isinstance(raw, dict):
         return None
     checked_at = _timestamp(raw.get("checked_at"))
-    rule, served, keep = raw.get("rule"), raw.get("served"), raw.get("keep")
+    rule, served = raw.get("rule"), raw.get("served")
+    keep, keep_effort, route_file = raw.get("keep"), raw.get("keep_effort"), raw.get("route_file")
     if (
         checked_at is None
+        or not isinstance(rule, str)
         or rule not in WIRE_RULES
-        or not isinstance(keep, str)
+        or not all(isinstance(item, str) and item for item in (keep, keep_effort, route_file))
         or not isinstance(served, list)
         or len(served) > MAX_SERVED_MODELS
         or not all(isinstance(item, str) for item in served)
     ):
         return None
-    return RouteCheck(checked_at, rule, frozenset(served), keep)
+    assert isinstance(keep, str) and isinstance(keep_effort, str) and isinstance(route_file, str)
+    return RouteCheck(checked_at, rule, frozenset(served), keep, keep_effort, route_file)
 
 
 def _key(agent_id: str, model_id: str) -> str:
@@ -132,11 +185,13 @@ class ProviderCatalogCache:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def load(self, agent_id: str) -> CatalogSnapshot | None:
-        """The menu: discovered models that the last route check did not exclude."""
-        return self._load(agent_id, filtered=True)
+    def load(self, agent_id: str, *, include_hidden: bool = False) -> CatalogSnapshot | None:
+        """The menu: discovered models that the last route check did not exclude.
 
-    def _load(self, agent_id: str, *, filtered: bool) -> CatalogSnapshot | None:
+        With a route check, the configured default is always offered, even when
+        discovery did not list it (ADR 0120). `include_hidden` returns the raw
+        discovery instead.
+        """
         raw = self._read().get("providers", {}).get(agent_id)
         if not isinstance(raw, dict):
             return None
@@ -177,14 +232,31 @@ class ProviderCatalogCache:
             )
         source_version = raw.get("source_version")
         route = _route(raw.get("route"))
-        hidden = (
-            tuple(model.model_id for model in models if not route.serves(model.model_id))
-            if route is not None
-            else ()
-        )
+        hidden: tuple[str, ...] = ()
+        if route is not None:
+            hidden = tuple(
+                model.model_id
+                for model in models
+                if model.model_id != route.keep and not route.serves(model.model_id)
+            )
+            if not include_hidden:
+                models = [model for model in models if model.model_id not in hidden]
+                offered = {model.model_id for model in models}
+                if route.keep != PROVIDER_SELECTED and not (
+                    route.keep in offered
+                    or (route.rule == "antigravity" and split_selector(route.keep)[0] in offered)
+                ):
+                    models.append(
+                        CachedProviderModel(
+                            route.keep,
+                            route.keep,
+                            (route.keep_effort,),
+                            _key(agent_id, route.keep),
+                        )
+                    )
         return CatalogSnapshot(
             agent_id,
-            tuple(model for model in models if not filtered or model.model_id not in hidden),
+            tuple(models),
             updated_at,
             source_version if isinstance(source_version, str) else None,
             _timestamp(raw.get("last_failure_at")),
@@ -204,7 +276,18 @@ class ProviderCatalogCache:
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
 
-        existing = self._load(agent_id, filtered=False)
+        with catalog_write_lock(self):
+            return self._store(agent_id, models, source_version=source_version, now=now)
+
+    def _store(
+        self,
+        agent_id: str,
+        models: tuple[ProviderModel, ...],
+        *,
+        source_version: str | None,
+        now: datetime,
+    ) -> CatalogSnapshot:
+        existing = self.load(agent_id, include_hidden=True)
         existing_first_seen: dict[str, datetime | None] = {}
         if existing is not None:
             for item in existing.models:
@@ -265,46 +348,64 @@ class ProviderCatalogCache:
         served: frozenset[str],
         rule: str,
         keep: str,
+        keep_effort: str,
+        route_file: str,
         checked_at: datetime,
     ) -> CatalogSnapshot | None:
-        """Record a successful route read; the caller holds the catalog write lock."""
+        """Record a successful route read for an agent that has a discovered catalog."""
         if rule not in WIRE_RULES or len(served) > MAX_SERVED_MODELS:
             raise ValueError("invalid route check")
         if checked_at.tzinfo is None:
             checked_at = checked_at.replace(tzinfo=timezone.utc)
-        value = self._read()
-        raw = value["providers"].get(agent_id)
-        if not isinstance(raw, dict):
-            return None
-        raw["route"] = {
-            "checked_at": checked_at.isoformat(),
-            "rule": rule,
-            "served": sorted(served),
-            "keep": keep,
-        }
-        self._write(value)
-        return self.load(agent_id)
+        with catalog_write_lock(self):
+            value = self._read()
+            raw = value["providers"].get(agent_id)
+            if not isinstance(raw, dict):
+                return None
+            raw["route"] = {
+                "checked_at": checked_at.isoformat(),
+                "rule": rule,
+                "served": sorted(served),
+                "keep": keep,
+                "keep_effort": keep_effort,
+                "route_file": route_file,
+            }
+            self._write(value)
+            return self.load(agent_id)
+
+    def clear_route(self, agent_id: str) -> bool:
+        """Forget route evidence once the agent no longer configures a route."""
+        with catalog_write_lock(self):
+            value = self._read()
+            raw = value["providers"].get(agent_id)
+            if not isinstance(raw, dict) or "route" not in raw:
+                return False
+            del raw["route"]
+            self._write(value)
+            return True
 
     def request_refresh(self, agent_id: str) -> None:
         """Ask the monitor for discovery while retaining the displayed choices."""
-        value = self._read()
-        raw = value["providers"].get(agent_id)
-        if isinstance(raw, dict):
-            raw["refresh_requested"] = True
-            self._write(value)
+        with catalog_write_lock(self):
+            value = self._read()
+            raw = value["providers"].get(agent_id)
+            if isinstance(raw, dict):
+                raw["refresh_requested"] = True
+                self._write(value)
 
     def mark_failure(self, agent_id: str, *, observed_at: datetime | None = None) -> None:
-        value = self._read()
-        providers = value["providers"]
-        assert isinstance(providers, dict)
-        raw = providers.get(agent_id)
-        if not isinstance(raw, dict):
-            return
         now = observed_at or datetime.now(timezone.utc)
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
-        raw["last_failure_at"] = now.isoformat()
-        self._write(value)
+        with catalog_write_lock(self):
+            value = self._read()
+            providers = value["providers"]
+            assert isinstance(providers, dict)
+            raw = providers.get(agent_id)
+            if not isinstance(raw, dict):
+                return
+            raw["last_failure_at"] = now.isoformat()
+            self._write(value)
 
     def is_stale(
         self,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from dataclasses import replace
@@ -20,6 +21,7 @@ from hermes_codex_router.served_models import (
 )
 
 NOW = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+ROUTE = Path("/home/example/.config/hub/route.environment")
 AGY_SERVED = {
     "antigravity": frozenset(
         {"gemini-3.8-flash", "gemini-3.8-flash-tiered", "gemini-4-neon-high", "gemini-4-neon-low"}
@@ -32,7 +34,9 @@ def _model(model_id: str, *efforts: str) -> ProviderModel:
     return ProviderModel(model_id, model_id, efforts or ("default",))
 
 
-def _agent(agent_id: str, runtime: str, default: str, route: Path | None) -> AgentDefinition:
+def _agent(
+    agent_id: str, runtime: str, default: str, route: Path | None = ROUTE
+) -> AgentDefinition:
     return AgentDefinition(
         agent_id,
         agent_id.title(),
@@ -51,7 +55,7 @@ class RouteCacheTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.cache = ProviderCatalogCache(Path(self.directory.name) / "catalogs.json")
-        self.agy = _agent("antigravity", "antigravity", "provider-selected", None)
+        self.agy = _agent("antigravity", "antigravity", "provider-selected")
 
     def tearDown(self) -> None:
         self.directory.cleanup()
@@ -90,7 +94,7 @@ class RouteCacheTests(unittest.TestCase):
         assert snapshot is not None and snapshot.route is not None
         self.assertEqual(snapshot.hidden, ("gemini-4-neon", "gemini-4-carbon"))
         # A model hidden earlier keeps its first sighting; it is not "new" when it returns.
-        everything = self.cache._load("antigravity", filtered=False)
+        everything = self.cache.load("antigravity", include_hidden=True)
         assert everything is not None
         neon = next(item for item in everything.models if item.model_id == "gemini-4-neon")
         self.assertEqual(neon.first_seen_at, NOW - timedelta(days=20))
@@ -106,7 +110,7 @@ class RouteCacheTests(unittest.TestCase):
         self.assertEqual(snapshot.hidden, ())
 
     def test_codex_uses_exact_names_and_never_hides_the_default(self) -> None:
-        codex = _agent("codex", "codex", "gpt-5.5", None)
+        codex = _agent("codex", "codex", "gpt-5.5")
         self.cache.store(
             "codex",
             (_model("gpt-6-sol", "high"), _model("gpt-5.5", "high"), _model("gpt-4", "high")),
@@ -135,7 +139,13 @@ class RouteCacheTests(unittest.TestCase):
             served_by_owner([{"id": "a", "owned_by": "openai"}, {"id": "b", "owned_by": "x"}]),
             {"openai": frozenset({"a"}), "x": frozenset({"b"})},
         )
-        for row in ({"id": "a"}, {"id": "", "owned_by": "openai"}, "a"):
+        for row in (
+            {"id": "a"},
+            {"id": "", "owned_by": "openai"},
+            {"id": " ", "owned_by": "openai"},
+            {"id": "a", "owned_by": " "},
+            "a",
+        ):
             with self.subTest(row=row), self.assertRaises(ProviderCatalogError):
                 served_by_owner([{"id": "ok", "owned_by": "openai"}, row])
 
@@ -143,12 +153,52 @@ class RouteCacheTests(unittest.TestCase):
         self._store_agy(_model("gemini-4-neon"))
         record_route(self.cache, self.agy, AGY_SERVED, now=NOW)
         value = self.cache._read()
-        value["providers"]["antigravity"]["route"]["rule"] = "guess"
-        self.cache._write(value)
+        for field, bad in (("rule", "guess"), ("rule", []), ("checked_at", 123), ("keep", None)):
+            with self.subTest(field=field, bad=bad):
+                broken = self.cache._read()
+                broken["providers"]["antigravity"]["route"] = dict(
+                    value["providers"]["antigravity"]["route"], **{field: bad}
+                )
+                self.cache._write(broken)
+                snapshot = self.cache.load("antigravity")
+                assert snapshot is not None
+                self.assertIsNone(snapshot.route)
+                self.assertEqual([model.model_id for model in snapshot.models], ["gemini-4-neon"])
+
+    def test_menu_never_loses_the_configured_default(self) -> None:
+        # Nothing discovered is served and discovery does not list the default.
+        codex = _agent("codex", "codex", "gpt-6-sol")
+        self.cache.store(
+            "codex", (_model("gpt-4", "high"),), source_version="native", observed_at=NOW
+        )
+        record_route(self.cache, codex, AGY_SERVED, now=NOW)
+        snapshot = self.cache.load("codex")
+        assert snapshot is not None
+        self.assertEqual(
+            [(model.model_id, model.efforts) for model in snapshot.models],
+            [("gpt-6-sol", ("high",))],
+        )
+        raw = self.cache.load("codex", include_hidden=True)
+        assert raw is not None
+        self.assertEqual([model.model_id for model in raw.models], ["gpt-4"])
+
+    def test_levelled_default_is_represented_by_its_model(self) -> None:
+        agy = _agent("antigravity", "antigravity", "gemini-3.8-flash-high")
+        self._store_agy(_model("gemini-3.8-flash", "high"), _model("gemini-4-neon", "high"))
+        record_route(self.cache, agy, AGY_SERVED, now=NOW)
         snapshot = self.cache.load("antigravity")
         assert snapshot is not None
-        self.assertIsNone(snapshot.route)
-        self.assertEqual([model.model_id for model in snapshot.models], ["gemini-4-neon"])
+        self.assertEqual([model.model_id for model in snapshot.models], ["gemini-3.8-flash"])
+
+    def test_shared_lock_is_reentrant_for_one_thread(self) -> None:
+        from hermes_codex_router.provider_catalog_cache import catalog_write_lock
+
+        with catalog_write_lock(self.cache), catalog_write_lock(self.cache):
+            self._store_agy(_model("gemini-3.8-flash"))
+            self.cache.mark_failure("antigravity", observed_at=NOW)
+        snapshot = self.cache.load("antigravity")
+        assert snapshot is not None
+        self.assertEqual(snapshot.last_failure_at, NOW)
 
 
 class LaunchCheckTests(unittest.TestCase):
@@ -156,7 +206,8 @@ class LaunchCheckTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
         self.cache = ProviderCatalogCache(self.root / "provider-model-catalogs.json")
-        self.agy = _agent("antigravity", "antigravity", "provider-selected", self.root / "route")
+        self.agy = _agent("antigravity", "antigravity", "gemini-4-neon", self.root / "route")
+        self.route_file = str(self.root / "route")
         self.cache.store(
             "antigravity",
             (_model("gemini-3.8-flash"), _model("gemini-4-neon")),
@@ -167,16 +218,23 @@ class LaunchCheckTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.directory.cleanup()
 
-    def test_refuses_only_on_a_recent_successful_read(self) -> None:
-        self.assertFalse(model_unserved(self.cache, "antigravity", "gemini-4-neon", now=NOW))
+    def test_refuses_only_on_a_recent_read_of_the_same_route(self) -> None:
+        def unserved(model: str, at: datetime, route_file: str | None = None) -> bool:
+            return model_unserved(
+                self.cache, "antigravity", model, route_file=route_file or self.route_file, now=at
+            )
+
+        self.assertFalse(unserved("gemini-4-neon", NOW))
         record_route(self.cache, self.agy, AGY_SERVED, now=NOW)
         later = NOW + timedelta(minutes=30)
-        self.assertTrue(model_unserved(self.cache, "antigravity", "gemini-4-neon", now=later))
-        self.assertTrue(model_unserved(self.cache, "antigravity", "gemini-4-neon-high", now=later))
-        self.assertFalse(model_unserved(self.cache, "antigravity", "gemini-3.8-flash", now=later))
-        self.assertFalse(model_unserved(self.cache, "antigravity", "provider-selected", now=later))
-        stale = NOW + timedelta(hours=2)
-        self.assertFalse(model_unserved(self.cache, "antigravity", "gemini-4-neon", now=stale))
+        # The configured default is refused too; the menu still offers it.
+        self.assertTrue(unserved("gemini-4-neon", later))
+        self.assertTrue(unserved("gemini-4-neon-high", later))
+        self.assertFalse(unserved("gemini-3.8-flash", later))
+        self.assertFalse(unserved("provider-selected", later))
+        self.assertFalse(unserved("gemini-4-neon", later, "/home/example/other-route"))
+        self.assertFalse(unserved("gemini-4-neon", NOW + timedelta(hours=1)))
+        self.assertFalse(unserved("gemini-4-neon", NOW - timedelta(minutes=1)))
 
     def test_adapter_refuses_an_unserved_model_before_launch(self) -> None:
         check = launch_check(self.root / "state.db", self.agy)
@@ -269,6 +327,58 @@ class RefreshRouteTests(unittest.TestCase):
             assert snapshot is not None and snapshot.route is not None
             self.assertEqual(snapshot.route.checked_at, NOW)
             self.assertEqual(snapshot.hidden, ("gemini-4-neon",))
+
+    def test_removed_route_setting_clears_the_filter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            agy = _agent("antigravity", "antigravity", "provider-selected", root / "route")
+            cache = ProviderCatalogCache(root / "provider-model-catalogs.json")
+            cache.store(
+                "antigravity", (_model("gemini-4-neon"),), source_version="1.0", observed_at=NOW
+            )
+            record_route(cache, agy, AGY_SERVED, now=NOW)
+            config = self._config(root, replace(agy, catalog_route_environment=None))
+            refresh_provider_catalogs(config, now=NOW)
+            snapshot = cache.load("antigravity")
+            assert snapshot is not None
+            self.assertIsNone(snapshot.route)
+            self.assertEqual([model.model_id for model in snapshot.models], ["gemini-4-neon"])
+
+    def test_new_model_is_reported_even_when_the_route_hides_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            agy = _agent("antigravity", "antigravity", "provider-selected", root / "route")
+            cache = ProviderCatalogCache(root / "provider-model-catalogs.json")
+            cache.store(
+                "antigravity",
+                (_model("gemini-3.8-flash", "high"),),
+                source_version="1.0",
+                observed_at=NOW - timedelta(days=1),
+            )
+            output = "gemini-3.8-flash-high\tFlash\ngemini-4-carbon-high\tCarbon\n"
+
+            def run(argv: object, **_: object) -> subprocess.CompletedProcess[str]:
+                return subprocess.CompletedProcess(argv, 0, output, "")
+
+            with patch(
+                "hermes_codex_router.catalog_refresh.read_served_models",
+                return_value=AGY_SERVED,
+            ):
+                result = refresh_provider_catalogs(self._config(root, agy), now=NOW, run=run)
+            self.assertEqual(result.added, {"antigravity": ("gemini-4-carbon",)})
+            self.assertEqual(result.hidden, {"antigravity": ("gemini-4-carbon",)})
+
+    def test_deeply_nested_route_answer_is_route_unknown(self) -> None:
+        from hermes_codex_router.served_models import read_served_models
+
+        with (
+            patch(
+                "hermes_codex_router.served_models.fetch_route_model_rows",
+                side_effect=RecursionError,
+            ),
+            self.assertRaises(ProviderCatalogError),
+        ):
+            read_served_models(ROUTE)
 
     def test_unconfigured_route_is_never_read(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
