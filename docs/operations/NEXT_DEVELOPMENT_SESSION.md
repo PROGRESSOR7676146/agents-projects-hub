@@ -1,16 +1,17 @@
 # Next session: integrate stop fixes, then Claude developer workflow
 
-## Next: model menu update check (ADR 0120 layer C, 2026-12-02)
+## Next: checks of models in use (ADR 0120 layer C, 2026-12-02)
 
-Layer B (route-checked Codex and Antigravity menus, launch check) is in source.
-Next slice: `models check` rebuilds the menus, compares them with an explicitly
-accepted baseline (added, removed, no longer served, default or selected model
-affected) and exits nonzero on breakage. `--live` runs one minimal turn per
-offered model at its lowest level plus default and selected pairs, records
-results against a stack fingerprint and hides rejected models on that
-fingerprint; timeouts, limits and outages stay inconclusive. Live mode runs only
-on explicit invocation, never from a timer. For Claude, prefer the newest model
-per family that a live check has not rejected.
+Layer B (route-checked Codex and Antigravity menus, launch check, hourly
+discovery, "new" highlight when the route starts serving a model) is in source.
+Next slice, as the owner decided: `models check` reports the menu difference
+from the last accepted state and exits nonzero on breakage; `--live` runs one
+minimal turn only per distinct model and level of an open session, on explicit
+invocation only. Every other model is checked by the first real turn of a
+session that opens with it: a definite refusal marks it not working on the
+current stack fingerprint (hidden until the fingerprint changes), a success
+marks it working, and timeouts, limits or outages mark nothing. For Claude,
+prefer the newest model per family not rejected on the current fingerprint.
 
 ## Next: Telegram decision for uncertain Claude work (2026-11-17)
 

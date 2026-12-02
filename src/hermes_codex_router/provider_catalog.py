@@ -11,7 +11,8 @@ from .antigravity_model import split_selector
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
-DEFAULT_CATALOG_TTL = timedelta(hours=12)
+# Metadata only; hourly so new models reach the selector without manual refresh.
+DEFAULT_CATALOG_TTL = timedelta(hours=1)
 
 
 class ProviderCatalogError(RuntimeError):

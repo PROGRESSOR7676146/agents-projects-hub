@@ -303,7 +303,7 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   prior bounded-summary return pending separate native-resume acceptance.
 - Private last-known-good provider catalogs with bounded callback keys. The
   deterministic monitor refreshes stale Codex, OpenCode, and Antigravity
-  catalogs every 12 hours without invoking a model; failed discovery preserves
+  catalogs every hour without invoking a model; failed discovery preserves
   the last good snapshot and raises one edge-triggered warning. The monitor
   never executes an account helper; a Codex catalog cached from the retired
   multi-auth matrix is replaced by native `model/list` metadata on the next
@@ -313,8 +313,9 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   route's model metadata and the Codex and Antigravity menus leave out models
   whose wire name it does not serve; AGY levels include `xhigh`; an Antigravity
   launch with a recently confirmed unserved model is refused before start; an
-  unserved default raises a warning. The `models check` baseline diff and the
-  explicit live check are planned.
+  unserved default raises a warning; a model the route starts serving is marked
+  new. Checks of models in use (`models check`, live checks of open sessions'
+  models, first-turn marking) are planned.
 - Provider-supplied OpenCode reset telemetry. The isolated OpenCode worker watches only runtime-log bytes
   appended after its owned process starts, recognizes the provider's exact
   usage-limit/reset phrase even when the CLI omits HTTP status, terminates a CLI

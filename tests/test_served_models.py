@@ -110,6 +110,29 @@ class RouteCacheTests(unittest.TestCase):
         self.assertEqual([model.model_id for model in snapshot.models], ["gemini-4-neon"])
         self.assertEqual(snapshot.hidden, ())
 
+    def test_a_model_the_route_starts_serving_is_highlighted_as_new(self) -> None:
+        long_ago = NOW - timedelta(days=60)
+        self._store_agy(_model("gemini-3.8-flash"), at=long_ago - timedelta(days=1))
+        self._store_agy(_model("gemini-3.8-flash"), _model("gemini-4-neon"), at=long_ago)
+        # The first check sets no highlight: what is visible now is not news.
+        record_route(self.cache, self.agy, AGY_SERVED, now=NOW)
+        first = self.cache.load("antigravity")
+        assert first is not None
+        self.assertFalse(any(model.is_recently_added(now=NOW) for model in first.models))
+        later = NOW + timedelta(hours=2)
+        widened = {"antigravity": AGY_SERVED["antigravity"] | {"gemini-4-neon"}}
+        record_route(self.cache, self.agy, widened, now=later)
+        # A rediscovery keeps the moment the model became available.
+        self._store_agy(_model("gemini-3.8-flash"), _model("gemini-4-neon"), at=later)
+        snapshot = self.cache.load("antigravity")
+        assert snapshot is not None
+        neon = next(model for model in snapshot.models if model.model_id == "gemini-4-neon")
+        flash = next(model for model in snapshot.models if model.model_id == "gemini-3.8-flash")
+        self.assertEqual(neon.visible_since, later)
+        self.assertTrue(neon.is_recently_added(now=later + timedelta(days=6)))
+        self.assertFalse(neon.is_recently_added(now=later + timedelta(days=8)))
+        self.assertFalse(flash.is_recently_added(now=later))
+
     def test_codex_uses_exact_names_and_never_hides_the_default(self) -> None:
         codex = _agent("codex", "codex", "gpt-5.5")
         self.cache.store(

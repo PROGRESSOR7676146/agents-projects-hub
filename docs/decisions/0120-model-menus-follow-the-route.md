@@ -38,7 +38,9 @@ cache and never advance from a timer.
 the Claude route list remain the sources. AGY levels come from one closed
 vocabulary (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`). An unknown
 trailing word stays part of the model name. Failed discovery falls back only to
-the configured default model, never to a built-in list.
+the configured default model, never to a built-in list. The monitor rereads
+these sources every hour (metadata only), so a new model reaches the selector
+without a manual refresh.
 
 **B. Passive route check (implemented).** A Codex or Antigravity agent may name
 a private loopback route file, `catalog_route_environment`, in the same format
@@ -68,29 +70,39 @@ agent's owner (`openai` for Codex, `antigravity` for AGY).
   the menu still offers it, but a turn with it could only fail later with an
   unknown outcome. No work ran, and the owner is pointed to `/model`. Older
   evidence still shapes the menu, but it never refuses a launch.
+- A model that the route starts serving after it was hidden gets the selector's
+  "new" highlight for seven days, like a newly discovered model. The first
+  route check marks nothing: what is already visible is not news.
 - A cache left by an earlier release with the retired built-in list is not
   treated as a last good discovery.
 - Claude needs no separate passive check, because its menu already comes from
   the route list.
 
-**C. Update check (planned).** A `models check` command will compare the
-rebuilt menus with an explicitly accepted baseline: added, removed, no longer
-served, and the default or any project's selected model affected. It exits
-nonzero on breakage. Its `--live` mode will run one minimal turn per offered
-model at its lowest level, plus the default and the selected model/level pairs.
-It records the results against a stack fingerprint (CLI versions, proxy version
-and configuration, catalog digest) and hides models that a live check rejected
-on the current fingerprint. A timeout, a limit or an outage makes the run
-inconclusive and never hides a model. Live mode runs only on explicit
-invocation, by the owner or by the agent during an update acceptance the owner
-delegated, never from a timer. Every stack update and Hub deploy acceptance
-runs it.
+**C. Checks of models in use (planned; owner decision, 2026-12-02).** Live
+checks cover only what is used, so they never spend tokens on unused models:
+
+- After a stack update or a Hub deploy, a `models check` command rebuilds the
+  menus and reports the difference from the last accepted state: added,
+  removed, no longer served, and any open session or default affected. It exits
+  nonzero on breakage. Its explicit `--live` mode runs one minimal turn only for
+  each distinct model and level that an open session uses. Live mode runs only
+  on explicit invocation, by the owner or by the agent during an update
+  acceptance the owner delegated, never from a timer.
+- Every other model is checked when a session opens with it: the session's
+  first real turn is the check, with no extra request. A definite refusal of
+  that model by the provider or route marks it as not working on the current
+  stack fingerprint (CLI versions, proxy version and configuration, catalog
+  digest). The selector then hides it until the fingerprint changes, and the
+  owner gets the usual "choose another model" notice. A success marks it
+  working. A timeout, a limit or an outage proves nothing and marks nothing.
+- For Claude, the selector then prefers the newest model per family that has
+  not been rejected on the current fingerprint.
 
 ## Consequences
 
-- A model that the CLI offers and the route serves joins the menu on its own,
-  marked new. A model the route stops serving leaves the menu within one
-  monitor cycle.
+- A model that the CLI offers and the route serves joins the menu on its own
+  within about an hour, marked new. A model the route stops serving leaves the
+  menu within one monitor cycle.
 - The menu is only as current as the last successful route read; the age is
   kept, and the launch check ignores evidence older than an hour. A changed
   default reaches the stored route result on the next cycle.

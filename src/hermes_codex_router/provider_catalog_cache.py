@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from .antigravity_model import split_selector, wire_model
-from .provider_catalog import ProviderModel
+from .provider_catalog import DEFAULT_CATALOG_TTL, ProviderModel
 
 # How a menu model becomes the name its route must serve (ADR 0120).
 WIRE_RULES = frozenset({"exact", "antigravity"})
@@ -70,6 +70,9 @@ class CachedProviderModel:
     efforts: tuple[str, ...]
     callback_key: str
     first_seen_at: datetime | None = None
+    # When the route started serving a model it had hidden (ADR 0120): the
+    # selector then highlights it as new, like a newly discovered model.
+    visible_since: datetime | None = None
 
     def is_recently_added(
         self,
@@ -77,12 +80,13 @@ class CachedProviderModel:
         now: datetime | None = None,
         max_age: timedelta = timedelta(days=7),
     ) -> bool:
-        if self.first_seen_at is None:
+        moments = [moment for moment in (self.first_seen_at, self.visible_since) if moment]
+        if not moments:
             return False
         evaluated = now or datetime.now(timezone.utc)
         if evaluated.tzinfo is None:
             evaluated = evaluated.replace(tzinfo=timezone.utc)
-        return evaluated - self.first_seen_at <= max_age
+        return evaluated - max(moments) <= max_age
 
     @property
     def is_new(self) -> bool:
@@ -230,6 +234,7 @@ class ProviderCatalogCache:
             efforts = row.get("efforts")
             callback_key = row.get("callback_key")
             first_seen_at = _timestamp(row.get("first_seen_at"))
+            visible_since = _timestamp(row.get("visible_since"))
             if (
                 not _text(model_id)
                 or not isinstance(label, str)
@@ -249,6 +254,7 @@ class ProviderCatalogCache:
                     tuple(efforts),
                     callback_key,
                     first_seen_at=first_seen_at,
+                    visible_since=visible_since,
                 )
             )
         source_version = raw.get("source_version")
@@ -306,9 +312,12 @@ class ProviderCatalogCache:
     ) -> CatalogSnapshot:
         existing = self.load(agent_id, include_hidden=True)
         existing_first_seen: dict[str, datetime | None] = {}
+        visible_since: dict[str, datetime] = {}
         if existing is not None:
             for item in existing.models:
                 existing_first_seen[item.model_id] = item.first_seen_at
+                if item.visible_since is not None:
+                    visible_since[item.model_id] = item.visible_since
 
         keys: set[str] = set()
         rows: list[dict[str, object]] = []
@@ -337,6 +346,8 @@ class ProviderCatalogCache:
                     ),
                 }
             )
+            if model.model_id in visible_since:
+                rows[-1]["visible_since"] = visible_since[model.model_id].isoformat()
         value = self._read()
         providers = value["providers"]
         assert isinstance(providers, dict)
@@ -379,6 +390,18 @@ class ProviderCatalogCache:
             raw = value["providers"].get(agent_id)
             if not isinstance(raw, dict):
                 return None
+            before = _route(raw.get("route"))
+            if before is not None and isinstance(raw.get("models"), list):
+                # A model the route starts serving is new to the selector.
+                for row in raw["models"]:
+                    model_id = row.get("model_id") if isinstance(row, dict) else None
+                    if (
+                        _text(model_id)
+                        and model_id != keep
+                        and not before.serves(model_id)
+                        and wire_name(rule, model_id) in served
+                    ):
+                        row["visible_since"] = checked_at.isoformat()
             raw["route"] = {
                 "checked_at": checked_at.isoformat(),
                 "rule": rule,
@@ -428,7 +451,7 @@ class ProviderCatalogCache:
         self,
         agent_id: str,
         *,
-        max_age: timedelta = timedelta(hours=12),
+        max_age: timedelta = DEFAULT_CATALOG_TTL,
         now: datetime | None = None,
     ) -> bool:
         raw = self._read()["providers"].get(agent_id)

@@ -174,6 +174,8 @@ writes; every cache write takes one reentrant lock; malformed or blank rows or
 an owner with no models = unknown; an unconfigured route clears it. The menu
 always offers the configured default. Launch refusal `external_model_unserved`
 (default included) needs a read of the same route file, 0 ≤ age < one hour.
+Discovery TTL one hour. A row the route starts serving gets `visible_since`,
+which drives the seven-day "new" mark; the first route check sets none.
 
 ### REQ-CMD-003
 

@@ -75,12 +75,12 @@ gemini-pro-orchestrator\tOrchestrator (Carbon)
             ),
         )
 
-    def test_catalog_ttl_stays_twelve_hours(self) -> None:
+    def test_catalogs_refresh_hourly(self) -> None:
         from datetime import timedelta
 
         from hermes_codex_router.provider_catalog import DEFAULT_CATALOG_TTL
 
-        self.assertEqual(DEFAULT_CATALOG_TTL, timedelta(hours=12))
+        self.assertEqual(DEFAULT_CATALOG_TTL, timedelta(hours=1))
 
 
 class AntigravitySelectorTests(unittest.TestCase):
