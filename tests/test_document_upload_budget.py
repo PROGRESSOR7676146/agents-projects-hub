@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import io
 import threading
 import time
 import unittest
+import urllib.error
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from email.message import Message
 from typing import Any
 from unittest.mock import patch
 
@@ -108,6 +111,33 @@ class DocumentUploadBudgetTests(unittest.TestCase):
             )
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual(raised.exception.failure_class, "network_timeout")
+
+    def test_http_error_body_is_read_under_the_deadline(self) -> None:
+        reads: list[str] = []
+
+        class SlowBody(io.BytesIO):
+            def read(self, *args: Any) -> bytes:
+                reads.append(threading.current_thread().name)
+                return super().read(*args)
+
+        body = b'{"ok": false, "error_code": 400, "description": "Bad Request"}'
+
+        def rejecting_opener(request: Any, *, timeout: float) -> Any:
+            raise urllib.error.HTTPError(
+                "https://api.telegram.org/x", 400, "Bad Request", Message(), SlowBody(body)
+            )
+
+        telegram = TelegramBotApi("123456:example")
+        telegram._opener = rejecting_opener  # type: ignore[assignment]
+        with self.assertRaises(TelegramError) as raised:
+            telegram._call_multipart(
+                "sendDocument",
+                fields={"chat_id": "-1001234567890"},
+                files={"document": ("a.jpg", b"x", "image/jpeg")},
+                deadline_seconds=5.0,
+            )
+        self.assertEqual(raised.exception.failure_class, "api_rejection")
+        self.assertEqual(reads, ["telegram-exchange"])
 
     def test_exchange_failure_keeps_its_classification_under_a_deadline(self) -> None:
         def failing_opener(request: Any, *, timeout: float) -> Any:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import mimetypes
 import os
@@ -1173,8 +1174,21 @@ class TelegramBotApi:
         opener = self._opener
 
         def exchange() -> Any:
-            with opener(request, timeout=request_timeout) as response:
-                return json.load(response)
+            try:
+                with opener(request, timeout=request_timeout) as response:
+                    return json.load(response)
+            except urllib.error.HTTPError as error:
+                # Read the bounded error body here, under the same deadline, so
+                # classification never reads a live response afterwards.
+                try:
+                    body = error.read(8192)
+                except Exception:
+                    body = b""
+                finally:
+                    error.close()
+                raise urllib.error.HTTPError(
+                    error.url, error.code, error.msg, error.hdrs, io.BytesIO(body)
+                ) from None
 
         try:
             document = (
