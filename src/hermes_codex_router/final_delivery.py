@@ -16,6 +16,7 @@ from .session_handoff import HANDOFF_PROMPT_HTML, parse_handoff_part
 from .session_handoff import keyboard as handoff_keyboard
 from .state_delivery import DeliveryStateFacade, TelegramOutboxRecord
 from .telegram import TelegramError
+from .telegram_transport import document_send_lease_seconds
 from .uncertain_decision import DECISION_UNAVAILABLE, parse_prompt_part
 from .uncertain_decision import PROMPT_HTML as UNCERTAIN_PROMPT_HTML
 from .uncertain_decision import keyboard as uncertain_keyboard
@@ -112,6 +113,11 @@ def deliver_final_part(
             now=current_time(),
             expected_outbox=outbox,
             expected_part=part,
+            lease_seconds=(
+                None
+                if file_path is None or part.file_size is None
+                else document_send_lease_seconds(part.file_size)
+            ),
         )
     except Exception as error:
         # A fence-commit failure may itself be ambiguous; never assume it did not commit.

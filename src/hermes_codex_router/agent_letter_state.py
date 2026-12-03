@@ -46,8 +46,10 @@ from .agent_mail import (
 )
 from .artifacts import ValidatedArtifact
 from .state import HubState, ProviderJobRecord
+from .telegram_transport import document_send_lease_seconds
 
-LETTER_SEND_LEASE_SECONDS = 120  # far above the 60 s document upload timeout
+# Outlives one bounded upload of the largest letter (ADR 0112 limit).
+LETTER_SEND_LEASE_SECONDS = max(120, document_send_lease_seconds(MAX_LETTER_BYTES))
 MAX_LETTER_ATTEMPTS = 5
 DeliveryKind = Literal["display", "failure_notice"]
 

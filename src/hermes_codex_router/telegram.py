@@ -17,7 +17,11 @@ from typing import Any, Callable
 
 from .reply_choices import parse_choice_callback
 from .telegram_quoted_context import forward_origin_label, reply_context
-from .telegram_transport import _InitialConnectNotSent, urlopen_with_send_proof
+from .telegram_transport import (
+    _InitialConnectNotSent,
+    document_upload_timeout,
+    urlopen_with_send_proof,
+)
 
 TELEGRAM_HEALTH_FAILURE_THRESHOLD = 3
 TELEGRAM_FILE_DOWNLOAD_TIMEOUT_SECONDS = 60.0
@@ -1228,7 +1232,10 @@ class TelegramBotApi:
             )
         }
         result = self._call_multipart(
-            "sendDocument", fields=fields, files=files, request_timeout=60.0
+            "sendDocument",
+            fields=fields,
+            files=files,
+            request_timeout=document_upload_timeout(len(content)),
         )
         if (
             not isinstance(result, dict)

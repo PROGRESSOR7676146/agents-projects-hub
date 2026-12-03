@@ -15,6 +15,39 @@ from typing import Any, Callable, Protocol, cast
 CONNECT_TIMEOUT_SECONDS = 3.0
 CONNECT_ATTEMPTS = 3
 
+# A document upload is one TLS write with one deadline, so the whole file must
+# leave within the request budget. A fixed minute turned ordinary 1-4 MiB
+# images on a slow uplink into unknown deliveries. The budget assumes at least
+# 16 KiB/s plus a fixed allowance, within a minimum and a cap. The sender
+# publishes no heartbeat during a send, so the cap keeps one send below the
+# three-minute stale-health threshold of the sender.
+DOCUMENT_UPLOAD_MIN_TIMEOUT_SECONDS = 60.0
+DOCUMENT_UPLOAD_MAX_TIMEOUT_SECONDS = 150.0
+_DOCUMENT_UPLOAD_ALLOWANCE_SECONDS = 30.0
+_DOCUMENT_UPLOAD_MIN_BYTES_PER_SECOND = 16 * 1024
+_DOCUMENT_SEND_LEASE_MARGIN_SECONDS = 30
+
+
+def document_upload_timeout(size: int) -> float:
+    """Return the request budget for uploading a document of ``size`` bytes."""
+    if type(size) is not int or size < 0:
+        raise ValueError("document size must be a non-negative integer")
+    budget = _DOCUMENT_UPLOAD_ALLOWANCE_SECONDS + size / _DOCUMENT_UPLOAD_MIN_BYTES_PER_SECOND
+    return min(
+        DOCUMENT_UPLOAD_MAX_TIMEOUT_SECONDS, max(DOCUMENT_UPLOAD_MIN_TIMEOUT_SECONDS, budget)
+    )
+
+
+def document_send_lease_seconds(size: int) -> int:
+    """Return a send lease that outlives one bounded document send.
+
+    The send has its connect attempts, the upload and the response wait; the
+    last two each get the request budget. A lease that expired mid-send would
+    make recovery record a delivered document as unknown.
+    """
+    connect = CONNECT_TIMEOUT_SECONDS * CONNECT_ATTEMPTS
+    return int(connect + 2 * document_upload_timeout(size)) + _DOCUMENT_SEND_LEASE_MARGIN_SECONDS
+
 
 class _InitialConnectNotSent(OSError):
     def __init__(self, error: OSError) -> None:

@@ -5,6 +5,10 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Telegram document uploads get a time budget that grows with the file size (60 s minimum,
+  150 s at most) instead of a fixed minute, and the final-delivery lease is extended for the
+  upload, so a large image on a slow uplink no longer ends as an unknown delivery.
+
 ## [0.11.41] - 2026-12-03
 
 - `hub_deploy reconfigure` can set, change or remove `catalog_route_environment` of a Codex or
