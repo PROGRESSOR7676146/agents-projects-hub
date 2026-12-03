@@ -5,6 +5,11 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.41] - 2026-12-03
+
+- `hub_deploy reconfigure` can set, change or remove `catalog_route_environment` of a Codex or
+  Antigravity agent on an accepted window; every other agent field and the agent list stay
+  outside reconfigure.
 - Codex and Antigravity model menus can follow what the loopback route actually serves
   (`catalog_route_environment`, ADR 0120): models the route does not serve leave the menu, return
   when it serves them again, and new served models appear on their own. An Antigravity turn with
