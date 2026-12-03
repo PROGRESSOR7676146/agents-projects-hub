@@ -570,11 +570,11 @@ Developer environments may skip unavailable namespace fixtures; those skips
 are not namespace evidence. The source ruleset setup includes this check;
 applying a changed remote ruleset remains a separate authorized operation.
 
-Live Telegram acceptance is a separate owner-coordinated operation because it
-changes external state and uses real identities/accounts. Store its transcript,
-IDs, account hints, screenshots, and service logs outside Git. Public status may
-state only the reusable behavior tested and the kind of acceptance required.
-The reusable go/no-go sequence and rollback boundary are defined in
+Live Telegram acceptance is separate: it changes external state and uses real
+accounts. Agents run its technical checks; the owner accepts intent
+([ADR 0121](../decisions/0121-agents-run-technical-live-checks.md)). Keep its
+transcripts, IDs, account hints, screenshots and logs outside Git; public status
+states only the behavior tested and the acceptance kind. Go/no-go and rollback:
 [`LIVE_CANARY.md`](../operations/LIVE_CANARY.md).
 
 ## Optional offline native notification attribution

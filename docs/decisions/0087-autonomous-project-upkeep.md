@@ -11,7 +11,9 @@ Amended by: [ADR 0092](0092-session-hygiene-and-agent-run-procedures.md)
 [ADR 0115](0115-owner-requested-day-deploys.md) (rule 3: by day only an owner-requested
 release is deployed, others wait for the deploy window);
 [ADR 0119](0119-stale-worktree-sweep.md) (rule 4: a worktree idle for seven days is
-archived and removed)
+archived and removed);
+[ADR 0121](0121-agents-run-technical-live-checks.md) (agents run technical live
+checks; the owner keeps only the acceptance of intent)
 
 ## Context
 
@@ -140,7 +142,9 @@ own.
   project registration or disablement, security profiles, sandbox and
   approval policy, and activating a default-off feature or any activation that
   its own requirement reserves for the owner.
-- Live Telegram acceptance and live model probes, which stay owner-invoked.
+- Accepting what depends on intent, such as a new interface. Technical live
+  checks are the agent's job within the bounds of
+  [ADR 0121](0121-agents-run-technical-live-checks.md).
 - Answering any approval or permission request. Agents never do this.
 - Product decisions and anything outside the assigned task scope.
 

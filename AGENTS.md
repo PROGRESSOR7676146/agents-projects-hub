@@ -95,7 +95,7 @@ Follow the document ownership/change rules in `docs/product/MAINTENANCE.md`;
 do not repeat an observable contract in every guide. Use the focused development
 profile described in `docs/testing/README.md` during iteration. Full canonical
 validation remains mandatory for publication and CI; distinguish automated
-coverage from owner-driven live E2E.
+coverage from live E2E.
 
 Never commit on a red test suite. The installed pre-commit hook
 (`scripts/validate.py --profile commit`) runs the cheap contracts, the history
@@ -167,15 +167,18 @@ ask for approval one action at a time.
   sweep worktrees with `scripts/prune-worktrees.py`: clean merged ones go,
   ones idle for seven days go after their work is archived and verified
   ([ADR 0119](docs/decisions/0119-stale-worktree-sweep.md)); settle stale
-  uncertain jobs and deliveries through supported Hub commands; keep the
-  handoff and plans current.
+  uncertain jobs and deliveries through supported Hub commands; run
+  technical live checks through the owner's test accounts within the bounds
+  of [ADR 0121](docs/decisions/0121-agents-run-technical-live-checks.md);
+  keep the handoff and plans current.
 - **The owner keeps:** restoring data from a backup, and any step whose only
   way back is a backup restore; credentials and accounts, such as
   `claude setup-token`; steps that need `sudo`; permanent deletion of data or
   unmerged work; rewriting
   shared history or moving tags; changing trust, security profiles or project
-  registration; enabling default-off features; live acceptance and live
-  probes; approval answers; product decisions and scope changes. When unsure
+  registration; enabling default-off features; accepting what depends on
+  intent, such as a new interface (the agent prepares the check);
+  approval answers; product decisions and scope changes. When unsure
   whether a step can be undone, treat it as reserved and ask once with a
   recommendation.
 - **Deploy timing** (owner decision, 2026-11-25,
@@ -203,8 +206,8 @@ Owner decision, 2026-11-07 ([ADR 0092](docs/decisions/0092-session-hygiene-and-a
 
 - **Agents run every technical procedure.** Never ask the owner to run a
   command, copy output, edit a file, restart, reboot or test by hand. For a
-  reserved step, live acceptance included, the owner only decides; the agent
-  then carries it out. Only
+  reserved step the owner only decides; the agent then carries it out. For
+  an intent check the agent gives the owner one short scenario. Only
   account sign-in or credential issuance, approval answers and Windows-host or
   hardware actions need the owner in person. Any other step that still needs
   the owner is a defect to remove and to track in `docs/operations/OWNER_STEP_DEFECTS.md`.
@@ -235,7 +238,7 @@ timers, which stay model-free.
 - Persist routing state locally with restrictive permissions; treat duplicate Telegram updates idempotently.
 - Never use `pkill` against systemd-managed services; manage their lifecycle
   explicitly through the service manager.
-- Background monitors, health checks, cron jobs, recovery probes, and scheduled timers MUST NEVER invoke live LLM inference endpoints or pass `--live` flags. Telemetry, quota status, and provider health must always be read passively from local cached files (`quota-cache.json`, logs, response headers). Live probes are permitted ONLY upon explicit, manual user invocation.
+- Background monitors, health checks, cron jobs, recovery probes, and scheduled timers MUST NEVER invoke live LLM inference endpoints or pass `--live` flags. Telemetry, quota status, and provider health must always be read passively from local cached files (`quota-cache.json`, logs, response headers). Live probes run ONLY in an interactive session: on the owner's request, or as a technical live check of an assigned agent session within the bounds of ADR 0121.
 
 Use test-first development for router behavior. Live bot changes, new service
 installation and credential changes require an explicit deployment task;
