@@ -152,7 +152,7 @@ Owner requests of 2026-11-18, taken up after the 0.11.24 deployment, in order:
    large-scale automated testing of both providers (long turns, mid-turn input,
    stop and restart races, delivery faults, concurrent topics) and fix what the
    tests find. Findings and fixes follow the usual test-first and review rules;
-   live probes stay owner-invoked.
+   live probes stay interactive and bounded (ADR 0121).
 3. Unconfirmed-delivery notice: offer the owner a Telegram decision in plain
    Russian instead of a local command, tracked in
    [owner-step defects](OWNER_STEP_DEFECTS.md).

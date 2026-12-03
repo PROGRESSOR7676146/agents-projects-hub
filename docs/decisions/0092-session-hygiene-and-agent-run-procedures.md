@@ -5,7 +5,10 @@ Date: 2026-11-07
 Owner: repository owner
 Amends: [ADR 0087](0087-autonomous-project-upkeep.md) (the elevated-privilege
 reservation and rule 4)
-Amended by: [ADR 0119](0119-stale-worktree-sweep.md) (rule 4: every sweep archives
+Amended by: [ADR 0121](0121-agents-run-technical-live-checks.md) (rules 1 and 2 of
+"Agents run every technical procedure": technical live checks need no owner
+invocation, and judging intent stays with the owner);
+[ADR 0119](0119-stale-worktree-sweep.md) (rule 4: every sweep archives
 and removes worktrees idle for seven days with a tool)
 
 ## Context
@@ -62,12 +65,13 @@ bottleneck and is easy to get wrong.
    owner to run a command, copy output, edit a file, restart a service, reboot
    for a technical reason or test by hand. The same holds for every step that
    ADR 0087 reserves for the owner: the owner decides, and the agent carries it
-   out once the owner has said yes. Live acceptance and live model probes still
-   need the owner's explicit invocation for that run; once invoked, the agent
-   runs them, for example through the dedicated Telegram acceptance actor,
-   instead of asking the owner to send messages.
+   out once the owner has said yes. Technical live checks need no owner
+   invocation ([ADR 0121](0121-agents-run-technical-live-checks.md)): the agent
+   runs them through the owner's test accounts instead of asking the owner to
+   send messages. For an intent check the agent prepares one short scenario.
 2. Only steps that need the owner as a person stay with the owner: signing in
-   to an account or issuing a credential, answering an approval request, and
+   to an account or issuing a credential, judging whether a change is what the
+   owner meant (ADR 0121), answering an approval request, and
    actions on the Windows host or hardware outside the Linux installation. The
    agent prepares them so that one short action is enough.
 3. A procedure that still needs an owner command is a defect. The agent removes

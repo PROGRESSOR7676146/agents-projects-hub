@@ -33,7 +33,8 @@ unsupported. Topic creation requires Telegram Manage Topics permission.
 7. Live deployment evidence MUST stay outside Git; publish only reusable criteria or anonymized
     aggregates.
 8. Background monitoring, daemons, health checks and timers MUST NEVER invoke inference or live
-    probes; telemetry MUST be passive and live probes require explicit interactive owner requests.
+    probes; telemetry MUST be passive. Live probes MUST run only in an interactive session: on the
+    owner's request or as an assigned agent's bounded technical live check (ADR 0121).
 9. Focused checks MUST NOT claim acceptance; publication/CI MUST run the canonical gate for the
     exact revision, with cheap checks first and no redundant unchanged-tree local run.
 10. New responsibility in large files/functions or duplicated lifecycle invariants MUST trigger
