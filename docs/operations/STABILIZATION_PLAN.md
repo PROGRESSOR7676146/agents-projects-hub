@@ -142,7 +142,8 @@ Assigned agent sessions run the technical items through the owner's test
 accounts; the owner accepts what depends on intent, such as the widget's look
 ([ADR 0121](../decisions/0121-agents-run-technical-live-checks.md)).
 
-- Personal current-turn widget (REQ-UX-011). On an explicitly authorized installation, select a
+- Personal current-turn widget (REQ-UX-011), an owner intent check: the agent first verifies the
+  API side in a designated test destination. On an explicitly authorized installation, select a
   registered project in the owner's private Hub chat, scroll away from its pinned card, then
   finish a turn in the project topic. Check which caption the pinned banner actually displays,
   tap back to the card and open the exact delivered message and files. Record client and version,
@@ -159,7 +160,8 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   another model: /model" notice and no pause; a model the route starts serving appears within
   an hour with the "new" mark. Layer C (`models check` with a diff and an explicit `--live` check
   of open sessions' models only; other models checked by a new session's first turn) is the next
-  source slice; every stack update and Hub deploy acceptance runs it once it exists.
+  source slice; every stack update and Hub deploy acceptance runs its passive part once it
+  exists, and its live part only in an interactive session (ADR 0121).
 
 - Claude CLI store (ADR 0113, v0.11.32): pending the migration deploy, the host update
   tool's nightly `claude-promote` call and the first promotion and rollback in
@@ -254,13 +256,15 @@ acceptance.
   foreign callbacks and one-time `/connect` codes, and attempts to reach
   project data without authorization. Each must fail closed with no provider
   invocation, no state change and no disclosure (REQ-SEC-006, AC-F-007,
-  AC-NF-001). The first pass is an owner-driven checklist; automation would
-  need a separate, reviewed actor mode. No identifier of either account
+  AC-NF-001). The agent runs this checklist through an existing signed-in
+  outsider session (ADR 0121), one bounded send per step with its expected
+  refusal written first; a reusable runner needs a separate, reviewed actor
+  mode. Without such a session the checks stay pending. No identifier of either account
   belongs in the repository.
 - **Deployment of the exact merged revision** through the immutable release
   procedure with a schema-compatible rollback artifact, under the
-  [live canary](LIVE_CANARY.md) stop conditions. Each run needs the owner's
-  authorization and presence.
+  [live canary](LIVE_CANARY.md) stop conditions. A day deploy needs the
+  owner's request ([ADR 0115](../decisions/0115-owner-requested-day-deploys.md)).
   2026-09-28, on the owner's authorization: `adb8b37` (#90–#94, schema 35)
   replaced `ea5af70` with an empty queue. Evidence level: release identity. The
   manifest binds both wheels, the configuration and a consistent backup, and

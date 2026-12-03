@@ -208,8 +208,10 @@ Owner decision, 2026-11-07 ([ADR 0092](docs/decisions/0092-session-hygiene-and-a
   command, copy output, edit a file, restart, reboot or test by hand. For a
   reserved step the owner only decides; the agent then carries it out. For
   an intent check the agent gives the owner one short scenario. Only
-  account sign-in or credential issuance, approval answers and Windows-host or
-  hardware actions need the owner in person. Any other step that still needs
+  account sign-in or credential issuance, judging intent
+  ([ADR 0121](docs/decisions/0121-agents-run-technical-live-checks.md)),
+  approval answers and Windows-host or hardware actions need the owner in
+  person. Any other step that still needs
   the owner is a defect to remove and to track in `docs/operations/OWNER_STEP_DEFECTS.md`.
   Releases deploy as user-owned sealed runtimes, without `sudo`.
 - **Each session removes what it creates.** Create worktrees only under
