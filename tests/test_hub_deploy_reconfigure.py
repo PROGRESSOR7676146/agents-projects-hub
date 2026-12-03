@@ -215,6 +215,113 @@ class ReconfigureTests(WindowFixture):
         with self.assertRaises(hub_deploy.Refused):
             hub_deploy.config_changes(b"{}", b'{"operational_alerts": {"project_id": "x"}}')
 
+    def test_only_the_catalog_route_of_a_codex_or_antigravity_agent_may_change(self):
+        def config(*agents: dict[str, Any], **extra: Any) -> bytes:
+            return json.dumps({"agents": list(agents), **extra}).encode()
+
+        codex = {"agent_id": "codex", "runtime": "codex"}
+        agy = {"agent_id": "antigravity", "runtime": "antigravity"}
+        claude = {"agent_id": "claude", "runtime": "claude"}
+        route = {"catalog_route_environment": "/home/example/route.environment"}
+        before = config(claude, codex, agy)
+        self.assertEqual(
+            hub_deploy.config_changes(
+                before, config(claude, {**codex, **route}, {**agy, **route}, topic_panel={})
+            ),
+            [
+                "agents.antigravity.catalog_route_environment",
+                "agents.codex.catalog_route_environment",
+                "topic_panel",
+            ],
+        )
+        # Replacing or removing the route is a change of the same field.
+        for after in (config({**codex, "catalog_route_environment": "/b"}), config(codex)):
+            self.assertEqual(
+                hub_deploy.config_changes(config({**codex, **route}), after),
+                ["agents.codex.catalog_route_environment"],
+            )
+        for after in (
+            config({**claude, **route}, codex, agy),  # runtime without route checks
+            config(claude, {**codex, **route, "default_model": "x"}, agy),  # another field
+            config(claude, {**codex, "runtime": "antigravity", **route}, agy),  # the runtime
+            config(claude, {**codex, "agent_id": "other", **route}, agy),  # the identity
+            config(claude, agy, codex),  # the order
+            config(claude, codex),  # the agent set
+            config(claude, codex, agy, {**codex, "agent_id": "codex-2"}),
+            json.dumps({"agents": {"codex": codex}}).encode(),
+            config(claude, {**codex, **route}, {**agy, **route}, codex_worker_count=2),
+            config(claude, {**codex, **route, "terminal_enabled": 1.0}, agy),
+            json.dumps({"agents": [claude, {**codex, **route}, agy, 1]}).encode(),
+            b"{}",
+        ):
+            with self.subTest(after=after):
+                with self.assertRaisesRegex(hub_deploy.Refused, "not reconfigurable"):
+                    hub_deploy.config_changes(before, after)
+        with self.assertRaisesRegex(hub_deploy.Refused, "not reconfigurable: agents"):
+            hub_deploy.config_changes(
+                config({"runtime": "codex"}), config({"runtime": "codex", **route})
+            )
+        with self.assertRaisesRegex(hub_deploy.Refused, "not reconfigurable: agents"):
+            hub_deploy.config_changes(b"{}", config({**codex, **route}))
+        # Malformed agents are refused cleanly, never by an exception or a doubled name.
+        twins = ({**codex, "agent_id": "x"}, {**agy, "agent_id": "x"})
+        for old, new in (
+            (config(*twins), config(*({**agent, **route} for agent in twins))),
+            (config({**codex, "runtime": []}), config({**codex, "runtime": [], **route})),
+        ):
+            with self.subTest(old=old):
+                with self.assertRaisesRegex(hub_deploy.Refused, "not reconfigurable: agents"):
+                    hub_deploy.config_changes(old, new)
+
+    def test_catalog_route_amendment_restarts_services_and_names_the_field(self):
+        config = json.loads(self.hub.read_bytes())
+        # Every agent needs a unique string identity; Claude's is shared with its own config.
+        config["agents"][0]["agent_id"] = "claude"
+        claude = self.configs / f"claude-{self.old_sha[:7]}.json"
+        claude.write_text(json.dumps(config))
+        config["agents"].append({"agent_id": "antigravity", "runtime": "antigravity"})
+        self.hub.write_text(json.dumps(config))
+        self.original = self.hub.read_bytes()
+        old = hub_deploy.discover_installation(
+            self.install, self.runner, lambda *_: True, lambda _: 0
+        )
+        new = hub_deploy.prepare_stage(
+            self.install, old, "v2.0.0", self.runner, python=Path("/usr/bin/python3")
+        )
+        self.plan = hub_deploy.create_plan(self.install, old, new, self.runner)
+        window = self.accept()
+        stops = self.stops()
+        route = "/home/example/route.environment"
+        agents = [dict(agent) for agent in config["agents"]]
+        agents[-1]["catalog_route_environment"] = route
+        calls = len(self.manager.calls)
+        result = self.reconfigure(self.write_candidate(agents=agents))
+        self.assertEqual(result["outcome"], "ACCEPTED", result)
+        self.assertEqual(result["changed_keys"], ["agents.antigravity.catalog_route_environment"])
+        self.assertGreater(self.stops(), stops)
+        # Every service in the restart order, external workers included, starts again.
+        effects = self.manager.calls[calls:]
+        for unit in self.install["restart_order"]:
+            self.assertIn(("stop", unit), effects)
+            self.assertIn(("start", unit), effects)
+        self.assertEqual(json.loads(self.hub.read_bytes())["agents"][-1], agents[-1])
+        self.assertEqual(self.require_status()["manifest"], result["manifest"])
+        self.assertEqual(result["window"], window)
+        # A release rollback names the dotted key it drops and restores the old route.
+        rolled = self.rollback(window, drop_amendments=True)
+        self.assertEqual(rolled["outcome"], "ROLLED_BACK", rolled)
+        self.assertEqual(
+            rolled["dropped_amendments"],
+            [
+                {
+                    "id": "amendment-001",
+                    "state": "ACCEPTED",
+                    "changed_keys": ["agents.antigravity.catalog_route_environment"],
+                }
+            ],
+        )
+        self.assertEqual(self.hub.read_bytes(), self.original)
+
     def test_requires_an_accepted_newest_window(self):
         with self.assertRaisesRegex(hub_deploy.Refused, "not accepted"):
             self.reconfigure(self.write_candidate(topic_panel={"enabled": True}))

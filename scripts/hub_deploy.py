@@ -96,6 +96,13 @@ RECONFIGURABLE_KEYS = frozenset(
         "topic_panel",
     }
 )
+# Agent fields that may change, with the agent runtimes that accept them. The
+# monitor reads the route file named in the Hub config on its next run; the
+# external workers read the path at start and match it against the monitor's
+# cached evidence, and the amendment restarts every service in the restart
+# order (ADR 0120). Every other agent field, and the agent list itself, stays
+# out of reach.
+RECONFIGURABLE_AGENT_KEYS = {"catalog_route_environment": frozenset({"codex", "antigravity"})}
 
 
 def canonical_document(value: object) -> bytes:
@@ -3092,18 +3099,63 @@ def _same(left: object, right: object) -> bool:
     return left == right
 
 
-def config_changes(before: bytes, after: bytes) -> list[str]:
-    """The changed top-level keys; refuse any key outside ``RECONFIGURABLE_KEYS``."""
-    old, new = _config_object(before), _config_object(after)
-    changed = sorted(
-        key
-        for key in old.keys() | new.keys()
-        if key not in old or key not in new or not _same(old[key], new[key])
-    )
-    need(bool(changed), "no Hub config change")
-    refused = [key for key in changed if key not in RECONFIGURABLE_KEYS]
-    need(not refused, "Hub config keys are not reconfigurable: " + ", ".join(refused))
+def _agent_changes(old: object, new: object) -> list[str] | None:
+    """Changed agent fields as ``agents.<id>.<field>``, or None when any other part changed.
+
+    The list keeps its length, order and agent identities; only a field in
+    ``RECONFIGURABLE_AGENT_KEYS`` of an agent whose unchanged runtime accepts it may differ.
+    """
+    if not (isinstance(old, list) and isinstance(new, list) and len(old) == len(new)):
+        return None
+    if not all(isinstance(agent, dict) for agent in old + new):
+        return None
+    identities = [agent.get("agent_id") for agent in old]
+    if not all(isinstance(agent_id, str) for agent_id in identities) or len(set(identities)) != len(
+        identities
+    ):
+        return None
+    changed: list[str] = []
+    for left, right in zip(old, new):
+        fields = sorted(
+            key
+            for key in left.keys() | right.keys()
+            if key not in left or key not in right or not _same(left[key], right[key])
+        )
+        if not fields:
+            continue
+        runtime = left.get("runtime")
+        if not isinstance(runtime, str) or not all(
+            runtime in RECONFIGURABLE_AGENT_KEYS.get(field, ()) for field in fields
+        ):
+            return None
+        changed.extend(f"agents.{left['agent_id']}.{field}" for field in fields)
     return changed
+
+
+def config_changes(before: bytes, after: bytes) -> list[str]:
+    """The changed keys; refuse any outside ``RECONFIGURABLE_KEYS`` and ``RECONFIGURABLE_AGENT_KEYS``.
+
+    A permitted agent change is named ``agents.<id>.<field>``.
+    """
+    old, new = _config_object(before), _config_object(after)
+    changed: list[str] = []
+    refused: list[str] = []
+    for key in sorted(old.keys() | new.keys()):
+        if key in old and key in new and _same(old[key], new[key]):
+            continue
+        if key in RECONFIGURABLE_KEYS:
+            changed.append(key)
+            continue
+        agents = None
+        if key == "agents" and key in old and key in new:
+            agents = _agent_changes(old[key], new[key])
+        if agents is None:
+            refused.append(key)
+        else:
+            changed.extend(agents)
+    need(bool(changed) or bool(refused), "no Hub config change")
+    need(not refused, "Hub config keys are not reconfigurable: " + ", ".join(refused))
+    return sorted(changed)
 
 
 def _manifest_document(data: bytes, path: Path) -> dict[str, Any]:

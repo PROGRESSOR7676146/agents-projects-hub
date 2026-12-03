@@ -191,7 +191,16 @@ handoff setting from the database, where the sender projects them at start
 ([ADR 0112](../decisions/0112-agent-mail-between-topics.md),
 [ADR 0114](../decisions/0114-one-tap-new-session-with-handoff.md)). Numbers compare as exact
 decimals, and `1`, `1.0` and `true` differ. Only the Controller, the sender
-and the monitor, which reads the Hub config on every run, read these keys. Other keys stay outside `reconfigure`: Claude
+and the monitor, which reads the Hub config on every run, read these keys.
+Inside `agents`, only `catalog_route_environment` of a Codex or Antigravity
+agent may change ([ADR 0120](../decisions/0120-model-menus-follow-the-route.md)),
+reported as `agents.<id>.catalog_route_environment`; the list, its order and
+every other agent field stay fixed. The monitor reads the named route file on
+its next run; the external workers read the path at start and match it against
+the monitor's cached evidence; the amendment restarts every service in the
+restart order. Acceptance proves that the services run with the new config, not
+that the route file is readable: the next monitor run records the route
+evidence, and the monitor skips externally managed agents. Other keys stay outside `reconfigure`: Claude
 workers read some from their own copy, a destination such as the alert topic
 is the owner's choice, and the rest are trust, credentials, project
 registration, security profiles, paths, worker counts or the unit set. The
