@@ -98,9 +98,9 @@ topic, trust, credentials, project registration, security profiles, paths,
 worker counts and the unit set are owner decisions or change what runs.
 Adding a key is a code change with its own review. One agent field is allowed
 the same way: the passive route file of a Codex or Antigravity agent
-([ADR 0120](0120-model-menus-follow-the-route.md)), which only the monitor and
-the external workers read, from the Hub config, while the agent list and every
-other agent field stay fixed. A hand edit already present
+([ADR 0120](0120-model-menus-follow-the-route.md)), which the monitor and the
+services in the restart order read from the Hub config, while the agent list and
+every other agent field stay fixed. A hand edit already present
 is recorded with `--adopt` under the same checks, because otherwise the first
 amendment on such an installation could never start. The new manifest must
 bind the same wheels, schema and backup as the window manifest, so an

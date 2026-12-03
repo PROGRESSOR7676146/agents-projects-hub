@@ -195,8 +195,12 @@ and the monitor, which reads the Hub config on every run, read these keys.
 Inside `agents`, only `catalog_route_environment` of a Codex or Antigravity
 agent may change ([ADR 0120](../decisions/0120-model-menus-follow-the-route.md)),
 reported as `agents.<id>.catalog_route_environment`; the list, its order and
-every other agent field stay fixed. The monitor and the external workers read
-it from the Hub config, and the amendment restarts them. Other keys stay outside `reconfigure`: Claude
+every other agent field stay fixed. The monitor reads the named route file on
+its next run; the external workers read the path at start and match it against
+the monitor's cached evidence; the amendment restarts every service in the
+restart order. Acceptance proves that the services run with the new config, not
+that the route file is readable: the next monitor run records the route
+evidence, and the monitor skips externally managed agents. Other keys stay outside `reconfigure`: Claude
 workers read some from their own copy, a destination such as the alert topic
 is the owner's choice, and the rest are trust, credentials, project
 registration, security profiles, paths, worker counts or the unit set. The

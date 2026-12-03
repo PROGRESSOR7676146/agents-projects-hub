@@ -96,10 +96,11 @@ RECONFIGURABLE_KEYS = frozenset(
         "topic_panel",
     }
 )
-# Agent fields that may change, with the agent runtimes that accept them. Only
-# the monitor, which reads the Hub config on every run, and the external
-# workers, which read it at start, read the route file; an amendment restarts
-# them all (ADR 0120). Every other agent field, and the agent list itself, stays
+# Agent fields that may change, with the agent runtimes that accept them. The
+# monitor reads the route file named in the Hub config on its next run; the
+# external workers read the path at start and match it against the monitor's
+# cached evidence, and the amendment restarts every service in the restart
+# order (ADR 0120). Every other agent field, and the agent list itself, stays
 # out of reach.
 RECONFIGURABLE_AGENT_KEYS = {"catalog_route_environment": frozenset({"codex", "antigravity"})}
 
@@ -3106,10 +3107,15 @@ def _agent_changes(old: object, new: object) -> list[str] | None:
     """
     if not (isinstance(old, list) and isinstance(new, list) and len(old) == len(new)):
         return None
+    if not all(isinstance(agent, dict) for agent in old + new):
+        return None
+    identities = [agent.get("agent_id") for agent in old]
+    if not all(isinstance(agent_id, str) for agent_id in identities) or len(set(identities)) != len(
+        identities
+    ):
+        return None
     changed: list[str] = []
     for left, right in zip(old, new):
-        if not (isinstance(left, dict) and isinstance(right, dict)):
-            return None
         fields = sorted(
             key
             for key in left.keys() | right.keys()
@@ -3117,12 +3123,12 @@ def _agent_changes(old: object, new: object) -> list[str] | None:
         )
         if not fields:
             continue
-        agent_id, runtime = left.get("agent_id"), left.get("runtime")
-        if not isinstance(agent_id, str) or not all(
+        runtime = left.get("runtime")
+        if not isinstance(runtime, str) or not all(
             runtime in RECONFIGURABLE_AGENT_KEYS.get(field, ()) for field in fields
         ):
             return None
-        changed.extend(f"agents.{agent_id}.{field}" for field in fields)
+        changed.extend(f"agents.{left['agent_id']}.{field}" for field in fields)
     return changed
 
 
