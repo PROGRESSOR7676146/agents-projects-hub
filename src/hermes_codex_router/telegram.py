@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import mimetypes
 import os
 import re
 import socket
 import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,7 +19,11 @@ from typing import Any, Callable
 
 from .reply_choices import parse_choice_callback
 from .telegram_quoted_context import forward_origin_label, reply_context
-from .telegram_transport import _InitialConnectNotSent, urlopen_with_send_proof
+from .telegram_transport import (
+    _InitialConnectNotSent,
+    document_upload_timeout,
+    urlopen_with_send_proof,
+)
 
 TELEGRAM_HEALTH_FAILURE_THRESHOLD = 3
 TELEGRAM_FILE_DOWNLOAD_TIMEOUT_SECONDS = 60.0
@@ -826,6 +832,32 @@ def parse_direct_callback(update: dict[str, Any]) -> TopicCallback | None:
     )
 
 
+def _within(exchange: Callable[[], Any], seconds: float) -> Any:
+    """Run one HTTP exchange under a total deadline.
+
+    Socket timeouts bound each operation, not the whole exchange. A late
+    exchange is abandoned, never awaited or repeated; it is reported as a
+    timeout, so a possibly sent request stays unknown.
+    """
+    outcome: list[Any] = []
+    failure: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            outcome.append(exchange())
+        except BaseException as error:  # re-raised in the caller's thread
+            failure.append(error)
+
+    worker = threading.Thread(target=run, name="telegram-exchange", daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if worker.is_alive():
+        raise TimeoutError("Telegram exchange exceeded its total deadline")
+    if failure:
+        raise failure[0]
+    return outcome[0]
+
+
 class TelegramBotApi:
     def __init__(
         self,
@@ -1111,6 +1143,7 @@ class TelegramBotApi:
         fields: dict[str, str],
         files: dict[str, tuple[str, bytes, str]],
         request_timeout: float = 60.0,
+        deadline_seconds: float | None = None,
     ) -> Any:
         boundary = uuid.uuid4().hex
         crlf = b"\r\n"
@@ -1139,9 +1172,28 @@ class TelegramBotApi:
             method="POST",
         )
         opener = self._opener
+
+        def exchange() -> Any:
+            try:
+                with opener(request, timeout=request_timeout) as response:
+                    return json.load(response)
+            except urllib.error.HTTPError as error:
+                # Read the bounded error body here, under the same deadline, so
+                # classification never reads a live response afterwards.
+                try:
+                    body = error.read(8192)
+                except Exception:
+                    body = b""
+                finally:
+                    error.close()
+                raise urllib.error.HTTPError(
+                    error.url, error.code, error.msg, error.hdrs, io.BytesIO(body)
+                ) from None
+
         try:
-            with opener(request, timeout=request_timeout) as response:
-                document = json.load(response)
+            document = (
+                exchange() if deadline_seconds is None else _within(exchange, deadline_seconds)
+            )
         except Exception as exc:
             raise _transport_error(
                 method, exc, native_send_proof=opener is urlopen_with_send_proof
@@ -1227,8 +1279,13 @@ class TelegramBotApi:
                 mime_type or detected_mime_type or "application/octet-stream",
             )
         }
+        budget = document_upload_timeout(len(content))
         result = self._call_multipart(
-            "sendDocument", fields=fields, files=files, request_timeout=60.0
+            "sendDocument",
+            fields=fields,
+            files=files,
+            request_timeout=budget,
+            deadline_seconds=budget,
         )
         if (
             not isinstance(result, dict)

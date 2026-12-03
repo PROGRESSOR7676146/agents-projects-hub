@@ -575,8 +575,17 @@ class DeliveryStateFacade:
         now: datetime | None = None,
         expected_outbox: TelegramOutboxRecord | None = None,
         expected_part: TelegramOutboxPartRecord | None = None,
+        lease_seconds: int | None = None,
     ) -> None:
-        timestamp = self._timestamp(now)
+        # A longer send, such as a large document upload, extends the lease in
+        # the same transaction as the fence; the lease never shrinks here.
+        if lease_seconds is not None and (
+            type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600
+        ):
+            raise self._state_error("invalid Telegram outbox lease duration")
+        current_time = now or datetime.now(timezone.utc)
+        timestamp = self._timestamp(current_time)
+        extended = self._timestamp(current_time + timedelta(seconds=lease_seconds or 0))
         with self._transaction():
             if expected_outbox is not None:
                 current = self.get_outbox(outbox_id)
@@ -588,12 +597,24 @@ class DeliveryStateFacade:
                 if current_part != expected_part:
                     raise self._state_error("Telegram send payload changed")
             cursor = self._connection.execute(
-                """UPDATE telegram_outbox SET send_started_at = ?, updated_at = ?
+                """UPDATE telegram_outbox SET send_started_at = ?, updated_at = ?,
+                       lease_expires_at = CASE WHEN lease_expires_at < ? THEN ?
+                           ELSE lease_expires_at END
                    WHERE outbox_id = ? AND status = 'sending' AND lease_token = ?
                      AND lease_expires_at > ? AND send_started_at IS NULL
                      AND ? = (SELECT MIN(part_index) FROM telegram_outbox_parts
                               WHERE outbox_id = ? AND telegram_message_id IS NULL)""",
-                (timestamp, timestamp, outbox_id, lease_token, timestamp, part_index, outbox_id),
+                (
+                    timestamp,
+                    timestamp,
+                    extended,
+                    extended,
+                    outbox_id,
+                    lease_token,
+                    timestamp,
+                    part_index,
+                    outbox_id,
+                ),
             )
             if cursor.rowcount != 1:
                 raise self._state_error("Telegram send fence or expected part changed")
