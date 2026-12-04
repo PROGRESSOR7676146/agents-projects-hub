@@ -87,8 +87,9 @@ turn starts.
 - Menus can now list models that are served but unsuitable or unavailable to
   the account, such as image or completion models or a model that needs paid
   credits. Turns with them fail with the provider's refusal. Verifying models
-  and hiding refused ones is the next decision; until then choices stay
-  availability-unverified.
+  and explaining in the menu why one cannot be used is the next decision; the
+  owner decided on 2026-12-04 that such models are explained, not hidden. Until
+  then choices stay availability-unverified.
 - Proxy aliases added only to make bare names work are no longer needed for
   Hub turns; they remain harmless for legacy sessions and other clients.
 - Antigravity installations without a route keep today's menus and launches.

@@ -5,6 +5,8 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.42] - 2026-12-04
+
 - Model menus list every model the provider serves (ADR 0122). With a route, Antigravity offers
   every exact model ID the account's route serves, grouped by level, and launches it through AGY's
   exact selector, so families such as Gemini 4 Neon, Carbon and Hydrogen work without proxy
