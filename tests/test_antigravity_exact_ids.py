@@ -230,6 +230,8 @@ class AdapterTests(unittest.TestCase):
             argv = adapter.build_argv(cwd=root, prompt="hi", model="gemini-4-neon", effort="xhigh")
             expected = ("--model", "gemini-api://gemini-4-neon-xhigh", "--effort", "xhigh")
             self.assertEqual(argv[-4:], expected)
+            route = source()
+            assert route is not None
             resume = local_resume_command(
                 "antigravity",
                 "/usr/bin/agy",
@@ -237,7 +239,7 @@ class AdapterTests(unittest.TestCase):
                 root,
                 model="gemini-4-neon",
                 effort="xhigh",
-                route_ids=source().served if source() is not None else None,
+                route_ids=route.served,
             )
             self.assertEqual(resume.argv[-4:], expected)
 
