@@ -46,7 +46,8 @@ def main() -> None:
     maintained_release = manifest.get("maintained_release")
     state_schema = manifest.get("state_schema")
     if (
-        not isinstance(maintained_release, str)
+        capsule_id != "agents-projects-hub"
+        or not isinstance(maintained_release, str)
         or not maintained_release
         or type(state_schema) is not int
         or state_schema < 1

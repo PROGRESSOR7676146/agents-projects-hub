@@ -212,6 +212,17 @@ def publish_capsule(plan, destination, runner):
         and not runner(["git", "-C", str(checkout), "status", "--porcelain", "--ignored"]).stdout,
         "recovery checkout changed",
     )
+    # After a crash between pointer activation and the observation receipt, verify the
+    # existing generation. Never republish it blindly or accept a damaged current guide.
+    current = destination / "agents-projects-hub" / "current"
+    if (
+        current.is_symlink()
+        and current.resolve() == destination / "agents-projects-hub" / "versions" / sha
+    ):
+        check_capsule(
+            destination, sha, evidence["publisher"]["tag"][1:], plan["state_schema"], runner
+        )
+        return
     runner(
         [
             sys.executable,

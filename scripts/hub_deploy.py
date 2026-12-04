@@ -1273,6 +1273,14 @@ def _prepare_runtime(
     runner: Callable[..., Any],
     python: Path,
 ) -> dict[str, Any]:
+    # Network installs may be slow. Serialize only builders of this inactive revision.
+    with _lock(installation, name="stage-" + candidate["git_sha"] + ".lock"):
+        return _prepare_runtime_locked(
+            installation, candidate, candidate_dir, wheel, runner, python
+        )
+
+
+def _prepare_runtime_locked(installation, candidate, candidate_dir, wheel, runner, python):
     embedded = not store_mode(installation)
     native = Path(installation.get("native_claude", "/nonexistent"))
     need(
@@ -2065,8 +2073,8 @@ def _atomic_file(path: Path, data: bytes | None, mode: int) -> None:
 
 
 @contextmanager
-def _lock(installation: dict[str, Any]):
-    path = Path(installation["ops_dir"]) / "deploy.lock"
+def _lock(installation: dict[str, Any], *, name: str = "deploy.lock"):
+    path = Path(installation["ops_dir"]) / name
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -167,6 +167,20 @@ def inspect_status(installation, request):
         os.close(fd)
 
 
+def _verify_plan_toolchain(plan):
+    from hermes_codex_router.nightly_compatibility import KIT_INFO
+    from hermes_codex_router.nightly_selection import verify_kit
+
+    evidence = plan.get("unattended")
+    if evidence is None:
+        deploy.need(
+            not Path(__file__).with_name(KIT_INFO).exists(),
+            "qualified runner requires an unattended plan",
+        )
+        return
+    verify_kit(__file__, "hub_deploy_nightly.py", evidence["toolchain_sha256"])
+
+
 class Admission:
     def __init__(self, installation, request, budget, maintenance, *, now=time.time):
         self.installation = installation
@@ -197,10 +211,7 @@ class Admission:
                     "previous nightly outcome needs inspection",
                 )
         saved = deploy.verify_saved_plan(self.request.plan)
-        if "unattended" in saved:
-            from hermes_codex_router.nightly_selection import verify_kit
-
-            verify_kit(__file__, "hub_deploy_nightly.py", saved["unattended"]["toolchain_sha256"])
+        _verify_plan_toolchain(saved)
         projected = ticket.project(
             self.installation, self.request.plan, self.request.plan_sha256, self.maintenance.runner
         )
@@ -317,6 +328,7 @@ def observe(installation, request, maintenance):
             ticket.digest(plan) == request.plan_sha256 and plan["installation"] == installation,
             "saved plan differs from the original window",
         )
+        _verify_plan_toolchain(plan)
         old = last["state"] == "ROLLED_BACK"
         role = "old_runtime" if old else "new_runtime"
         _match_files(plan, "before" if old else "after")
@@ -377,6 +389,7 @@ def recover(installation, request, budget, maintenance):
             ticket.digest(plan) == request.plan_sha256 and plan["installation"] == installation,
             "saved plan differs from the original window",
         )
+        _verify_plan_toolchain(plan)
         maintenance.resume_recovery(window, plan, metadata, rows, budget.before_effect)
         return read_status(installation, request)
 

@@ -149,6 +149,9 @@ def prepare(config, kit, run=deploy.run_command):
     )
     rehearsal = report_dict(run_release_dry_run(wheel, old_wheel, same_schema=True))
     checkout = recovery_checkout(installation["github_repo"], revision, ops, run)
+    new = deploy.prepare_stage(
+        installation, old, tag, run, verified_assets=(wheel.parent, old_wheel.parent)
+    )
     with deploy._lock(installation):
         deploy._unfinished(installation, config["installation"])
         installed = deploy.discover_installation(
@@ -157,9 +160,6 @@ def prepare(config, kit, run=deploy.run_command):
         deploy.need(
             installed == old and deploy.window_status(installation) == status,
             "installed baseline changed during preparation",
-        )
-        new = deploy.prepare_stage(
-            installation, old, tag, run, verified_assets=(wheel.parent, old_wheel.parent)
         )
         evidence = {
             "publisher": provenance,
@@ -173,18 +173,18 @@ def prepare(config, kit, run=deploy.run_command):
         ticket.publish_capsule(saved, plan / "capsules", run)
         digest = ticket.digest(saved)
         proof = ticket.project(installation, plan, digest, run)
-        deploy.need(
-            publisher.latest() == (tag, revision), "newest stable tag changed during preparation"
-        )
-        return {
-            "state": "ready",
-            "reason": "qualified",
-            "tag": tag,
-            "git_sha": revision,
-            "plan_dir": str(plan),
-            "plan_sha256": digest,
-            "ticket_sha256": proof["sha256"],
-        }
+    deploy.need(
+        publisher.latest() == (tag, revision), "newest stable tag changed during preparation"
+    )
+    return {
+        "state": "ready",
+        "reason": "qualified",
+        "tag": tag,
+        "git_sha": revision,
+        "plan_dir": str(plan),
+        "plan_sha256": digest,
+        "ticket_sha256": proof["sha256"],
+    }
 
 
 def main(argv=None):

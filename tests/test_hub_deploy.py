@@ -312,11 +312,12 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class StageFixture(unittest.TestCase):
+    old_sha, new_sha = "a" * 40, "b" * 40
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
-        self.old_sha, self.new_sha = "a" * 40, "b" * 40
         self.old = self.base / "opt layout" / self.old_sha
         self.old.mkdir(parents=True)
         self.units = self.base / "units"

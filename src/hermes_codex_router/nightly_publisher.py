@@ -37,7 +37,7 @@ class Publisher:
 
     def api(self, path):
         argv = ["gh", "api", "--hostname", "github.com", "repos/" + self.repo + "/" + path]
-        return json.loads(self.run(argv).stdout)
+        return json.loads(self.run(argv, timeout=30).stdout)
 
     def on_branch(self, revision, head):
         require(SHA.fullmatch(revision) and SHA.fullmatch(head), "invalid commit")
@@ -131,7 +131,8 @@ class Publisher:
                     f"nightly-catalog-{attempt}",
                     "--dir",
                     tmp,
-                ]
+                ],
+                timeout=60,
             )
             path = Path(tmp) / "SHA256SUMS"
             require(

@@ -5,5 +5,6 @@
   "configuration_semantics": 1,
   "credentials": 1,
   "feature_defaults": 1,
-  "service_commands": 1
+  "service_commands": 1,
+  "source_sha256": "f3e1115d341c6de26b40424e76b62912e53826ec2141d5c41f55d986feead5fe"
 }

@@ -9,8 +9,8 @@ from hermes_codex_router.release_dry_run import report_dict, run_release_dry_run
 from tests.test_deployment_manifest import _wheel
 
 
-def _runnable_wheel(path: Path, *, version: str, git_sha: str) -> Path:
-    artifact = _wheel(path, version=version, git_sha=git_sha)
+def _runnable_wheel(path: Path, *, version: str, git_sha: str, schema_max: int = 21) -> Path:
+    artifact = _wheel(path, version=version, git_sha=git_sha, schema_max=schema_max)
     migration = """
 import sqlite3
 from dataclasses import dataclass

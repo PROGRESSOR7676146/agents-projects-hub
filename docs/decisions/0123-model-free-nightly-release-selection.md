@@ -17,7 +17,10 @@ against that independent evidence before using any candidate code. It requires
 a positive compatibility declaration shared by installed and target releases,
 unchanged storage, configuration and service contracts, same-schema runtime
 rollback, a verified recovery guide, and a rehearsal with the exact wheels.
-Unknown evidence requires an attended install. A bootstrap release predating
+The publisher binds that declaration to reviewed source inputs, so a changed
+default cannot inherit it. Ordinary version stamping needs no new declaration.
+The sealed kit must itself have been qualified for the same contract, dependency
+lock, schema and unit inventory. Unknown evidence requires an attended install. A bootstrap release predating
 the declaration or provenance evidence uses the attended installation path.
 
 A qualified sealed set supplies the planner, ticket reader, executor, observer

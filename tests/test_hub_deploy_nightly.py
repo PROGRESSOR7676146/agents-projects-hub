@@ -227,6 +227,43 @@ class NightlyTests(admission_fixture.TicketFixture):
         with self.assertRaisesRegex(deploy.Refused, "different request"):
             self.execute(replace(request, ticket_sha256="f" * 64))
 
+    def test_observer_rechecks_kit_and_retries_lost_capsule_publication_receipt(self):
+        request = self.publish()
+        pending = self.execute(request)
+        # Bind the optional unattended evidence when the fixture plan is created; external
+        # publishing and kit custody have independent tests on real files.
+        plan = deploy.verify_saved_plan(self.plan_dir, check_live=False)
+        plan["unattended"] = {"toolchain_sha256": "b" * 64, "capsules": str(self.base / "capsules")}
+        bound = deploy.bind_plan(plan)
+        self.write_private(self.plan_dir / "plan.json", deploy.canonical_document(bound))
+        request = replace(request, plan_sha256=bound["sha256"])
+        window = self.ops / pending["id"]
+        metadata = json.loads((window / "metadata.json").read_bytes())
+        metadata["nightly"]["plan_sha256"] = metadata["plan_sha256"] = request.plan_sha256
+        self.write_private(window / "metadata.json", deploy.canonical_document(metadata))
+        with (
+            patch(
+                "hermes_codex_router.nightly_selection.verify_kit",
+                side_effect=ValueError("wrong kit"),
+            ),
+            patch.object(ticket, "publish_capsule") as publish,
+        ):
+            with self.assertRaisesRegex(ValueError, "wrong kit"):
+                self.observe(request)
+            publish.assert_not_called()
+        with (
+            patch("hermes_codex_router.nightly_selection.verify_kit") as pin,
+            patch.object(ticket, "publish_capsule", side_effect=[ProcessLost(), None]) as publish,
+        ):
+            with self.assertRaises(ProcessLost):
+                self.observe(request)
+            self.assertEqual(
+                nightly.read_status(self.install, request)["outcome"], "INSPECTION_REQUIRED"
+            )
+            self.assertEqual(self.observe(request)["outcome"], "ACCEPTED")
+            self.assertEqual(pin.call_count, 2)
+            self.assertEqual(publish.call_count, 2)
+
     def test_backup_refusal_and_short_budget_leave_services_untouched(self):
         request = self.publish(covered=False)
         with self.assertRaisesRegex(deploy.Refused, "coverage"):

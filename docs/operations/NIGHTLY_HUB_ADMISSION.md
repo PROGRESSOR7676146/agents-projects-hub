@@ -133,8 +133,11 @@ re-pinning.
 The opt-in selector uses a fixed, stand-qualified tooling release. Build the
 kit once at its final path under the user's data directory,
 `agents-projects-hub-nightly/releases/KIT`. Install its verified release wheel
-and hash-locked dependencies in `venv`, including a private copy of the Python
-interpreter. Under `ops` install the same revision's `hub_nightly_select.py`,
+and its exact hash-locked dependencies in `venv`, including a private copy of the Python
+interpreter. Copy the kit release's verified `release-info.json` to
+`ops/qualified-release-info.json` before sealing. The executor, observer and recovery
+verify the tree before effects. The package and metadata must identify the same
+clean build. Under `ops` install the same revision's `hub_nightly_select.py`,
 `hub_deploy.py`, `hub_claude_store.py`, `hub_deploy_ticket.py`,
 `hub_deploy_nightly.py`, `verify-recovery-capsule.py` and
 `publish-recovery-capsule.py`. Seal the complete version with
@@ -158,8 +161,17 @@ Missing or expired evidence requires supervision. A change in storage formats,
 configuration or credential semantics, feature defaults or service command
 semantics must bump the corresponding positive compatibility epoch in
 `config/nightly-compatibility.json`, including changes within
-an otherwise compatible SQLite schema. The versioned contract, packaged
-service set and dependency lock must agree across the transition. Keep the
+an otherwise compatible SQLite schema. A source reviewer can qualify a code change by including
+the reviewed `source_sha256` in that same change. Compute it with
+`python scripts/nightly_source_contract.py` after preparing the source and epochs.
+The fingerprint covers tracked and new nonignored release inputs, executable
+modes and the epochs, excluding tests, documentation and exact version literals
+in release bookkeeping. New files count by default. A stale declaration leaves
+the release eligible for attended deployment only. Ordinary tagging and the evening
+timer require no per-release attestation. The installed, candidate and kit releases
+must all agree on the semantic epochs, schema, packaged services and dependency lock.
+A new epoch requires qualification of a new kit. Repeating capsule activation after
+a lost observation verifies the same generation before recording the outcome. Keep the
 recovery checkout and archived rollback wheels for retained plans.
 
 The handoff uses format 2. Both parties flock `SELECTION.lock` (0600, stable
@@ -178,3 +190,9 @@ effect, cap the forward deadline and retain the captured binding for recovery.
 The independent observer activates the verified recovery guide of an accepted
 transition. The archive owner confirms adoption with a final passive readback
 and retains the morning receipt. [ADR 0123](../decisions/0123-model-free-nightly-release-selection.md)
+
+
+Retain catalogs, source checkouts and plans referenced by any selection, backup or
+recoverable window. The external consumer owns the release of archive pins.
+Unused and superseded preparation artifacts are covered by the
+[upkeep sweep](UPKEEP.md#3-own-leftovers); the timer never deletes recovery evidence.

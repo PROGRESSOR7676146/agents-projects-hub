@@ -36,7 +36,7 @@ class PublisherTests(unittest.TestCase):
         ]
         self.visited = []
 
-    def run_command(self, argv):
+    def run_command(self, argv, **kwargs):
         self.visited.append(argv)
         if argv[1:3] == ["run", "download"]:
             self.assertEqual(
@@ -103,7 +103,8 @@ class PublisherTests(unittest.TestCase):
 
     def test_empty_or_unknown_compatibility_never_means_simple(self):
         old = {
-            "nightly_compatibility": dict.fromkeys(compatibility.CONTRACT, 1),
+            "nightly_compatibility": dict.fromkeys(compatibility.CONTRACT, 1)
+            | {"source_sha256": "a" * 64},
             "schema_min": 1,
             "schema_max": 62,
             "explicit_artifact_loss_declaration": True,
@@ -112,7 +113,15 @@ class PublisherTests(unittest.TestCase):
             "artifacts": [{"name": "requirements-release.lock", "sha256": "a" * 64}],
         }
         new = old | {"package_version": "1.0.1"}
-        compatibility.transition(old, new, 62)
+        compatibility.transition(old, new, 62, kit=old)
+        changed = old["nightly_compatibility"] | {"credentials": 2}
+        with self.assertRaisesRegex(ValueError, "newly qualified"):
+            compatibility.transition(
+                old | {"nightly_compatibility": changed},
+                new | {"nightly_compatibility": changed},
+                62,
+                kit=old,
+            )
         for changes in [
             {"nightly_compatibility": {}},
             {"nightly_compatibility": old["nightly_compatibility"] | {"feature_defaults": 2}},
@@ -122,4 +131,4 @@ class PublisherTests(unittest.TestCase):
             {"artifacts": [{"name": "requirements-release.lock", "sha256": "b" * 64}]},
         ]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
-                compatibility.transition(old, new | changes, 62)
+                compatibility.transition(old, new | changes, 62, kit=old)

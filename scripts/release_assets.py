@@ -11,9 +11,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from hermes_codex_router.deployment_manifest import inspect_wheel  # noqa: E402
+from hermes_codex_router.nightly_compatibility import checked_profile  # noqa: E402
+from scripts.nightly_source_contract import PROFILE, fingerprint  # noqa: E402
 
 
 def clean_revision(root: Path) -> str:
@@ -88,9 +91,13 @@ def seal_assets(root: Path, output: Path, revision: str) -> dict[str, Any]:
         "artifacts": assets,
     }
     # A reviewed ABI declaration covers semantics that cannot be inferred from a schema number.
-    profile = root / "config/nightly-compatibility.json"
+    profile = root / PROFILE
     if profile.is_file():
-        report["nightly_compatibility"] = json.loads(profile.read_bytes())
+        declaration = json.loads(profile.read_bytes())
+        checked_profile(declaration)
+        # A stale declaration permits a normal release, but conveys no unattended authority.
+        if declaration["source_sha256"] == fingerprint(root):
+            report["nightly_compatibility"] = declaration
         units = {
             str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted((root / "systemd").rglob("*"))
