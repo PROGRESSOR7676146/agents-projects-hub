@@ -167,10 +167,23 @@ def launch_check(state_path: Path, agent: RouteAgent) -> Callable[[str, str | No
     )
 
 
-def served_route_ids(
-    cache: ProviderCatalogCache, agent_id: str, *, route_file: str
-) -> frozenset[str] | None:
-    """The exact IDs the last good read of this route served, of any age.
+@dataclass(frozen=True, slots=True)
+class LaunchRoute:
+    """One read of an Antigravity route's evidence, used for a whole launch."""
+
+    served: frozenset[str]
+    # Recent enough to refuse a launch; older evidence still resolves exact IDs.
+    fresh: bool
+
+
+def launch_route(
+    cache: ProviderCatalogCache,
+    agent_id: str,
+    *,
+    route_file: str,
+    now: datetime | None = None,
+) -> LaunchRoute | None:
+    """The last good read of this route, of any age, with its launch freshness.
 
     Exact launch IDs rarely move; a launch with a vanished one fails at the
     route like any refused model, while the menu follows the next read.
@@ -179,16 +192,21 @@ def served_route_ids(
     route = snapshot.route if snapshot is not None else None
     if route is None or route.route_file != route_file or route.rule != "antigravity":
         return None
-    return route.served
+    age = (now or datetime.now(timezone.utc)) - route.checked_at
+    return LaunchRoute(route.served, timedelta(0) <= age < PREFLIGHT_MAX_AGE)
 
 
-def route_ids(state_path: Path, agent: RouteAgent) -> Callable[[], frozenset[str] | None] | None:
-    """The adapter's exact-ID source for a route-checked Antigravity agent (ADR 0122)."""
+def route_ids(state_path: Path, agent: RouteAgent) -> Callable[[], LaunchRoute | None] | None:
+    """The adapter's route evidence for a route-checked Antigravity agent (ADR 0122).
+
+    The adapter reads it once per launch, so its refusal and its arguments are
+    judged from the same snapshot.
+    """
     if agent.runtime != "antigravity" or agent.catalog_route_environment is None:
         return None
     cache = ProviderCatalogCache(state_path.with_name("provider-model-catalogs.json"))
     route_file = str(agent.catalog_route_environment)
-    return lambda: served_route_ids(cache, agent.agent_id, route_file=route_file)
+    return lambda: launch_route(cache, agent.agent_id, route_file=route_file)
 
 
 def antigravity_route_models(

@@ -139,4 +139,5 @@ def _antigravity_route_ids(config: HubConfig, agent: AgentDefinition) -> frozens
     from .served_models import route_ids
 
     source = route_ids(config.state_path, agent)
-    return source() if source is not None else None
+    route = source() if source is not None else None
+    return route.served if route is not None else None

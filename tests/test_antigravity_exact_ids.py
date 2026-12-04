@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from hermes_codex_router.antigravity_model import (
@@ -21,11 +21,12 @@ from hermes_codex_router.local_transfer import local_resume_command
 from hermes_codex_router.provider_catalog import ProviderModel
 from hermes_codex_router.provider_catalog_cache import ProviderCatalogCache
 from hermes_codex_router.served_models import (
+    LaunchRoute,
     antigravity_route_models,
     launch_check,
+    launch_route,
     record_route,
     route_ids,
-    served_route_ids,
 )
 
 # A fictional account catalog shaped like a real proxy's `antigravity` group.
@@ -236,7 +237,7 @@ class AdapterTests(unittest.TestCase):
                 root,
                 model="gemini-4-neon",
                 effort="xhigh",
-                route_ids=source(),
+                route_ids=source().served if source() is not None else None,
             )
             self.assertEqual(resume.argv[-4:], expected)
 
@@ -278,11 +279,49 @@ class AdapterTests(unittest.TestCase):
             _store(cache)
             now = datetime.now(timezone.utc)
             record_route(cache, _agent(root / "route"), {"antigravity": SERVED}, now=now)
-            self.assertEqual(
-                served_route_ids(cache, "antigravity", route_file=str(root / "route")), SERVED
-            )
-            self.assertIsNone(served_route_ids(cache, "antigravity", route_file="/other"))
+            route = launch_route(cache, "antigravity", route_file=str(root / "route"))
+            self.assertEqual(route, LaunchRoute(SERVED, True))
+            self.assertIsNone(launch_route(cache, "antigravity", route_file="/other"))
             self.assertIsNone(route_ids(root / "state.db", _agent(None)))
+            later = now + timedelta(hours=3)
+            stale = launch_route(cache, "antigravity", route_file=str(root / "route"), now=later)
+            self.assertEqual(stale, LaunchRoute(SERVED, False))
+
+    def test_one_launch_reads_one_snapshot_for_refusal_and_arguments(self) -> None:
+        # A refresh between two reads must not mix evidence (review round 2).
+        snapshots = iter(
+            (
+                LaunchRoute(frozenset({"gemini-4-neon-high"}), True),
+                LaunchRoute(frozenset({"gemini-4-neon-low"}), True),
+            )
+        )
+        reads: list[LaunchRoute | None] = []
+
+        def source() -> LaunchRoute | None:
+            reads.append(next(snapshots))
+            return reads[-1]
+
+        adapter = ExternalCliAdapter("antigravity", executable="/usr/bin/agy", route_ids=source)
+        with tempfile.TemporaryDirectory() as directory:
+            argv = adapter.build_argv(
+                cwd=Path(directory), prompt="hi", model="gemini-4-neon", effort="high"
+            )
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(
+            argv[-4:], ("--model", "gemini-api://gemini-4-neon-high", "--effort", "high")
+        )
+
+    def test_stale_evidence_resolves_ids_but_never_refuses(self) -> None:
+        adapter = ExternalCliAdapter(
+            "antigravity",
+            executable="/usr/bin/agy",
+            route_ids=lambda: LaunchRoute(frozenset({"gemini-4-neon-high"}), False),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            argv = adapter.build_argv(
+                cwd=Path(directory), prompt="hi", model="gemini-4-neon", effort="low"
+            )
+        self.assertEqual(argv[-2:], ("--model", "gemini-4-neon-low"))
 
 
 if __name__ == "__main__":

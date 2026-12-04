@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Mapping, MutableMapping
 from urllib.parse import urlsplit
 
-from .antigravity_model import launch_arguments
+from .antigravity_model import launch_arguments, request_served
 from .claude_cli_capabilities import (
     ClaudeCliCapabilities,
     ClaudeCliCapabilityError,
@@ -56,6 +56,7 @@ from .diagnostic_log import survived
 from .hub_config import CLAUDE_PROJECT_TOKEN
 from .owned_process_exit import peek_exit_code
 from .provider_limits import ProviderLimit, parse_antigravity_limit, parse_opencode_limit
+from .served_models import LaunchRoute
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -277,7 +278,7 @@ class ExternalCliAdapter:
         claude_token_by_project: Mapping[str, str] | None = None,
         claude_subscription_tokens: Mapping[str, str] | None = None,
         model_unserved: Callable[[str, str | None], bool] | None = None,
-        route_ids: Callable[[], frozenset[str] | None] | None = None,
+        route_ids: Callable[[], LaunchRoute | None] | None = None,
         run: Run = subprocess.run,
     ) -> None:
         if runtime not in {"gemini", "antigravity", "opencode", "claude"}:
@@ -405,13 +406,27 @@ class ExternalCliAdapter:
             ]
             if session_id:
                 argv.extend(("--conversation", session_id))
-            if model and self.model_unserved is not None and self.model_unserved(model, effort):
+            # One snapshot judges the refusal and builds the arguments (ADR 0122).
+            route = self.route_ids() if self.route_ids is not None else None
+            if model and (
+                (
+                    route is not None
+                    and route.fresh
+                    and not request_served(model, effort, route.served)
+                )
+                or (
+                    route is None
+                    and self.model_unserved is not None
+                    and self.model_unserved(model, effort)
+                )
+            ):
                 raise ProviderUnavailableError(
                     "external_model_unserved",
                     "The selected model is not served by the provider route.",
                 )
-            served = self.route_ids() if self.route_ids is not None else None
-            argv.extend(launch_arguments(model, effort, served))
+            argv.extend(
+                launch_arguments(model, effort, route.served if route is not None else None)
+            )
             return tuple(argv)
         if self.runtime == "claude":
             if new_session_id is not None and session_id is not None:
