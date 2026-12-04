@@ -30,6 +30,7 @@ from .provider_catalog_cache import PROVIDER_SELECTED, ProviderCatalogCache
 from .served_models import (
     ROUTE_RULES,
     antigravity_route_models,
+    default_request_served,
     read_served_models,
     record_route,
 )
@@ -103,18 +104,27 @@ IDLE_REFRESH = timedelta(hours=12)
 
 
 def _antigravity_route_discovery(
-    route_environment: Path, executable: str, run: Run
+    route_environment: Path,
+    executable: str,
+    run: Run,
+    reads: list[dict[str, frozenset[str]]],
 ) -> tuple[ProviderModel, ...]:
-    """Antigravity choices from the account's route, ordered by AGY's own table."""
+    """Antigravity choices from the account's route, ordered by AGY's own table.
+
+    The read is kept in `reads`, so the caller records the same evidence for
+    the route check and the launch resolver: menu and launch never disagree.
+    """
     try:
-        served = read_served_models(route_environment).get("antigravity", frozenset())
+        read = read_served_models(route_environment)
     except ValueError as error:  # malformed JSON from the route
         raise ProviderCatalogError("route model list is malformed") from error
     try:
         table = antigravity_models(executable, run=run)
     except (OSError, subprocess.SubprocessError, ProviderCatalogError):
         table = ()  # the table only orders the menu and adds levels to bare IDs
-    return antigravity_route_models(served, table)
+    models = antigravity_route_models(read.get("antigravity", frozenset()), table)
+    reads.append(read)
+    return models
 
 
 ACTIVITY_WINDOW = timedelta(hours=3)
@@ -178,9 +188,8 @@ def check_routes(
             continue
         if snapshot.hidden:
             hidden[agent.agent_id] = snapshot.hidden
-        if (
-            agent.default_model != PROVIDER_SELECTED
-            and route.wire_name(agent.default_model) not in route.served
+        if agent.default_model != PROVIDER_SELECTED and not default_request_served(
+            route.rule, agent.default_model, agent.default_effort, route.served
         ):
             default_unserved.append(agent.agent_id)
     return hidden, tuple(failed), tuple(default_unserved)
@@ -286,6 +295,7 @@ def refresh_provider_catalogs(
         if not legacy and not cache.due(agent.agent_id, max_age=max_age, now=observed_at):
             continue
         previous_ids = {item.model_id for item in before.models} if before else set()
+        route_reads: list[dict[str, frozenset[str]]] = []
         if agent.runtime == "opencode":
             executable = agent.executable or "opencode"
             discover: Callable[[], tuple[ProviderModel, ...]] = partial(
@@ -294,20 +304,34 @@ def refresh_provider_catalogs(
         elif agent.catalog_route_environment is not None:
             executable = agent.executable or "agy"
             discover = partial(
-                _antigravity_route_discovery, agent.catalog_route_environment, executable, run
+                _antigravity_route_discovery,
+                agent.catalog_route_environment,
+                executable,
+                run,
+                route_reads,
             )
         else:
             executable = agent.executable or "agy"
             discover = partial(antigravity_models, executable, run=run)
         try:
             models = discover()
-            cache.store(
-                agent.agent_id,
-                models,
-                source_version=provider_source_version(executable, run=run),
-                observed_at=observed_at,
-            )
-        except (OSError, subprocess.SubprocessError, ProviderCatalogError, RuntimeError):
+            with catalog_write_lock(cache):
+                cache.store(
+                    agent.agent_id,
+                    models,
+                    source_version=provider_source_version(executable, run=run),
+                    observed_at=observed_at,
+                )
+                if route_reads:
+                    # One read shapes both the menu and the route evidence (ADR 0122).
+                    record_route(cache, agent, route_reads[-1], now=observed_at)
+        except (
+            OSError,
+            subprocess.SubprocessError,
+            ProviderCatalogError,
+            RuntimeError,
+            ValueError,
+        ):
             if legacy:
                 _replace_legacy_fallback(cache, agent, observed_at)
             _mark_failure(cache, agent.agent_id, observed_at)

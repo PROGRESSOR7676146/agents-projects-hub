@@ -15,7 +15,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
 
-from .antigravity_model import DEFAULT_EFFORT, group_route_ids
+from .antigravity_model import (
+    CLI_EFFORTS,
+    DEFAULT_EFFORT,
+    group_route_ids,
+    request_served,
+    split_selector,
+)
 from .antigravity_model import serves as antigravity_serves
 from .claude_catalog import fetch_route_model_rows
 from .provider_catalog import ProviderCatalogError, ProviderModel, pretty_model_name
@@ -106,26 +112,37 @@ def record_route(
         checked_at=now,
     )
     # Judged from the read itself, so it holds before the first discovery too.
-    default_served = agent.default_model == PROVIDER_SELECTED or (
-        antigravity_serves(agent.default_model, names)
-        if rule == "antigravity"
-        else wire_name(rule, agent.default_model) in names
+    default_served = agent.default_model == PROVIDER_SELECTED or default_request_served(
+        rule, agent.default_model, agent.default_effort, names
     )
     return RouteOutcome(snapshot, default_served)
+
+
+def default_request_served(
+    rule: str, default_model: str, default_effort: str, served: frozenset[str]
+) -> bool:
+    """Whether the configured default's actual request names a served model."""
+    if rule != "antigravity":
+        return wire_name(rule, default_model) in served
+    base, level = split_selector(default_model)
+    return request_served(base, level or default_effort, served)
 
 
 def model_unserved(
     cache: ProviderCatalogCache,
     agent_id: str,
     model: str,
+    effort: str | None = None,
     *,
     route_file: str,
     now: datetime | None = None,
 ) -> bool:
-    """True only when a recent read of this route shows the model is not served.
+    """True only when a recent read of this route shows the request is not served.
 
-    The configured default is refused too: the menu keeps it selectable, but a
-    turn with it would only fail later with an unknown outcome.
+    The request is the model at its level (ADR 0122), not the family: a family
+    with other levels on the route still refuses a level it does not serve. The
+    configured default is refused too: the menu keeps it selectable, but a turn
+    with it would only fail later with an unknown outcome.
     """
     snapshot = cache.load(agent_id)
     route = snapshot.route if snapshot is not None else None
@@ -134,16 +151,20 @@ def model_unserved(
     age = (now or datetime.now(timezone.utc)) - route.checked_at
     if not timedelta(0) <= age < PREFLIGHT_MAX_AGE:
         return False
-    return not route.serves(model)
+    if route.rule != "antigravity":
+        return not route.serves(model)
+    return not request_served(model, effort, route.served)
 
 
-def launch_check(state_path: Path, agent: RouteAgent) -> Callable[[str], bool] | None:
+def launch_check(state_path: Path, agent: RouteAgent) -> Callable[[str, str | None], bool] | None:
     """The adapter's pre-start check for a route-checked Antigravity agent."""
     if agent.runtime != "antigravity" or agent.catalog_route_environment is None:
         return None
     cache = ProviderCatalogCache(state_path.with_name("provider-model-catalogs.json"))
     route_file = str(agent.catalog_route_environment)
-    return lambda model: model_unserved(cache, agent.agent_id, model, route_file=route_file)
+    return lambda model, effort=None: model_unserved(
+        cache, agent.agent_id, model, effort, route_file=route_file
+    )
 
 
 def served_route_ids(
@@ -193,8 +214,9 @@ def antigravity_route_models(
     for base in sorted(groups, key=lambda name: (known.get(name, len(known)), name)):
         efforts = groups[base]
         if efforts == (DEFAULT_EFFORT,):
+            # Only levels AGY can send beside a bare ID; others would change meaning.
             efforts = (DEFAULT_EFFORT,) + tuple(
-                level for level in levels.get(base, ()) if level != DEFAULT_EFFORT
+                level for level in levels.get(base, ()) if level in CLI_EFFORTS
             )
         models.append(ProviderModel(base, pretty_model_name(base), efforts))
     return tuple(models)

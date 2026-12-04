@@ -72,16 +72,33 @@ def serves(model: str, served: frozenset[str]) -> bool:
 def exact_route_id(model: str, effort: str | None, served: frozenset[str]) -> str | None:
     """The exact route ID that one menu choice launches, if the route serves it.
 
-    A level names its own suffixed ID first. Otherwise the bare ID is used with
-    the level sent separately, which is what AGY's built-in selector does.
+    A level names its own suffixed ID first. Otherwise the bare ID carries the
+    level in `--effort`, which is the request AGY's built-in selector sends and
+    which the proxy itself maps to a suffixed variant when one exists. A level
+    AGY cannot send that way, and a model whose built-in selector targets a
+    different wire name, keep the built-in selector so their meaning stays.
     """
-    if effort and effort != DEFAULT_EFFORT:
-        suffixed = f"{model}-{effort}"
+    if model in _WIRE_EXCEPTIONS:
+        return None
+    level = effort if effort and effort != DEFAULT_EFFORT else None
+    if level is not None:
+        suffixed = f"{model}-{level}"
         if suffixed in served and valid_route_id(suffixed):
             return suffixed
+        if level not in CLI_EFFORTS:
+            return None
     if model in served and valid_route_id(model):
         return model
     return None
+
+
+def request_served(model: str, effort: str | None, served: frozenset[str]) -> bool:
+    """Whether the request this choice launches names a model the route serves.
+
+    Family membership is for the menu; a launch is judged by its actual wire
+    target: the exact ID, or else the built-in selector's bare wire name.
+    """
+    return exact_route_id(model, effort, served) is not None or wire_model(model) in served
 
 
 def model_arguments(model: str | None, effort: str | None) -> tuple[str, ...]:
@@ -100,9 +117,9 @@ def launch_arguments(
     """One resolver for productive turns and native resume (ADR 0122).
 
     With route evidence the exact ID goes to the route unchanged, and the level
-    travels in `--effort`, so the route never retargets a suffixed ID to a
-    sibling. Without evidence, or without an exact match, AGY's built-in
-    selector keeps today's behavior.
+    travels in a matching `--effort`, so a proxy that picks variants by the
+    requested level keeps the suffixed ID. Without evidence, or without an
+    exact match, AGY's built-in selector keeps today's behavior.
     """
     if not model:
         return ()

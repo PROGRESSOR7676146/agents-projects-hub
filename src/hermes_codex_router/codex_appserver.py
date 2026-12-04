@@ -1328,11 +1328,11 @@ class CodexAppServerClient:
                 params["cursor"] = cursor
             result = self._request("model/list", params)
             data = result.get("data") if isinstance(result, dict) else None
-            if not isinstance(data, list):
+            if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
                 raise RpcError("model/list returned invalid data")
-            items.extend(item for item in data if isinstance(item, dict))
-            if len(items) > MODEL_LIST_MAX_ITEMS:
+            if len(items) + len(data) > MODEL_LIST_MAX_ITEMS:
                 raise RpcError("model/list returned too many models")
+            items.extend(data)
             assert isinstance(result, dict)
             cursor = result.get("nextCursor")
             if cursor is None:

@@ -276,7 +276,7 @@ class ExternalCliAdapter:
         claude_auth_route: str = "cpa",
         claude_token_by_project: Mapping[str, str] | None = None,
         claude_subscription_tokens: Mapping[str, str] | None = None,
-        model_unserved: Callable[[str], bool] | None = None,
+        model_unserved: Callable[[str, str | None], bool] | None = None,
         route_ids: Callable[[], frozenset[str] | None] | None = None,
         run: Run = subprocess.run,
     ) -> None:
@@ -405,7 +405,7 @@ class ExternalCliAdapter:
             ]
             if session_id:
                 argv.extend(("--conversation", session_id))
-            if model and self.model_unserved is not None and self.model_unserved(model):
+            if model and self.model_unserved is not None and self.model_unserved(model, effort):
                 raise ProviderUnavailableError(
                     "external_model_unserved",
                     "The selected model is not served by the provider route.",

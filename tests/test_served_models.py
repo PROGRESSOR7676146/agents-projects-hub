@@ -476,6 +476,29 @@ class RefreshRouteTests(unittest.TestCase):
             )
             self.assertEqual(result.hidden, {"antigravity": ("gemini-4-carbon",)})
 
+    def test_one_route_read_shapes_both_the_menu_and_the_launch_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            agy = _agent("antigravity", "antigravity", "provider-selected", root / "route")
+            first = {"antigravity": frozenset({"gemini-4-neon-low", "gemini-4-neon-high"})}
+            second = {"antigravity": frozenset({"gemini-4-neon-high"})}
+
+            def run(argv: tuple[str, ...], **_: object) -> subprocess.CompletedProcess[str]:
+                return subprocess.CompletedProcess(argv, 0, "gemini-4-neon-high\tNeon\n", "")
+
+            with patch(
+                "hermes_codex_router.catalog_refresh.read_served_models",
+                side_effect=[first, second],
+            ) as read:
+                refresh_provider_catalogs(self._config(root, agy), now=NOW, run=run)
+            self.assertEqual(read.call_count, 1)
+            snapshot = ProviderCatalogCache(root / "provider-model-catalogs.json").load(
+                "antigravity"
+            )
+            assert snapshot is not None and snapshot.route is not None
+            self.assertEqual(snapshot.route.served, first["antigravity"])
+            self.assertEqual(snapshot.models[0].efforts, ("low", "high"))
+
     def test_cache_write_failures_do_not_stop_the_refresh(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -155,10 +155,10 @@ def route_claude_models(
 ) -> tuple[ProviderModel, ...]:
     """Every Anthropic model in a proxy model list, newest per family first (ADR 0122).
 
-    The newest model of each family leads as a quick pick with the efforts the
-    selector always offered. Older versions, new families and names that do
-    not parse follow, offered at the configured effort only: their names are
-    for presentation, not proof of effort support. Proxy aliases owned by
+    The newest model of each known family leads as a quick pick with the
+    efforts the selector always offered. Older versions, new families and names
+    that do not parse follow, offered at the configured effort only: their
+    names are for presentation, not proof of effort support. Proxy aliases owned by
     other providers are never offered as Claude choices.
     """
     parsed: list[tuple[str, tuple[int, int, int], str, str]] = []
@@ -198,10 +198,20 @@ def route_claude_models(
             family,
         ),
     )
-    ordered = sorted(parsed, key=lambda item: (families.index(item[0]), tuple(-n for n in item[1])))
-    newest = {family: next(item for item in ordered if item[0] == family) for family in families}
+    # Equal numeric versions fall back to the ID, so row order never decides.
+    ordered = sorted(
+        parsed,
+        key=lambda item: (families.index(item[0]), tuple(-n for n in item[1]), item[2]),
+    )
+    # Quick picks only for the known families: a new family's name is not
+    # evidence that it supports the full effort list.
+    newest = {
+        family: next(item for item in ordered if item[0] == family)
+        for family in families
+        if family in _FAMILIES
+    }
     models: list[ProviderModel] = []
-    for family in families:
+    for family in newest:
         _, _, model_id, label = newest[family]
         efforts = (
             (default_effort,)

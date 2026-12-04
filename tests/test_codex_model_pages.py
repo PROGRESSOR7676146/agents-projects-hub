@@ -56,6 +56,14 @@ class CodexModelPagesTests(unittest.TestCase):
             with self.assertRaises(RpcError):
                 CodexAppServerClient(transport, initialized=True).list_models()
 
+    def test_malformed_rows_and_oversized_pages_fail_without_a_partial_list(self) -> None:
+        transport = _Transport([{"data": [_model("gpt-example-1", "low"), "junk"]}])
+        with self.assertRaisesRegex(RpcError, "invalid data"):
+            CodexAppServerClient(transport, initialized=True).list_models()
+        transport = _Transport([{"data": [{"id": f"m{index}"} for index in range(1001)]}])
+        with self.assertRaisesRegex(RpcError, "too many models"):
+            CodexAppServerClient(transport, initialized=True).list_models()
+
     def test_endless_pages_are_bounded(self) -> None:
         transport = _Transport([{"data": [], "nextCursor": f"page-{index}"} for index in range(40)])
         with self.assertRaisesRegex(RpcError, "too many pages"):

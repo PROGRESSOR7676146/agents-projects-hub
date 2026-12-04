@@ -11,16 +11,18 @@ from hermes_codex_router.antigravity_model import (
     exact_route_id,
     group_route_ids,
     launch_arguments,
+    request_served,
     serves,
     valid_route_id,
 )
-from hermes_codex_router.external_runtime import ExternalCliAdapter
+from hermes_codex_router.external_runtime import ExternalCliAdapter, ProviderUnavailableError
 from hermes_codex_router.hub_config import AgentDefinition
 from hermes_codex_router.local_transfer import local_resume_command
 from hermes_codex_router.provider_catalog import ProviderModel
 from hermes_codex_router.provider_catalog_cache import ProviderCatalogCache
 from hermes_codex_router.served_models import (
     antigravity_route_models,
+    launch_check,
     record_route,
     route_ids,
     served_route_ids,
@@ -130,15 +132,35 @@ class LaunchTests(unittest.TestCase):
         )
         self.assertIsNone(exact_route_id("gemini-3.8-flash", "high", SERVED - {"gemini-3.8-flash"}))
 
-    def test_default_and_unsupported_levels_send_no_effort(self) -> None:
+    def test_default_sends_no_effort_and_a_level_agy_cannot_send_keeps_its_selector(self) -> None:
         self.assertEqual(
             launch_arguments("gemini-4-hydrogen-sonar", "default", SERVED),
             ("--model", "gemini-api://gemini-4-hydrogen-sonar"),
         )
+        # `minimal` cannot travel in --effort; the built-in selector keeps its meaning.
         self.assertEqual(
             launch_arguments("gemini-3.8-flash", "minimal", SERVED),
-            ("--model", "gemini-api://gemini-3.8-flash"),
+            ("--model", "gemini-3.8-flash-minimal"),
         )
+        self.assertEqual(
+            launch_arguments("gemini-3.8-flash", "minimal", SERVED | {"gemini-3.8-flash-minimal"}),
+            ("--model", "gemini-api://gemini-3.8-flash-minimal"),
+        )
+
+    def test_a_wire_exception_keeps_the_built_in_target_even_beside_a_bare_id(self) -> None:
+        served = SERVED | {"gemini-3.1-pro", "gemini-3.1-pro-preview"}
+        self.assertEqual(
+            launch_arguments("gemini-3.1-pro", "high", served), ("--model", "gemini-3.1-pro-high")
+        )
+        self.assertTrue(request_served("gemini-3.1-pro", "high", served))
+        self.assertFalse(request_served("gemini-3.1-pro", "high", SERVED))
+
+    def test_a_request_is_judged_by_its_wire_target_not_its_family(self) -> None:
+        only_high = frozenset({"gemini-4-neon-high"})
+        self.assertTrue(serves("gemini-4-neon", only_high))
+        self.assertTrue(request_served("gemini-4-neon", "high", only_high))
+        self.assertFalse(request_served("gemini-4-neon", "low", only_high))
+        self.assertFalse(request_served("gemini-4-neon", "default", only_high))
 
     def test_without_route_evidence_or_a_match_the_built_in_selector_stays(self) -> None:
         self.assertEqual(
@@ -217,6 +239,37 @@ class AdapterTests(unittest.TestCase):
                 route_ids=source(),
             )
             self.assertEqual(resume.argv[-4:], expected)
+
+    def test_preflight_refuses_a_level_the_route_does_not_serve(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            agent = _agent(root / "route")
+            cache = ProviderCatalogCache(root / "provider-model-catalogs.json")
+            only_high = frozenset({"gemini-4-neon-high"})
+            cache.store(
+                "antigravity",
+                antigravity_route_models(only_high),
+                source_version="1.0",
+                observed_at=datetime.now(timezone.utc),
+            )
+            record_route(cache, agent, {"antigravity": only_high}, now=datetime.now(timezone.utc))
+            adapter = ExternalCliAdapter(
+                "antigravity",
+                executable="/usr/bin/agy",
+                model_unserved=launch_check(root / "state.db", agent),
+                route_ids=route_ids(root / "state.db", agent),
+            )
+            with self.assertRaises(ProviderUnavailableError) as raised:
+                adapter.build_argv(cwd=root, prompt="hi", model="gemini-4-neon", effort="low")
+            self.assertEqual(raised.exception.code, "external_model_unserved")
+            argv = adapter.build_argv(cwd=root, prompt="hi", model="gemini-4-neon", effort="high")
+            self.assertEqual(
+                argv[-4:], ("--model", "gemini-api://gemini-4-neon-high", "--effort", "high")
+            )
+            # The provider-selected sentinel reaches the adapter as no model at all.
+            argv = adapter.build_argv(cwd=root, prompt="hi", model=None, effort="high")
+            self.assertNotIn("--model", argv)
+            self.assertNotIn("--effort", argv)
 
     def test_evidence_from_another_route_file_is_not_used(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

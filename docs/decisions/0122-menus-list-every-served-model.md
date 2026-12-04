@@ -48,18 +48,30 @@ hides and reports it.
 
 One resolver turns a choice into AGY arguments for turns and native resume: a
 level names its own suffixed ID when the route serves it; otherwise the bare ID
-is used with the level in `--effort` (`default` and levels AGY does not accept
-send none). The arguments are `--model gemini-api://<ID>` plus `--effort`, so
-the route never retargets a suffixed ID to a sibling. IDs come only from the
-route's cached model list and must match a conservative character set; nothing
-from Telegram reaches the selector. Without route evidence, or without an exact
-match, AGY's built-in selector keeps today's behavior.
+is used with the level in `--effort`, which is the request AGY's built-in
+selector sends and which the proxy itself maps to a suffixed variant when one
+exists. `default` sends no level. A level AGY cannot pass in `--effort`, and a
+model whose built-in selector targets a different wire name (`gemini-3.1-pro`),
+keep the built-in selector, so their meaning does not change. The exact form is
+`--model gemini-api://<ID>` with a matching `--effort`, so a proxy that picks a
+variant by the requested level keeps the suffixed ID. On that path IDs come only
+from the route's cached model list and must fully match a conservative ASCII
+character set, so no URL, path or option reaches the selector; the built-in
+fallback keeps its existing trust in the stored selection. Without route
+evidence, or without an exact match, AGY's built-in selector keeps today's
+behavior.
+
+The menu and the launch evidence come from one route read, recorded together.
+The launch check judges the request itself, the model at its level, against
+that read: a family with other levels on the route still refuses a level the
+route does not serve, and the configured-default warning uses the same rule.
 
 **Claude.** The menu lists every Anthropic-owned model on the route. The newest
-model of each family leads as a quick pick with the efforts the selector always
-offered (ADR 0103). Older versions, new families and names outside the usual
-pattern follow, offered at the configured effort only, because a name is not
-evidence of effort support. Aliases owned by other providers are still never
+model of each known family (Fable, Opus, Sonnet, Haiku) leads as a quick pick
+with the efforts the selector always offered (ADR 0103). Older versions, new
+families and names outside the usual pattern follow, offered at the configured
+effort only, because a name is not evidence of effort support; equal versions
+are ordered by ID. Aliases owned by other providers are still never
 Claude choices. Choices remain availability-unverified until a later decision
 adds evidence.
 
@@ -79,4 +91,9 @@ turn starts.
   availability-unverified.
 - Proxy aliases added only to make bare names work are no longer needed for
   Hub turns; they remain harmless for legacy sessions and other clients.
-- Installations without a route keep today's menus and launches.
+- Antigravity installations without a route keep today's menus and launches.
+  Codex discovery changes everywhere by design: a second `model/list` page or a
+  model without listed efforts now reaches the menu.
+- A stored Antigravity choice whose level later appears as its own suffixed ID
+  moves to that ID; the proxy already maps the bare name and level to that
+  variant, so the target model and level stay the same.
