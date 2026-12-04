@@ -18,7 +18,7 @@ class PublisherTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.proof = publisher.Publisher(self.repo, self.run_command)
-        self.run = {
+        self.workflow_run = {
             "id": 123,
             "run_attempt": 2,
             "head_sha": self.sha,
@@ -66,7 +66,7 @@ class PublisherTests(unittest.TestCase):
         elif path.startswith("commits/"):
             payload = {"sha": self.sha}
         elif "/workflows/" in path:
-            payload = {"total_count": 1, "workflow_runs": [self.run]}
+            payload = {"total_count": 1, "workflow_runs": [self.workflow_run]}
         elif path == "actions/runs/123/attempts/2/jobs?per_page=100":
             payload = {"total_count": len(self.jobs), "jobs": self.jobs}
         else:
@@ -91,11 +91,11 @@ class PublisherTests(unittest.TestCase):
             {"head_branch": "main"},
         ]:
             with self.subTest(changes=changes):
-                saved = self.run.copy()
-                self.run.update(changes)
+                saved = self.workflow_run.copy()
+                self.workflow_run.update(changes)
                 with self.assertRaises(ValueError):
                     self.catalog()
-                self.run = saved
+                self.workflow_run = saved
         self.jobs.pop()
         with self.assertRaisesRegex(ValueError, "checks"):
             self.catalog()

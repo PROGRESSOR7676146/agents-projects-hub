@@ -16,7 +16,8 @@ class SelectionTests(unittest.TestCase):
         return selection.for_evening(datetime(2026, 12, 4, 21, tzinfo=self.tz), self.tz, self.kit)
 
     def test_full_record_only_for_matching_night_and_kit(self):
-        record = self.record() | dict(
+        record = self.record()
+        record.update(
             state="ready",
             reason="qualified",
             tag="v1.2.3",
