@@ -196,6 +196,11 @@ class Admission:
                     and all(result.get(k) == v for k, v in _state(prior, data).items()),
                     "previous nightly outcome needs inspection",
                 )
+        saved = deploy.verify_saved_plan(self.request.plan)
+        if "unattended" in saved:
+            from hermes_codex_router.nightly_selection import verify_kit
+
+            verify_kit(__file__, "hub_deploy_nightly.py", saved["unattended"]["toolchain_sha256"])
         projected = ticket.project(
             self.installation, self.request.plan, self.request.plan_sha256, self.maintenance.runner
         )
@@ -339,6 +344,8 @@ def observe(installation, request, maintenance):
             "installed backup input projection changed",
         )
         snapshot = {} if old else _verify_snapshot(window, plan, data, rows, maintenance.runner)
+        if not old and "unattended" in plan:
+            ticket.publish_capsule(plan, Path(plan["unattended"]["capsules"]), maintenance.runner)
         record = {
             **status,
             **snapshot,

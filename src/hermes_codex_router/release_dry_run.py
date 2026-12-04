@@ -215,7 +215,9 @@ print(json.dumps({
     return result
 
 
-def run_release_dry_run(active_artifact: Path, rollback_artifact: Path) -> ReleaseDryRunReport:
+def run_release_dry_run(
+    active_artifact: Path, rollback_artifact: Path, *, same_schema: bool = False
+) -> ReleaseDryRunReport:
     active = inspect_wheel(active_artifact)
     rollback = inspect_wheel(rollback_artifact)
     with tempfile.TemporaryDirectory(prefix="agents-projects-hub-release-dry-run-") as directory:
@@ -229,7 +231,14 @@ def run_release_dry_run(active_artifact: Path, rollback_artifact: Path) -> Relea
         active_root = releases / active.git_sha
         pointer = root / "active"
 
+        releases.mkdir(mode=0o755)
+        _extract_wheel(rollback_artifact, rollback_root)
+        _extract_wheel(active_artifact, active_root)
         _seed_production_shaped_v20(state_path)
+        if same_schema:
+            if rollback.schema_max != active.schema_max:
+                raise ReleaseDryRunError("same-schema rehearsal requires matching targets")
+            _run_artifact_migration(rollback_root, state_path)
         schema_before, expected_work = _state_snapshot(state_path)
         backup_database(state_path, backup_path)
         config_path.write_text(
@@ -254,9 +263,6 @@ def run_release_dry_run(active_artifact: Path, rollback_artifact: Path) -> Relea
         )
         verify_deployment_manifest(manifest_path)
 
-        releases.mkdir(mode=0o755)
-        _extract_wheel(rollback_artifact, rollback_root)
-        _extract_wheel(active_artifact, active_root)
         _switch_pointer(pointer, rollback_root)
         _switch_pointer(pointer, active_root)
         active_result = _run_artifact_migration(pointer.resolve(), state_path)
@@ -279,7 +285,7 @@ def run_release_dry_run(active_artifact: Path, rollback_artifact: Path) -> Relea
         if not durable_work_preserved:
             raise ReleaseDryRunError("temporary rollout changed durable provider work")
         if (
-            schema_before != 20
+            schema_before != (active.schema_max if same_schema else 20)
             or schema_after_rollout != active.schema_max
             or schema_after_rollback != active.schema_max
         ):

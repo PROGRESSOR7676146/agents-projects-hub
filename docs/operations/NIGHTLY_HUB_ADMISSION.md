@@ -127,3 +127,54 @@ Exercise the exact executor and a compatible Base-produced receipt on the
 isolated stand before enabling a timer. Measure the forward and recovery
 budgets there. The archive runner owns timer activation and downstream
 re-pinning.
+
+## Evening selection
+
+The opt-in selector uses a fixed, stand-qualified tooling release. Build the
+kit once at its final path under the user's data directory,
+`agents-projects-hub-nightly/releases/KIT`. Install its verified release wheel
+and hash-locked dependencies in `venv`, including a private copy of the Python
+interpreter. Under `ops` install the same revision's `hub_nightly_select.py`,
+`hub_deploy.py`, `hub_claude_store.py`, `hub_deploy_ticket.py`,
+`hub_deploy_nightly.py`, `verify-recovery-capsule.py` and
+`publish-recovery-capsule.py`. Seal the complete version with
+`hermes_codex_router.runtime_release seal`. Configure its exact tree digest on
+both sides after the joint stand run. Keep it available for outstanding windows
+through recovery. Each product release can use this same qualified kit.
+
+The private selector config `nightly-selection.json` has an absolute
+`installation`, `selection`, `pause_file`, `capsules` (the neutral recovery
+capsule root), IANA `timezone` and `toolchain_sha256`. The timer template
+`agents-projects-hub-nightly-select@.timer` takes the qualified kit directory name as its instance and runs at 21:00 local time.
+The user manager's timezone must match the configured zone. The qualified
+kit needs read access to the configured GitHub repository, release assets and
+Actions artifacts, and the same local staging tools as the attended planner.
+
+The release workflow uploads its exact checksum catalog as an immutable
+Actions artifact keyed by run attempt. The selector checks the successful
+tag-push workflow and its exact-commit validation jobs, then compares that
+artifact with the downloaded release before executing any candidate code.
+Missing or expired evidence requires supervision. A change in storage formats,
+configuration or credential semantics, feature defaults or service command
+semantics must bump the corresponding positive compatibility epoch in
+`config/nightly-compatibility.json`, including changes within
+an otherwise compatible SQLite schema. The versioned contract, packaged
+service set and dependency lock must agree across the transition. Keep the
+recovery checkout and archived rollback wheels for retained plans.
+
+The handoff uses format 2. Both parties flock `SELECTION.lock` (0600, stable
+inode) just for atomic replacement or snapshotting. The writer also holds
+a separate preparation lock and first publishes an explicit skip. Common
+fields are `format`, `night_date` (local YYYY-MM-DD), `issued_at`, `valid_from`,
+`expires_at` (integer Unix seconds), `toolchain_sha256`, `state` and `reason`.
+A `ready` record adds exactly `tag`, `git_sha`, `plan_dir`, `plan_sha256` and
+`ticket_sha256`, with reason `qualified`. A `skip` carries no plan.
+The archive runner independently derives the allowed times from its own local
+date and zone: issuance during the previous evening from 18:00 to midnight,
+use from 03:00 inclusive to 05:20 exclusive. Missing or ambiguous local
+times, old formats, failed locking, kit mismatch or a selection outside that
+window skip Hub while the backup proceeds. Recheck expiry before the first
+effect, cap the forward deadline and retain the captured binding for recovery.
+The independent observer activates the verified recovery guide of an accepted
+transition. The archive owner confirms adoption with a final passive readback
+and retains the morning receipt. [ADR 0123](../decisions/0123-model-free-nightly-release-selection.md)

@@ -181,6 +181,100 @@ def installed_manifest(installation, plan, previous, runner):
     }
 
 
+def check_capsule(root, sha, version, schema, runner):
+    runner(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(Path(__file__).with_name("verify-recovery-capsule.py")),
+            "agents-projects-hub",
+            "--root",
+            str(root),
+            "--expected-source-git-sha",
+            sha,
+            "--expected-package-version",
+            version,
+            "--expected-state-schema",
+            str(schema),
+        ]
+    )
+
+
+def publish_capsule(plan, destination, runner):
+    evidence = plan["unattended"]
+    checkout = Path(evidence["recovery_source"])
+    sha = plan["new_runtime"]["git_sha"]
+    deploy.need(
+        checkout == Path(plan["installation"]["ops_dir"]) / ("recovery-source-" + sha)
+        and checkout.resolve(strict=True) == checkout
+        and runner(["git", "-C", str(checkout), "rev-parse", "HEAD"]).stdout.strip() == sha
+        and not runner(["git", "-C", str(checkout), "status", "--porcelain", "--ignored"]).stdout,
+        "recovery checkout changed",
+    )
+    runner(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(Path(__file__).with_name("publish-recovery-capsule.py")),
+            "--source-root",
+            str(checkout),
+            "--destination",
+            str(destination),
+        ]
+    )
+    check_capsule(destination, sha, evidence["publisher"]["tag"][1:], plan["state_schema"], runner)
+
+
+def automated_transition(plan, old, new, runner):
+    from hermes_codex_router.nightly_compatibility import transition
+
+    evidence = plan["unattended"]
+    published = evidence["publisher"]
+    deploy.need(
+        published["repository"] == plan["installation"]["github_repo"]
+        and published["workflow"] == ".github/workflows/release.yml"
+        and published["tag"] == new["tag"]
+        and published["git_sha"] == new["git_sha"]
+        and published["catalog_sha256"] == new["assets"]["SHA256SUMS"]
+        and deploy._HEX.fullmatch(evidence["toolchain_sha256"]),
+        "publishing evidence differs from plan",
+    )
+    releases = [
+        deploy.verify_assets(Path(r["wheel"]["path"]).parent, r["tag"])[0] for r in (old, new)
+    ]
+    transition(*releases, plan["state_schema"])
+    tested = evidence["rehearsal"]
+    deploy.need(
+        all(
+            tested[k] is True
+            for k in (
+                "ok",
+                "durable_work_preserved",
+                "rollback_pointer_restored",
+                "manifest_verified",
+                "temporary_state_only",
+            )
+        )
+        and all(tested[k] is False for k in ("service_actions", "network_actions"))
+        and all(
+            tested[k] == plan["state_schema"]
+            for k in ("schema_before", "schema_after_rollout", "schema_after_rollback")
+        ),
+        "rollback rehearsal incomplete",
+    )
+    for key, release in (("active_release", new), ("rollback_release", old)):
+        deploy.need(
+            tested[key]["git_sha"] == release["git_sha"]
+            and tested[key]["sha256"] == release["wheel"]["sha256"],
+            "rehearsal used different wheels",
+        )
+    check_capsule(
+        Path(evidence["capsules"]), old["git_sha"], old["tag"][1:], plan["state_schema"], runner
+    )
+
+
 def project(installation, plan_dir, expected_plan, runner=deploy.run_command):
     """Project installed and expected backup inputs without opening a window."""
     deploy.need(
@@ -221,6 +315,9 @@ def project(installation, plan_dir, expected_plan, runner=deploy.run_command):
         and tuple(map(int, old["tag"][1:].split("."))) < tuple(map(int, new["tag"][1:].split("."))),
         "nightly admission requires a forward release",
     )
+    if "unattended" in plan:
+        automated_transition(plan, old, new, runner)
+        check_capsule(plan_dir / "capsules", new["git_sha"], new["tag"][1:], schema, runner)
     source = next(
         (entry for entry in plan["files"] if entry["kind"] == "source_config"),
         next(entry for entry in plan["files"] if entry["kind"] == "claude_config"),

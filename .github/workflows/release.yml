@@ -43,6 +43,13 @@ jobs:
         run: python -m hermes_codex_router.release_metadata .
       - name: Build and verify immutable release assets
         run: python scripts/release_assets.py --output "$RUNNER_TEMP/hub-release-assets"
+      - name: Bind the published catalog to this validated run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-catalog-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hub-release-assets/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 90
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

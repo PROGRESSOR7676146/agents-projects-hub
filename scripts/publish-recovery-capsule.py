@@ -14,7 +14,6 @@ import subprocess
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "recovery/agents-projects-hub"
 
 
 def sha256(path: pathlib.Path) -> str:
@@ -23,24 +22,26 @@ def sha256(path: pathlib.Path) -> str:
     return digest.hexdigest()
 
 
-def git(*args: str) -> str:
+def git(root: pathlib.Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(ROOT), *args], check=True, text=True, capture_output=True
+        ["git", "-C", str(root), *args], check=True, text=True, capture_output=True
     ).stdout.strip()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     default = pathlib.Path(os.environ.get("XDG_DATA_HOME", pathlib.Path.home() / ".local/share"))
+    parser.add_argument("--source-root", type=pathlib.Path, default=ROOT)
     parser.add_argument("--destination", type=pathlib.Path, default=default / "recovery-capsules")
     parser.add_argument("--allow-dirty", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
-    dirty = bool(git("status", "--porcelain"))
+    source = args.source_root / "recovery/agents-projects-hub"
+    dirty = bool(git(args.source_root, "status", "--porcelain"))
     if dirty and not args.allow_dirty:
         raise SystemExit("refusing to publish a recovery capsule from a dirty tree")
-    revision = git("rev-parse", "HEAD")
-    manifest = json.loads((SOURCE / "manifest.json").read_text())
+    revision = git(args.source_root, "rev-parse", "HEAD")
+    manifest = json.loads((source / "manifest.json").read_text())
     capsule_id = manifest["capsule_id"]
     maintained_release = manifest.get("maintained_release")
     state_schema = manifest.get("state_schema")
@@ -59,7 +60,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="recovery-capsule-", dir=root / "versions") as tmp:
         staged = pathlib.Path(tmp)
         for name in ("manifest.json", "RUNBOOK.md"):
-            shutil.copy2(SOURCE / name, staged / name)
+            shutil.copy2(source / name, staged / name)
         receipt = {
             "schema_version": 1,
             "capsule_id": capsule_id,

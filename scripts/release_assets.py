@@ -87,6 +87,20 @@ def seal_assets(root: Path, output: Path, revision: str) -> dict[str, Any]:
         "explicit_artifact_loss_declaration": descriptor.explicit_artifact_loss_declaration,
         "artifacts": assets,
     }
+    # A reviewed ABI declaration covers semantics that cannot be inferred from a schema number.
+    profile = root / "config/nightly-compatibility.json"
+    if profile.is_file():
+        report["nightly_compatibility"] = json.loads(profile.read_bytes())
+        units = {
+            str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted((root / "systemd").rglob("*"))
+            if p.is_file()
+        }
+        if not units:
+            raise ValueError("nightly release has no service inventory")
+        report["nightly_units_sha256"] = hashlib.sha256(
+            json.dumps(units, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
     (output / "release-info.json").write_text(json.dumps(report, indent=2) + "\n")
     names = [item["name"] for item in assets] + ["release-info.json"]
     (output / "SHA256SUMS").write_text(

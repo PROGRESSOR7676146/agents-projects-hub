@@ -69,6 +69,10 @@ class ReleaseDryRunTests(unittest.TestCase):
             self.assertFalse(report.service_actions)
             self.assertFalse(report.network_actions)
             self.assertTrue(report_dict(report)["ok"])
+            same = run_release_dry_run(active, rollback, same_schema=True)
+            self.assertEqual(same.schema_before, 21)
+            self.assertEqual(same.schema_after_rollback, same.schema_before)
+            self.assertTrue(same.durable_work_preserved)
             self.assertTrue(active.is_file())
             self.assertTrue(rollback.is_file())
 

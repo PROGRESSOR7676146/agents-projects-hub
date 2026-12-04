@@ -55,6 +55,16 @@ class ReleaseAssetsTests(unittest.TestCase):
             self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
         self.assertEqual(len((self.output / "SHA256SUMS").read_text().splitlines()), 6)
 
+    def test_catalog_binds_reviewed_compatibility_and_packaged_unit_inventory(self):
+        (self.root / "config").mkdir()
+        (self.root / "config/nightly-compatibility.json").write_text('{"storage": 2}')
+        (self.root / "systemd").mkdir()
+        (self.root / "systemd/example.service").write_bytes(b"[Service]")
+        info = seal_assets(self.root, self.output, "a" * 40)
+        self.assertEqual(info["nightly_compatibility"], {"storage": 2})
+        self.assertRegex(info["nightly_units_sha256"], "^[a-f0-9]{64}$")
+        self.assertEqual(json.loads((self.output / "release-info.json").read_bytes()), info)
+
     def test_refuses_wheel_from_another_commit_before_publishing_metadata(self) -> None:
         with self.assertRaisesRegex(ValueError, "revision"):
             seal_assets(self.root, self.output, "b" * 40)

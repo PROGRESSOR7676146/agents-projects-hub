@@ -1126,13 +1126,23 @@ def prepare_stage(
     lookup: Callable[..., str] = lookup_release_tag,
     python: Path = Path("/usr/bin/python3.12"),
     rollback_release: str | None = None,
+    *,
+    verified_assets: tuple[Path, Path] | None = None,
 ) -> dict[str, Any]:
     """Verify release assets and DB, then prepare inactive runtimes."""
-    candidate_dir = download_release(installation, tag, runner)
+    candidate_dir = (
+        verified_assets[0] if verified_assets else download_release(installation, tag, runner)
+    )
     candidate_catalog = _asset_catalog_digest(candidate_dir)
     candidate, wheel = verify_assets(candidate_dir, tag)
-    old_tag = lookup(installation, old["git_sha"], runner)
-    old_dir = download_release(installation, old_tag, runner)
+    old_tag = (
+        "v" + old["package_version"]
+        if verified_assets
+        else lookup(installation, old["git_sha"], runner)
+    )
+    old_dir = (
+        verified_assets[1] if verified_assets else download_release(installation, old_tag, runner)
+    )
     previous_catalog = _asset_catalog_digest(old_dir)
     previous, old_wheel = verify_assets(old_dir, old_tag)
     need(
@@ -1423,6 +1433,7 @@ def create_plan(
     runner: Callable[..., Any],
     *,
     nightly: bool = False,
+    unattended: dict[str, Any] | None = None,
 ) -> Path:
     """Generate private evidence without changing the installed files."""
     old_config = Path(old["claude_config"])
@@ -1573,6 +1584,9 @@ def create_plan(
             "candidate_config": str(target_config),
             "files": entries,
         }
+        if unattended is not None:
+            need(nightly, "unattended evidence requires a nightly plan")
+            plan["unattended"] = unattended
         if "asset_catalogs" in new:
             plan["asset_catalogs"] = new["asset_catalogs"]
         if nightly:
