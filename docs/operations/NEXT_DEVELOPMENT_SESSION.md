@@ -1,5 +1,14 @@
 # Next session: integrate stop fixes, then Claude developer workflow
 
+## Model-free nightly release selection
+
+The approved [nightly selection design](../decisions/0123-model-free-nightly-release-selection.md)
+extends the prepared-plan executor present at `d7c17f5`. The Hub publisher and planner,
+an expiring handoff, and the archive runner's sealed toolchain and morning readback require
+joint qualification. Exercise interruption, monitor overlap, rollback and successful re-pin on
+the isolated stand before enabling the schedule. Close after one real backup-bound install
+with independent observation and a confirmed archive check.
+
 ## Next: checks of models in use (ADR 0120 layer C, 2026-12-02)
 
 Layer B (route-checked Codex and Antigravity menus, launch check, hourly

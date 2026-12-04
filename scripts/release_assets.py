@@ -11,9 +11,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from hermes_codex_router.deployment_manifest import inspect_wheel  # noqa: E402
+from hermes_codex_router.nightly_compatibility import checked_profile  # noqa: E402
+from scripts.nightly_source_contract import PROFILE, fingerprint  # noqa: E402
 
 
 def clean_revision(root: Path) -> str:
@@ -87,6 +90,24 @@ def seal_assets(root: Path, output: Path, revision: str) -> dict[str, Any]:
         "explicit_artifact_loss_declaration": descriptor.explicit_artifact_loss_declaration,
         "artifacts": assets,
     }
+    # A reviewed ABI declaration covers semantics that cannot be inferred from a schema number.
+    profile = root / PROFILE
+    if profile.is_file():
+        declaration = json.loads(profile.read_bytes())
+        checked_profile(declaration)
+        # A stale declaration permits a normal release, but conveys no unattended authority.
+        if declaration["source_sha256"] == fingerprint(root):
+            report["nightly_compatibility"] = declaration
+        units = {
+            str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted((root / "systemd").rglob("*"))
+            if p.is_file()
+        }
+        if not units:
+            raise ValueError("nightly release has no service inventory")
+        report["nightly_units_sha256"] = hashlib.sha256(
+            json.dumps(units, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
     (output / "release-info.json").write_text(json.dumps(report, indent=2) + "\n")
     names = [item["name"] for item in assets] + ["release-info.json"]
     (output / "SHA256SUMS").write_text(

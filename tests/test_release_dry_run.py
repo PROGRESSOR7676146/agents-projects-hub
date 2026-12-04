@@ -9,8 +9,8 @@ from hermes_codex_router.release_dry_run import report_dict, run_release_dry_run
 from tests.test_deployment_manifest import _wheel
 
 
-def _runnable_wheel(path: Path, *, version: str, git_sha: str) -> Path:
-    artifact = _wheel(path, version=version, git_sha=git_sha)
+def _runnable_wheel(path: Path, *, version: str, git_sha: str, schema_max: int = 21) -> Path:
+    artifact = _wheel(path, version=version, git_sha=git_sha, schema_max=schema_max)
     migration = """
 import sqlite3
 from dataclasses import dataclass
@@ -69,6 +69,10 @@ class ReleaseDryRunTests(unittest.TestCase):
             self.assertFalse(report.service_actions)
             self.assertFalse(report.network_actions)
             self.assertTrue(report_dict(report)["ok"])
+            same = run_release_dry_run(active, rollback, same_schema=True)
+            self.assertEqual(same.schema_before, 21)
+            self.assertEqual(same.schema_after_rollback, same.schema_before)
+            self.assertTrue(same.durable_work_preserved)
             self.assertTrue(active.is_file())
             self.assertTrue(rollback.is_file())
 

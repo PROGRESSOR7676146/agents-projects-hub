@@ -24,6 +24,15 @@ Next trigger: [revised delivery scope](#revised-delivery-scope) and the
 [continuation plan](NEXT_DEVELOPMENT_SESSION.md); live/[backup adoption](INSTALLED_BACKUP.md) stays separate.
 Keep deployment and live evidence private.
 
+## Model-free nightly release selection
+
+The approved [nightly selection design](../decisions/0123-model-free-nightly-release-selection.md)
+extends the prepared-plan executor present at `d7c17f5`. The Hub publisher and planner,
+an expiring handoff, and the archive runner's sealed toolchain and morning readback require
+joint qualification. Exercise interruption, monitor overlap, rollback and successful re-pin on
+the isolated stand before enabling the schedule. Close after one real backup-bound install
+with independent observation and a confirmed archive check.
+
 ## Trusted-installation execution
 
 Current sequence and fixed checkpoint weights: [P1–P7 execution plan](TRUSTED_INSTALLATION_PLAN.md).

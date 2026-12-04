@@ -97,6 +97,11 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
     candidate and compatible rollback evidence. Scheduled eligibility MUST require a successful
     archive for the same run that binds those inputs. A ticket MUST be read-only. The archive and
     activation remain separately owned (ADR 0117).
+  - Unattended selection (accepted, ADR 0123) MUST admit only the highest stable tag on main
+    with exact publisher and successful workflow evidence, a known compatible transition and a
+    rehearsed rollback. A selection MUST expire in one backup window and bind a qualified
+    toolchain. A confirmed installation requires independent observation and verified archive
+    adoption. A rollback or unknown outcome MUST pause future unattended changes.
   - Document-artifact coverage MUST be classified from a closed snapshot through its supported
     reader. Exact receipt retirement and narrow verified `unknown` receipt evidence may account for
     an absent file; owner-attested loss is explicitly `degraded_explicit_loss`, not complete

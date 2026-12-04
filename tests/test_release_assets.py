@@ -3,11 +3,14 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from hermes_codex_router.nightly_compatibility import CONTRACT
+from scripts.nightly_source_contract import PROFILE, fingerprint
 from scripts.release_assets import seal_assets
 from tests.test_deployment_manifest import _wheel
 
@@ -54,6 +57,32 @@ class ReleaseAssetsTests(unittest.TestCase):
             digest, name = line.split("  ", 1)
             self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
         self.assertEqual(len((self.output / "SHA256SUMS").read_text().splitlines()), 6)
+
+    def test_catalog_binds_reviewed_compatibility_and_packaged_unit_inventory(self):
+        subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
+        (self.root / "config").mkdir()
+        profile = self.root / PROFILE
+        profile.write_text('{"storage": 2}')
+        with self.assertRaisesRegex(ValueError, "compatibility"):
+            seal_assets(self.root, self.output, "a" * 40)
+        for name in ("requirements-release.lock", "requirements-build.lock", "uv.lock"):
+            (self.output / name).unlink(missing_ok=True)
+        (self.root / "systemd").mkdir()
+        (self.root / "systemd/example.service").write_bytes(b"[Service]")
+        declaration = dict.fromkeys(CONTRACT, 1) | {"source_sha256": "a" * 64}
+        profile.write_text(json.dumps(declaration))
+        declaration["source_sha256"] = fingerprint(self.root)
+        profile.write_text(json.dumps(declaration))
+        info = seal_assets(self.root, self.output, "a" * 40)
+        self.assertEqual(info["nightly_compatibility"], declaration)
+        for file in tuple(self.output.iterdir()):
+            if file not in (self.wheel, self.archive):
+                file.unlink()
+        (self.root / "defaults.py").write_text("default_enabled = True")
+        stale = seal_assets(self.root, self.output, "a" * 40)
+        self.assertNotIn("nightly_compatibility", stale)
+        self.assertRegex(info["nightly_units_sha256"], "^[a-f0-9]{64}$")
+        self.assertEqual(json.loads((self.output / "release-info.json").read_bytes()), stale)
 
     def test_refuses_wheel_from_another_commit_before_publishing_metadata(self) -> None:
         with self.assertRaisesRegex(ValueError, "revision"):

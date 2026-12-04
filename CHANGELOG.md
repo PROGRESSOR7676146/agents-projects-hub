@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.43] - 2026-12-04
+
+- An opt-in evening timer prepares an expiring plan for the newest stable Hub release
+  on main. It requires exact publishing evidence and rehearses a compatible rollback
+  before the external backup runner can admit the switch.
+
 ## [0.11.42] - 2026-12-04
 
 - Model menus list every model the provider serves (ADR 0122). With a route, Antigravity offers

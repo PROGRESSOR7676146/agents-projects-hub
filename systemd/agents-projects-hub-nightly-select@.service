@@ -1,0 +1,12 @@
+[Unit]
+Description=Prepare one verified Hub nightly selection
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=%h/.local/share/agents-projects-hub-nightly/releases/%i/venv/bin/python -I -B %h/.local/share/agents-projects-hub-nightly/releases/%i/ops/hub_nightly_select.py --config %h/.config/agents-projects-hub/nightly-selection.json
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=90min
