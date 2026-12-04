@@ -317,6 +317,11 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   unserved default raises a warning; a model the route starts serving is marked
   new. Checks of models in use (`models check`, live checks of open sessions'
   models, first-turn marking) are planned.
+- Complete model menus (ADR 0122, source; installed acceptance pending). With a
+  route, the Antigravity menu lists every exact ID the account serves, grouped
+  by level, and turns and native resume launch AGY's exact selector
+  (`gemini-api://`); the Claude menu lists every Anthropic model on the route,
+  newest per family first; Codex discovery reads every `model/list` page.
 - Provider-supplied OpenCode reset telemetry. The isolated OpenCode worker watches only runtime-log bytes
   appended after its owned process starts, recognizes the provider's exact
   usage-limit/reset phrase even when the CLI omits HTTP status, terminates a CLI

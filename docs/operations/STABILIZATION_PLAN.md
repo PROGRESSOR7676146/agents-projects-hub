@@ -162,6 +162,11 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   of open sessions' models only; other models checked by a new session's first turn) is the next
   source slice; every stack update and Hub deploy acceptance runs its passive part once it
   exists, and its live part only in an interactive session (ADR 0121).
+- Complete model menus (ADR 0122): after installation, the Antigravity menu lists the route's
+  model families with their levels, and two different levels of one family complete through the
+  queue with the exact ID on the route; an existing session keeps its model and level; the Claude
+  menu offers an older Anthropic version that completes a turn; the Codex menu still matches the
+  route.
 
 - Claude CLI store (ADR 0113, v0.11.32): pending the migration deploy, the host update
   tool's nightly `claude-promote` call and the first promotion and rollback in

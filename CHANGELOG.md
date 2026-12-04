@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Model menus list every model the provider serves (ADR 0122). With a route, Antigravity offers
+  every exact model ID the account's route serves, grouped by level, and launches it through AGY's
+  exact selector, so families such as Gemini 4 Neon, Carbon and Hydrogen work without proxy
+  aliases; existing sessions keep their model and level. Claude lists every Anthropic model on the
+  route, newest per family first, and Codex reads every page of its model list.
+
 - Telegram document uploads get a time budget that grows with the file size (60 s minimum,
   150 s at most) instead of a fixed minute, and the final-delivery lease is extended for the
   upload, so a large image on a slow uplink no longer ends as an unknown delivery.
