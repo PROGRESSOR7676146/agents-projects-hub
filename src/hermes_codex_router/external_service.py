@@ -26,7 +26,7 @@ from .provider_catalog import (
 from .provider_catalog_cache import CatalogSnapshot, ProviderCatalogCache
 from .registry import ExecutionRootError, load_registry, validate_execution_root
 from .routing import decide_targets, parse_command, parse_context_request
-from .served_models import launch_check
+from .served_models import launch_check, route_ids
 from .state import HubState
 from .telegram import (
     TELEGRAM_HEALTH_FAILURE_THRESHOLD,
@@ -105,6 +105,7 @@ class ExternalAgentService:
             claude_auth_route=self.agent.auth_route,
             claude_token_by_project=dict(self.agent.subscription_token_by_project),
             model_unserved=launch_check(config.state_path, self.agent),
+            route_ids=route_ids(config.state_path, self.agent),
         )
         self.usernames = {
             candidate.agent_id: candidate.telegram_username for candidate in config.agents

@@ -56,21 +56,26 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
 - **REQ-CMD-002 (Implemented):** One cascaded model selector MUST show current choices and validate
   the displayed catalog snapshot; final selection MUST be local and model-free. Claude choices MUST
   come from bounded valid local configuration including the default or, without an explicit
-  catalog, from the newest Anthropic-owned model per family in the configured loopback route's
-  model metadata plus the default (ADR 0103); they MUST be labelled availability-unverified and
-  confer no entitlement, effort or billing proof. Route aliases owned by other providers MUST NOT
-  become Claude choices.
+  catalog, from every Anthropic-owned model in the configured loopback route's model metadata,
+  newest per family first, plus the default (ADR 0103, ADR 0122); only those quick picks offer the
+  full effort list. They MUST be labelled availability-unverified and confer no entitlement, effort
+  or billing proof. Route aliases owned by other providers MUST NOT become Claude choices.
 - **REQ-CMD-002A (Implemented):** Discovery MUST preserve a private last-good catalog, bounded
   opaque paginated choices and cache-only Controller operation; failed refresh MUST retain choices
   and warn only after 24 hours without success. Claude refresh MUST read only local configuration
   or loopback route model metadata, never inference, invalidate
   removed choices and retain a visibly selected obsolete choice without automatic reset; Codex
-  discovery MUST use native metadata without threads, inference or account helpers.
+  discovery MUST use native metadata without threads, inference or account helpers, read every
+  `model/list` page within bounds and keep models without listed efforts as `default`.
   - With a configured private loopback route (ADR 0120), Codex and Antigravity menus MUST leave
     out discovered models whose wire name the route's model metadata does not serve, keep the
     configured default selectable, warn when it is unserved, and treat a failed or implausible
     read as unknown. An Antigravity launch whose model a recent successful read excludes MUST be
     refused before start. Failed discovery MUST fall back only to the configured default.
+  - With such a route, Antigravity choices MUST come from the exact IDs it serves, grouped by
+    level suffix, and turns and native resume MUST launch the exact ID through one resolver
+    without Telegram-supplied text; without route evidence the built-in selector remains
+    (ADR 0122).
 - **REQ-CMD-003 (Implemented):** Accounts MUST use only private configuration and saved/passive
   telemetry, with masked identities and honest unknowns. Codex account lists MUST be refused,
   OpenCode exact exhaustion/reset requires observed rejection, and unsafe, stale or mismatched

@@ -66,15 +66,53 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
             }
         )
 
-    def test_newest_anthropic_model_per_family_and_no_foreign_aliases(self) -> None:
+    def test_every_anthropic_model_newest_per_family_first_and_no_foreign_aliases(self) -> None:
         models = route_claude_models(ROWS, default_model="claude-opus-5-5", default_effort="high")
         self.assertEqual(
             [model.model_id for model in models],
-            ["claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+            [
+                # Quick picks: the newest of each family, with the usual efforts.
+                "claude-fable-5-1",
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+                # Older versions stay findable (ADR 0122).
+                "claude-opus-5",
+                "claude-opus-4-1-20250805",
+                # A name outside the usual pattern is still an Anthropic choice.
+                "claude-3-5-haiku-20241022",
+            ],
         )
         self.assertEqual(models[1].label, "Claude Opus 5.5")
         self.assertEqual(models[1].efforts, ("low", "medium", "high", "xhigh", "max"))
         self.assertEqual(models[3].efforts, ("high",))
+        # Without per-model evidence, other choices offer the configured effort only.
+        self.assertEqual({model.efforts for model in models[4:]}, {("high",)})
+
+    def test_a_new_family_joins_without_a_code_change(self) -> None:
+        rows = [
+            {"id": "claude-opus-5-5", "owned_by": "anthropic"},
+            {"id": "claude-quill-1", "owned_by": "anthropic", "display_name": "Claude Quill 1"},
+            {"id": "claude-quill-1-1", "owned_by": "anthropic"},
+        ]
+        models = route_claude_models(rows, default_model="claude-opus-5-5", default_effort="high")
+        self.assertEqual(
+            [model.model_id for model in models],
+            ["claude-opus-5-5", "claude-quill-1-1", "claude-quill-1"],
+        )
+        # A new family's name is not evidence of effort support.
+        self.assertEqual(models[1].efforts, ("high",))
+        self.assertEqual(models[2].efforts, ("high",))
+
+    def test_equal_versions_never_depend_on_row_order(self) -> None:
+        rows = [
+            {"id": "claude-opus-5", "owned_by": "anthropic"},
+            {"id": "claude-opus-5-0", "owned_by": "anthropic"},
+        ]
+        for order in (rows, list(reversed(rows))):
+            models = route_claude_models(order, default_model="d", default_effort="high")
+            self.assertEqual(models[0].model_id, "claude-opus-5")
+            self.assertEqual(models[1].efforts, ("high",))
 
     def test_default_is_always_offered(self) -> None:
         models = route_claude_models(
@@ -121,7 +159,17 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
                 m.model_id
                 for m in route_claude_models(order, default_model="d", default_effort="high")
             ]
-            self.assertEqual(ids, ["claude-opus-5-5", "claude-sonnet-5-10", "d"])
+            self.assertEqual(
+                ids,
+                [
+                    "claude-opus-5-5",
+                    "claude-sonnet-5-10",
+                    "claude-opus-5-5-20261001",
+                    "claude-sonnet-5-5-20261101",
+                    "claude-sonnet-5-5-20261001",
+                    "d",
+                ],
+            )
 
     def test_controller_fallback_never_replaces_a_route_catalog_stored_meanwhile(self) -> None:
         claude = agent()
@@ -220,7 +268,7 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
         saved = self.cache.load("claude")
         assert saved is not None
         self.assertEqual(saved.source_version, ROUTE_SOURCE)
-        self.assertEqual(len(saved.models), 4)
+        self.assertEqual(len(saved.models), 7)
         # Fresh: no second fetch within the catalog lifetime.
         _, fetch = self.refresh(claude, side_effect=AssertionError("fetched while fresh"))
         fetch.assert_not_called()
@@ -283,7 +331,7 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
         self.assertEqual(result.failed, ("claude",))
         saved = self.cache.load("claude")
         assert saved is not None
-        self.assertEqual(len(saved.models), 4)
+        self.assertEqual(len(saved.models), 7)
         self.assertIsNone(saved.last_failure_at)
 
     def test_failure_recording_error_does_not_abort_monitoring(self) -> None:

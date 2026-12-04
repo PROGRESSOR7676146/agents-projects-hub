@@ -54,6 +54,9 @@ from .diagnostic_log import survived
 DEFAULT_RPC_RESPONSE_SECONDS = 120.0
 DEFAULT_RPC_QUIET_SECONDS = 20.0
 TURN_START_RESPONSE_SECONDS = 300.0
+# Bounds for one paginated model/list read (ADR 0122).
+MODEL_LIST_MAX_PAGES = 20
+MODEL_LIST_MAX_ITEMS = 1000
 
 
 def _validate_legacy_permission_profile(result: dict[str, Any]) -> None:
@@ -894,7 +897,8 @@ class CodexAppServerClient:
                     "cwd": str(canonical_cwd),
                     "input": turn_input,
                     "model": model,
-                    "effort": effort,
+                    # A model without reasoning efforts starts with its own default.
+                    "effort": None if effort == "default" else effort,
                     **self._approval_params(),
                     **permission_params,
                 },
@@ -1314,11 +1318,29 @@ class CodexAppServerClient:
         return outcome.result if outcome.status == "completed" else None
 
     def list_models(self) -> tuple[dict[str, Any], ...]:
-        result = self._request("model/list", {"includeHidden": False})
-        data = result.get("data") if isinstance(result, dict) else None
-        if not isinstance(data, list):
-            raise RpcError("model/list returned invalid data")
-        return tuple(item for item in data if isinstance(item, dict))
+        """Every visible model, across pages; a partial list is never returned."""
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        cursors: set[str] = set()
+        for _ in range(MODEL_LIST_MAX_PAGES):
+            params: dict[str, Any] = {"includeHidden": False}
+            if cursor is not None:
+                params["cursor"] = cursor
+            result = self._request("model/list", params)
+            data = result.get("data") if isinstance(result, dict) else None
+            if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+                raise RpcError("model/list returned invalid data")
+            if len(items) + len(data) > MODEL_LIST_MAX_ITEMS:
+                raise RpcError("model/list returned too many models")
+            items.extend(data)
+            assert isinstance(result, dict)
+            cursor = result.get("nextCursor")
+            if cursor is None:
+                return tuple(items)
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                raise RpcError("model/list returned an invalid cursor")
+            cursors.add(cursor)
+        raise RpcError("model/list returned too many pages")
 
     @staticmethod
     def _limit_window(value: object) -> LimitWindow | None:

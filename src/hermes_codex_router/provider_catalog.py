@@ -26,7 +26,7 @@ class ProviderModel:
     efforts: tuple[str, ...]
 
 
-def _pretty(value: str) -> str:
+def pretty_model_name(value: str) -> str:
     words = value.replace("_", "-").split("-")
     return " ".join(word.upper() if word.lower() == "gpt" else word.title() for word in words)
 
@@ -92,7 +92,7 @@ def opencode_models(executable: str, *, run: Run = subprocess.run) -> tuple[Prov
         models.append(
             ProviderModel(
                 f"opencode-go/{model_id}",
-                str(name) if isinstance(name, str) else _pretty(model_id),
+                str(name) if isinstance(name, str) else pretty_model_name(model_id),
                 efforts,
             )
         )
@@ -120,7 +120,7 @@ def antigravity_models(executable: str, *, run: Run = subprocess.run) -> tuple[P
         if effort not in grouped[base]:
             grouped[base].append(effort)
     models = tuple(
-        ProviderModel(model_id, _pretty(model_id), tuple(efforts))
+        ProviderModel(model_id, pretty_model_name(model_id), tuple(efforts))
         for model_id, efforts in grouped.items()
     )
     if not models:

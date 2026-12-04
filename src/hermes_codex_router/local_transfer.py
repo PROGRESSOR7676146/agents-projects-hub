@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .antigravity_model import model_arguments
+from .antigravity_model import launch_arguments
 from .codex_permissions import MANAGED_LOCAL_REFUSAL
 
 if TYPE_CHECKING:
@@ -49,6 +49,7 @@ def local_resume_command(
     permission_profile: str | None = None,
     hub_config: HubConfig | None = None,
     hub_session_id: str | None = None,
+    route_ids: frozenset[str] | None = None,
 ) -> LocalResumeCommand:
     if runtime == "codex" and permission_profile is not None:
         raise LocalTransferError(MANAGED_LOCAL_REFUSAL)
@@ -82,7 +83,8 @@ def local_resume_command(
             "--sandbox",
             "--mode",
             "accept-edits",
-            *model_arguments(model, effort),
+            # The same exact selector as the Hub's own turns (ADR 0122).
+            *launch_arguments(model, effort, route_ids),
         )
     elif runtime == "claude":
         # The native session lives in a Hub session directory reached through
@@ -129,4 +131,13 @@ def session_resume_command(
         effort=session.effort,
         hub_config=config,
         hub_session_id=session.session_id,
+        route_ids=_antigravity_route_ids(config, agent),
     )
+
+
+def _antigravity_route_ids(config: HubConfig, agent: AgentDefinition) -> frozenset[str] | None:
+    from .served_models import route_ids
+
+    source = route_ids(config.state_path, agent)
+    route = source() if source is not None else None
+    return route.served if route is not None else None

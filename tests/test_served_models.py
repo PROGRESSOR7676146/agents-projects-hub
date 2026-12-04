@@ -25,7 +25,12 @@ NOW = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
 ROUTE = Path("/home/example/.config/hub/route.environment")
 AGY_SERVED = {
     "antigravity": frozenset(
-        {"gemini-3.8-flash", "gemini-3.8-flash-tiered", "gemini-4-neon-high", "gemini-4-neon-low"}
+        {
+            "gemini-3.8-flash",
+            "gemini-3.8-flash-tiered",
+            "gemini-4-hydrogen-high",
+            "gemini-4-hydrogen-low",
+        }
     ),
     "openai": frozenset({"gpt-6-sol"}),
 }
@@ -463,8 +468,36 @@ class RefreshRouteTests(unittest.TestCase):
                 return_value=served,
             ):
                 result = refresh_provider_catalogs(self._config(root, agy), now=NOW, run=run)
-            self.assertEqual(result.added, {"antigravity": ("gemini-4-neon",)})
+            # ADR 0122: the route's own models join the menu; AGY's table only
+            # orders it, and a table model the route does not serve is hidden.
+            self.assertEqual(
+                result.added,
+                {"antigravity": ("gemini-4-neon", "gemini-3.8-flash-tiered", "gemini-4-hydrogen")},
+            )
             self.assertEqual(result.hidden, {"antigravity": ("gemini-4-carbon",)})
+
+    def test_one_route_read_shapes_both_the_menu_and_the_launch_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            agy = _agent("antigravity", "antigravity", "provider-selected", root / "route")
+            first = {"antigravity": frozenset({"gemini-4-neon-low", "gemini-4-neon-high"})}
+            second = {"antigravity": frozenset({"gemini-4-neon-high"})}
+
+            def run(argv: tuple[str, ...], **_: object) -> subprocess.CompletedProcess[str]:
+                return subprocess.CompletedProcess(argv, 0, "gemini-4-neon-high\tNeon\n", "")
+
+            with patch(
+                "hermes_codex_router.catalog_refresh.read_served_models",
+                side_effect=[first, second],
+            ) as read:
+                refresh_provider_catalogs(self._config(root, agy), now=NOW, run=run)
+            self.assertEqual(read.call_count, 1)
+            snapshot = ProviderCatalogCache(root / "provider-model-catalogs.json").load(
+                "antigravity"
+            )
+            assert snapshot is not None and snapshot.route is not None
+            self.assertEqual(snapshot.route.served, first["antigravity"])
+            self.assertEqual(snapshot.models[0].efforts, ("low", "high"))
 
     def test_cache_write_failures_do_not_stop_the_refresh(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

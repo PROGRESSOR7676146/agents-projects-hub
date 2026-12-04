@@ -27,9 +27,8 @@ CLAUDE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 _EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
 CONFIGURED_SOURCE = "configured Claude choices; availability unverified"
 ROUTE_SOURCE = "Claude route model list; availability unverified"
-_ROUTE_MODEL = re.compile(
-    r"claude-(fable|opus|sonnet|haiku)-([0-9]{1,2})(?:-([0-9]{1,2}))?(?:-([0-9]{8}))?"
-)
+# Presentation only (ADR 0122): any family word parses; other names still appear.
+_ROUTE_MODEL = re.compile(r"claude-([a-z]+)-([0-9]{1,2})(?:-([0-9]{1,2}))?(?:-([0-9]{8}))?")
 _ROUTE_DEADLINE_SECONDS = 15.0
 _FAMILIES = ("fable", "opus", "sonnet", "haiku")
 _MAX_ROUTE_BYTES = 1024 * 1024
@@ -154,11 +153,17 @@ def configured_claude_snapshot(
 def route_claude_models(
     rows: object, *, default_model: str, default_effort: str
 ) -> tuple[ProviderModel, ...]:
-    """Newest Anthropic model per family from a proxy model list, plus the default.
+    """Every Anthropic model in a proxy model list, newest per family first (ADR 0122).
 
-    Proxy aliases owned by other providers are never offered as Claude choices.
+    The newest model of each known family leads as a quick pick with the
+    efforts the selector always offered. Older versions, new families and names
+    that do not parse follow, offered at the configured effort only: their
+    names are for presentation, not proof of effort support. Proxy aliases owned by
+    other providers are never offered as Claude choices.
     """
-    newest: dict[str, tuple[tuple[int, int, int], str, str]] = {}
+    parsed: list[tuple[str, tuple[int, int, int], str, str]] = []
+    other: list[tuple[str, str]] = []
+    seen: set[str] = set()
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict):
             continue
@@ -172,28 +177,54 @@ def route_claude_models(
                     "the default Claude model is not Anthropic on this route"
                 )
             continue
-        match = _ROUTE_MODEL.fullmatch(model_id)
-        if match is None:
+        if model_id in seen or _MODEL_ID.fullmatch(model_id) is None:
             continue
-        # Undated identifiers name the current release, so they rank above dated ones.
-        dated = int(match[4]) if match[4] else 99999999
-        family, version = match[1], (int(match[2]), int(match[3] or 0), dated)
+        seen.add(model_id)
         display = row.get("display_name")
         label = display.strip() if isinstance(display, str) and display.strip() else model_id
         if len(label) > 96 or not label.isprintable():
             label = model_id
-        if family not in newest or version > newest[family][0]:
-            newest[family] = (version, model_id, label)
+        match = _ROUTE_MODEL.fullmatch(model_id)
+        if match is None:
+            other.append((model_id, label))
+            continue
+        # Undated identifiers name the current release, so they rank above dated ones.
+        dated = int(match[4]) if match[4] else 99999999
+        parsed.append((match[1], (int(match[2]), int(match[3] or 0), dated), model_id, label))
+    families = sorted(
+        {family for family, *_ in parsed},
+        key=lambda family: (
+            _FAMILIES.index(family) if family in _FAMILIES else len(_FAMILIES),
+            family,
+        ),
+    )
+    # Equal numeric versions fall back to the ID, so row order never decides.
+    ordered = sorted(
+        parsed,
+        key=lambda item: (families.index(item[0]), tuple(-n for n in item[1]), item[2]),
+    )
+    # Quick picks only for the known families: a new family's name is not
+    # evidence that it supports the full effort list.
+    newest = {
+        family: next(item for item in ordered if item[0] == family)
+        for family in families
+        if family in _FAMILIES
+    }
     models: list[ProviderModel] = []
-    for family in _FAMILIES:
-        if family in newest:
-            _, model_id, label = newest[family]
-            efforts = (
-                (default_effort,)
-                if family == "haiku"
-                else tuple(sorted(CLAUDE_EFFORTS, key=_EFFORT_ORDER.index))
-            )
-            models.append(ProviderModel(model_id, label, efforts))
+    for family in newest:
+        _, _, model_id, label = newest[family]
+        efforts = (
+            (default_effort,)
+            if family == "haiku"
+            else tuple(sorted(CLAUDE_EFFORTS, key=_EFFORT_ORDER.index))
+        )
+        models.append(ProviderModel(model_id, label, efforts))
+    quick = {item[2] for item in newest.values()}
+    for _, _, model_id, label in ordered:
+        if model_id not in quick:
+            models.append(ProviderModel(model_id, label, (default_effort,)))
+    for model_id, label in sorted(other, reverse=True):
+        models.append(ProviderModel(model_id, label, (default_effort,)))
     if not any(model.model_id == default_model for model in models):
         models.append(ProviderModel(default_model, default_model, (default_effort,)))
     return tuple(models)
