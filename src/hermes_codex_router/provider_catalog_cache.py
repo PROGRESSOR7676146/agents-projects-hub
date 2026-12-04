@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TypeGuard
 
+from .antigravity_model import serves as antigravity_serves
 from .antigravity_model import split_selector, wire_model
 from .provider_catalog import DEFAULT_CATALOG_TTL, ProviderModel
 
@@ -63,6 +64,13 @@ def wire_name(rule: str, model_id: str) -> str:
     return wire_model(model_id) if rule == "antigravity" else model_id
 
 
+def _rule_serves(rule: str, model_id: str, served: frozenset[str]) -> bool:
+    if rule == "antigravity":
+        # An exact ID, AGY's built-in wire name, or any level variant of it.
+        return antigravity_serves(model_id, served)
+    return wire_name(rule, model_id) in served
+
+
 @dataclass(frozen=True, slots=True)
 class CachedProviderModel:
     model_id: str
@@ -110,7 +118,7 @@ class RouteCheck:
         return wire_name(self.rule, model_id)
 
     def serves(self, model_id: str) -> bool:
-        return self.wire_name(model_id) in self.served
+        return _rule_serves(self.rule, model_id, self.served)
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,7 +407,7 @@ class ProviderCatalogCache:
                         _text(model_id)
                         and model_id != keep
                         and not before.serves(model_id)
-                        and wire_name(rule, model_id) in served
+                        and _rule_serves(rule, model_id, served)
                     ):
                         row["visible_since"] = checked_at.isoformat()
             raw.pop("route_failed_at", None)

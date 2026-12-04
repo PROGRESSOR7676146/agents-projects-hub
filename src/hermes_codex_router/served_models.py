@@ -15,8 +15,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
 
+from .antigravity_model import DEFAULT_EFFORT, group_route_ids
+from .antigravity_model import serves as antigravity_serves
 from .claude_catalog import fetch_route_model_rows
-from .provider_catalog import ProviderCatalogError
+from .provider_catalog import ProviderCatalogError, ProviderModel, pretty_model_name
 from .provider_catalog_cache import (
     PROVIDER_SELECTED,
     CatalogSnapshot,
@@ -104,8 +106,10 @@ def record_route(
         checked_at=now,
     )
     # Judged from the read itself, so it holds before the first discovery too.
-    default_served = (
-        agent.default_model == PROVIDER_SELECTED or wire_name(rule, agent.default_model) in names
+    default_served = agent.default_model == PROVIDER_SELECTED or (
+        antigravity_serves(agent.default_model, names)
+        if rule == "antigravity"
+        else wire_name(rule, agent.default_model) in names
     )
     return RouteOutcome(snapshot, default_served)
 
@@ -140,3 +144,57 @@ def launch_check(state_path: Path, agent: RouteAgent) -> Callable[[str], bool] |
     cache = ProviderCatalogCache(state_path.with_name("provider-model-catalogs.json"))
     route_file = str(agent.catalog_route_environment)
     return lambda model: model_unserved(cache, agent.agent_id, model, route_file=route_file)
+
+
+def served_route_ids(
+    cache: ProviderCatalogCache, agent_id: str, *, route_file: str
+) -> frozenset[str] | None:
+    """The exact IDs the last good read of this route served, of any age.
+
+    Exact launch IDs rarely move; a launch with a vanished one fails at the
+    route like any refused model, while the menu follows the next read.
+    """
+    snapshot = cache.load(agent_id)
+    route = snapshot.route if snapshot is not None else None
+    if route is None or route.route_file != route_file or route.rule != "antigravity":
+        return None
+    return route.served
+
+
+def route_ids(state_path: Path, agent: RouteAgent) -> Callable[[], frozenset[str] | None] | None:
+    """The adapter's exact-ID source for a route-checked Antigravity agent (ADR 0122)."""
+    if agent.runtime != "antigravity" or agent.catalog_route_environment is None:
+        return None
+    cache = ProviderCatalogCache(state_path.with_name("provider-model-catalogs.json"))
+    route_file = str(agent.catalog_route_environment)
+    return lambda: served_route_ids(cache, agent.agent_id, route_file=route_file)
+
+
+def antigravity_route_models(
+    served: frozenset[str], table: Sequence[ProviderModel] = ()
+) -> tuple[ProviderModel, ...]:
+    """The Antigravity menu from the exact IDs the account's route serves (ADR 0122).
+
+    AGY's own table orders the menu and, for a model the route serves without
+    any level variant, offers the levels AGY itself sends for it. Every other
+    model the route serves appears too, so a new family needs no change. Table
+    models the route does not serve stay in the discovery, so the route check
+    hides and reports them instead of losing them silently.
+    """
+    groups = group_route_ids(served)
+    if not groups:
+        raise ProviderCatalogError("route lists no usable antigravity models")
+    known = {model.model_id: index for index, model in enumerate(table)}
+    levels = {model.model_id: model.efforts for model in table}
+    for model in table:
+        if model.model_id not in groups and not antigravity_serves(model.model_id, served):
+            groups[model.model_id] = model.efforts
+    models = []
+    for base in sorted(groups, key=lambda name: (known.get(name, len(known)), name)):
+        efforts = groups[base]
+        if efforts == (DEFAULT_EFFORT,):
+            efforts = (DEFAULT_EFFORT,) + tuple(
+                level for level in levels.get(base, ()) if level != DEFAULT_EFFORT
+            )
+        models.append(ProviderModel(base, pretty_model_name(base), efforts))
+    return tuple(models)

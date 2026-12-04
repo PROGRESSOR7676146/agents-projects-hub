@@ -38,12 +38,21 @@ def available_openai_models(
     )
 
 
+# A model that lists no reasoning efforts is offered with this choice, which
+# omits the effort when a turn starts (ADR 0122).
+DEFAULT_EFFORT = "default"
+
+
 def available_models(models: Iterable[dict[str, Any]]) -> dict[str, tuple[str, ...]]:
     available: dict[str, tuple[str, ...]] = {}
     for item in models:
         model_id = item.get("id")
         raw_efforts = item.get("supportedReasoningEfforts")
-        if not isinstance(model_id, str) or not isinstance(raw_efforts, list):
+        if not isinstance(model_id, str) or not model_id:
+            continue
+        if raw_efforts is None:
+            raw_efforts = []
+        if not isinstance(raw_efforts, list):
             continue
         efforts = tuple(
             effort["reasoningEffort"]
@@ -52,6 +61,8 @@ def available_models(models: Iterable[dict[str, Any]]) -> dict[str, tuple[str, .
         )
         if efforts:
             available[model_id] = efforts
+        elif not raw_efforts:
+            available[model_id] = (DEFAULT_EFFORT,)
     return available
 
 

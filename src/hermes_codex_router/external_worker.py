@@ -51,7 +51,7 @@ from .project_resolution import (
 )
 from .provider_lease_heartbeat import maintain_provider_lease
 from .registry import ExecutionRootError, ProjectRegistry, load_registry
-from .served_models import launch_check
+from .served_models import launch_check, route_ids
 from .session_adoption_policy import validate_adoption_mode
 from .session_adoption_state import CodexSessionOrigins
 from .session_connect import ConnectCandidate, SessionConnectStore
@@ -228,6 +228,7 @@ class ExternalQueueWorker:
                 if self.agent.runtime == "claude"
                 else None,
                 model_unserved=launch_check(config.state_path, self.agent),
+                route_ids=route_ids(config.state_path, self.agent),
             )
         self._stop = threading.Event()
         self.activity = WorkerActivityBarrier()

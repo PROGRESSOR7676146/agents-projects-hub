@@ -27,7 +27,12 @@ from .provider_catalog import (
     provider_source_version,
 )
 from .provider_catalog_cache import PROVIDER_SELECTED, ProviderCatalogCache
-from .served_models import ROUTE_RULES, read_served_models, record_route
+from .served_models import (
+    ROUTE_RULES,
+    antigravity_route_models,
+    read_served_models,
+    record_route,
+)
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -95,6 +100,23 @@ def _replace_legacy_fallback(
 # Owner decision (2026-12-02): hourly while the Hub is in use, much rarer when idle.
 ACTIVE_REFRESH = DEFAULT_CATALOG_TTL
 IDLE_REFRESH = timedelta(hours=12)
+
+
+def _antigravity_route_discovery(
+    route_environment: Path, executable: str, run: Run
+) -> tuple[ProviderModel, ...]:
+    """Antigravity choices from the account's route, ordered by AGY's own table."""
+    try:
+        served = read_served_models(route_environment).get("antigravity", frozenset())
+    except ValueError as error:  # malformed JSON from the route
+        raise ProviderCatalogError("route model list is malformed") from error
+    try:
+        table = antigravity_models(executable, run=run)
+    except (OSError, subprocess.SubprocessError, ProviderCatalogError):
+        table = ()  # the table only orders the menu and adds levels to bare IDs
+    return antigravity_route_models(served, table)
+
+
 ACTIVITY_WINDOW = timedelta(hours=3)
 
 
@@ -268,6 +290,11 @@ def refresh_provider_catalogs(
             executable = agent.executable or "opencode"
             discover: Callable[[], tuple[ProviderModel, ...]] = partial(
                 opencode_models, executable, run=run
+            )
+        elif agent.catalog_route_environment is not None:
+            executable = agent.executable or "agy"
+            discover = partial(
+                _antigravity_route_discovery, agent.catalog_route_environment, executable, run
             )
         else:
             executable = agent.executable or "agy"

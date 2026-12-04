@@ -67,10 +67,11 @@ class ModelSelectionTests(unittest.TestCase):
             },
         )
 
-    def test_extracts_only_models_with_efforts(self) -> None:
+    def test_a_model_without_listed_efforts_keeps_the_default(self) -> None:
+        # ADR 0122: such a model starts with its own default effort.
         self.assertEqual(
             available_models(MODELS),
-            {"gpt-5.6-sol": ("low", "high", "ultra")},
+            {"gpt-5.6-sol": ("low", "high", "ultra"), "broken": ("default",)},
         )
 
     def test_requires_live_supported_pair(self) -> None:

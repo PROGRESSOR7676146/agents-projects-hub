@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Mapping, MutableMapping
 from urllib.parse import urlsplit
 
-from .antigravity_model import model_arguments
+from .antigravity_model import launch_arguments
 from .claude_cli_capabilities import (
     ClaudeCliCapabilities,
     ClaudeCliCapabilityError,
@@ -277,6 +277,7 @@ class ExternalCliAdapter:
         claude_token_by_project: Mapping[str, str] | None = None,
         claude_subscription_tokens: Mapping[str, str] | None = None,
         model_unserved: Callable[[str], bool] | None = None,
+        route_ids: Callable[[], frozenset[str] | None] | None = None,
         run: Run = subprocess.run,
     ) -> None:
         if runtime not in {"gemini", "antigravity", "opencode", "claude"}:
@@ -293,6 +294,9 @@ class ExternalCliAdapter:
         # ADR 0120: a recent route check that excludes the model refuses the
         # launch before start instead of leaving an unknown outcome.
         self.model_unserved = model_unserved
+        # ADR 0122: the exact IDs the route serves turn a menu choice into AGY's
+        # exact selector; without them AGY's built-in selector is used.
+        self.route_ids = route_ids
         self.claude_auth_route = claude_auth_route
         self.claude_token_by_project = token_by_project
         self.claude_subscription_tokens = dict(claude_subscription_tokens or {})
@@ -406,7 +410,8 @@ class ExternalCliAdapter:
                     "external_model_unserved",
                     "The selected model is not served by the provider route.",
                 )
-            argv.extend(model_arguments(model, effort))
+            served = self.route_ids() if self.route_ids is not None else None
+            argv.extend(launch_arguments(model, effort, served))
             return tuple(argv)
         if self.runtime == "claude":
             if new_session_id is not None and session_id is not None:

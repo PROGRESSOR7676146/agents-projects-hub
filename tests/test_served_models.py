@@ -25,7 +25,12 @@ NOW = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
 ROUTE = Path("/home/example/.config/hub/route.environment")
 AGY_SERVED = {
     "antigravity": frozenset(
-        {"gemini-3.8-flash", "gemini-3.8-flash-tiered", "gemini-4-neon-high", "gemini-4-neon-low"}
+        {
+            "gemini-3.8-flash",
+            "gemini-3.8-flash-tiered",
+            "gemini-4-hydrogen-high",
+            "gemini-4-hydrogen-low",
+        }
     ),
     "openai": frozenset({"gpt-6-sol"}),
 }
@@ -463,7 +468,12 @@ class RefreshRouteTests(unittest.TestCase):
                 return_value=served,
             ):
                 result = refresh_provider_catalogs(self._config(root, agy), now=NOW, run=run)
-            self.assertEqual(result.added, {"antigravity": ("gemini-4-neon",)})
+            # ADR 0122: the route's own models join the menu; AGY's table only
+            # orders it, and a table model the route does not serve is hidden.
+            self.assertEqual(
+                result.added,
+                {"antigravity": ("gemini-4-neon", "gemini-3.8-flash-tiered", "gemini-4-hydrogen")},
+            )
             self.assertEqual(result.hidden, {"antigravity": ("gemini-4-carbon",)})
 
     def test_cache_write_failures_do_not_stop_the_refresh(self) -> None:
