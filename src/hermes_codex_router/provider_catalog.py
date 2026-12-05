@@ -26,9 +26,37 @@ class ProviderModel:
     efforts: tuple[str, ...]
 
 
+def _version_part(word: str) -> bool:
+    return word.isdigit() and len(word) <= 2
+
+
 def pretty_model_name(value: str) -> str:
-    words = value.replace("_", "-").split("-")
-    return " ".join(word.upper() if word.lower() == "gpt" else word.title() for word in words)
+    """Readable label from an ID: ``claude-opus-5-5`` becomes ``Claude Opus 5.5``.
+
+    Adjacent short numbers form one dotted version; a date stays a separate word.
+    """
+    words: list[str] = []
+    previous = ""
+    for word in value.replace("_", "-").split("-"):
+        if words and _version_part(word) and _version_part(previous):
+            words[-1] += f".{word}"
+        else:
+            words.append(word.upper() if word.lower() == "gpt" else word.title())
+        previous = word
+    return " ".join(words)
+
+
+def distinct_labels(models: tuple[ProviderModel, ...]) -> tuple[ProviderModel, ...]:
+    """Show the exact ID where two models would otherwise read the same."""
+    counts: dict[str, int] = {}
+    for model in models:
+        counts[model.label] = counts.get(model.label, 0) + 1
+    return tuple(
+        model
+        if counts[model.label] == 1
+        else ProviderModel(model.model_id, model.model_id, model.efforts)
+        for model in models
+    )
 
 
 def _run_lines(argv: tuple[str, ...], run: Run) -> str:
@@ -119,9 +147,11 @@ def antigravity_models(executable: str, *, run: Run = subprocess.run) -> tuple[P
         grouped.setdefault(base, [])
         if effort not in grouped[base]:
             grouped[base].append(effort)
-    models = tuple(
-        ProviderModel(model_id, pretty_model_name(model_id), tuple(efforts))
-        for model_id, efforts in grouped.items()
+    models = distinct_labels(
+        tuple(
+            ProviderModel(model_id, pretty_model_name(model_id), tuple(efforts))
+            for model_id, efforts in grouped.items()
+        )
     )
     if not models:
         raise ProviderCatalogError("Antigravity returned no usable models")

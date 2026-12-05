@@ -283,10 +283,11 @@ class ExternalAgentService:
         navigation.append(("🔄 Обновить", f"dmrefresh:{page}"))
         if page + 1 < page_count:
             navigation.append(("→", f"dmmodels:{page + 1}"))
-        keyboard = self._grid(values)["inline_keyboard"]
+        # One model per row: long names differ at the end and must not be cut off.
+        keyboard = self._grid(values, width=1)["inline_keyboard"]
         assert isinstance(keyboard, list)
         if navigation:
-            extra = self._grid(navigation)["inline_keyboard"]
+            extra = self._grid(navigation, width=3)["inline_keyboard"]
             assert isinstance(extra, list)
             keyboard.extend(extra)
         self.telegram.send_html(

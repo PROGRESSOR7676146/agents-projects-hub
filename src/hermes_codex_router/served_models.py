@@ -24,7 +24,12 @@ from .antigravity_model import (
 )
 from .antigravity_model import serves as antigravity_serves
 from .claude_catalog import fetch_route_model_rows
-from .provider_catalog import ProviderCatalogError, ProviderModel, pretty_model_name
+from .provider_catalog import (
+    ProviderCatalogError,
+    ProviderModel,
+    distinct_labels,
+    pretty_model_name,
+)
 from .provider_catalog_cache import (
     PROVIDER_SELECTED,
     CatalogSnapshot,
@@ -237,4 +242,4 @@ def antigravity_route_models(
                 level for level in levels.get(base, ()) if level in CLI_EFFORTS
             )
         models.append(ProviderModel(base, pretty_model_name(base), efforts))
-    return tuple(models)
+    return distinct_labels(tuple(models))
