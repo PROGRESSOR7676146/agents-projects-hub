@@ -27,11 +27,18 @@ Sequence:
    3, do not restart and report to the Hub topic.
 3. On exit 0, run `wsl --shutdown` within the printed
    `shutdown_within_seconds`, counted from the end of `drain` (the printed
-   `shutdown_before` is the same moment in UTC), do the host work, start
-   WSL. If that time has passed, run `resume` instead and retry another day.
-4. `verify`. Hub units start at boot by themselves. On exit 1, report
+   `shutdown_before` is the same moment in UTC), then do the host work. If
+   that time has passed, run `resume` instead and retry another day.
+4. If the host work touched the distribution's virtual disk (for example
+   compaction), check its file system **before** booting it: attach the
+   disk to a helper distribution with `wsl --mount <disk> --vhd --bare`, run
+   a read-only `e2fsck -f -n` on it there, then `wsl --unmount <disk>`. Only
+   a clean result allows the boot; otherwise do not start the distribution
+   and report to the Hub topic. Hub needs no hold for this: nothing of Hub
+   runs until the distribution boots.
+5. Start WSL, then `verify`. Hub units start at boot by themselves. On exit 1, report
    `verify.json` to the Hub topic. Do not restart or repeat anything.
-5. If the restart is cancelled after a successful drain, run `resume`. If
+6. If the restart is cancelled after a successful drain, run `resume`. If
    nobody does, the transient resume timer starts Hub after
    `--resume-after-seconds`.
 

@@ -58,6 +58,11 @@ never followed by a restart (default 90 minutes).
   enablement, and a hold someone forgets to release leaves Hub dead with no
   chat path to notice. The receipt plus `verify` gives the post-boot check
   without that failure mode.
+- Owner decision, 2026-12-05: a host step that changes the distribution's
+  virtual disk is followed by an offline read-only file-system check of
+  that disk from a helper distribution, before the distribution boots. That
+  covers the only check that must precede Hub's first start; earlier work
+  and deliveries are Hub's own recovery and are checked by `verify`.
 - A provider turn that needs an approval answer cannot finish once the
   controller is stopped. The drain then times out and restores Hub.
 - The external caller owns the schedule, the `wsl --shutdown` itself and the
