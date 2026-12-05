@@ -4,7 +4,9 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from hermes_codex_router import wsl_pause as wp
 
@@ -30,8 +32,8 @@ class FakeHost:
         self.gateway_left_work = False
         self.approval = False
         self.upgrade = False
-        self.on_stop = lambda unit: None
-        self.on_tick = lambda: None
+        self.on_stop: Callable[[str], object] = lambda unit: None
+        self.on_tick: Callable[[], object] = lambda: None
         self.stuck = set()
         self.counters = {
             "queued_work": 0, "pending_delivery": 0, "unknown_delivery": 3,
@@ -117,7 +119,7 @@ class WslPauseTests(unittest.TestCase):
             "ops_dir": str(self.dir / "ops"), "hub_config": "unused",
         }  # fmt: skip
         self.pause = self.dir / "ops" / "wsl-pause"
-        self.host = FakeHost()
+        self.host: Any = FakeHost()
 
     def sql(self, statement):
         with sqlite3.connect(self.db_path) as db:
