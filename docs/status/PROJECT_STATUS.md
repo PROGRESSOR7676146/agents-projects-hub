@@ -323,6 +323,14 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   by level, and turns and native resume launch AGY's exact selector
   (`gemini-api://`); the Claude menu lists every Anthropic model on the route,
   newest per family first; Codex discovery reads every `model/list` page.
+- Menus learn from real turns (ADR 0124, source; installed acceptance pending).
+  Each menu ranks the current and default model first, then models with a
+  completed turn in the last seven days, then unverified ones, and models the
+  provider refused in that time last with a ⚠️ mark, the date and the
+  provider's vetted sentence; nothing is hidden or blocked and no request is
+  made. A Claude model refusal notice quotes the provider's reason. Codex and
+  Antigravity model refusals are not yet classified; checking a model before
+  first use would need a separate owner decision (background inference).
 - Provider-supplied OpenCode reset telemetry. The isolated OpenCode worker watches only runtime-log bytes
   appended after its owned process starts, recognizes the provider's exact
   usage-limit/reset phrase even when the CLI omits HTTP status, terminates a CLI

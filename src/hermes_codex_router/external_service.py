@@ -15,6 +15,7 @@ from .external_admission import record_external_turn
 from .external_runtime import ExternalCliAdapter, ProviderLimitError, ProviderUnavailableError
 from .hub_config import HubConfig
 from .metadata import format_agent_response
+from .model_evidence import menu_mark, rank_models, refused_note
 from .notice_copy import not_started_notice
 from .provider_catalog import (
     DEFAULT_CATALOG_TTL,
@@ -266,16 +267,15 @@ class ExternalAgentService:
         )
         if page < 0 or page >= page_count:
             raise ProviderCatalogError("model catalog page is unavailable")
+        outcomes = self.state.model_outcomes(self.agent.agent_id)
+        current = [active.model] if active is not None else []
+        ranked = rank_models(catalog.models, outcomes, [*current, self.agent.default_model])
         start = page * self.MODEL_PAGE_SIZE
+        models = ranked[start : start + self.MODEL_PAGE_SIZE]
         values: list[tuple[str, str]] = []
-        for model in catalog.models[start : start + self.MODEL_PAGE_SIZE]:
+        for model in models:
             marker = "✓ " if active is not None and active.model == model.model_id else ""
-            is_highlighted = (
-                model.is_new
-                and "🆕" not in model.label
-                and not model.label.lower().endswith("(new)")
-            )
-            new_prefix = "🆕 " if is_highlighted else ""
+            new_prefix = menu_mark(model, outcomes)
             values.append((f"{marker}{new_prefix}{model.label}", f"dmchoose:{model.callback_key}"))
         navigation: list[tuple[str, str]] = []
         if page > 0:
@@ -293,7 +293,16 @@ class ExternalAgentService:
         self.telegram.send_html(
             message.chat_id,
             message.thread_id,
-            html.escape(f"{self.agent.display_name}: choose model · {page + 1}/{page_count}"),
+            html.escape(
+                "\n".join(
+                    line
+                    for line in (
+                        f"{self.agent.display_name}: choose model · {page + 1}/{page_count}",
+                        refused_note([(model.model_id, model.label) for model in models], outcomes),
+                    )
+                    if line
+                )
+            ),
             reply_markup={"inline_keyboard": keyboard},
         )
 

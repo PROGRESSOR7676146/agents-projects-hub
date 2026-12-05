@@ -4,7 +4,10 @@ Status: accepted, 2026-12-02 (owner request). Layer B is implemented in source;
 layer C is planned. Source implementation is separate from installed acceptance.
 Part A is amended by [ADR 0122](0122-menus-list-every-served-model.md): with a
 route, Antigravity discovery comes from the route's exact IDs, and the Claude
-menu lists every Anthropic model on the route.
+menu lists every Anthropic model on the route. Part C's marking from a
+session's first real turn is decided by [ADR 0124](0124-menus-learn-from-real-turns.md):
+a refused model is ranked last and marked, not hidden; the `models check`
+command stays planned.
 
 ## Context
 

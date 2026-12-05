@@ -60,6 +60,12 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   newest per family first, plus the default (ADR 0103, ADR 0122); only those quick picks offer the
   full effort list. They MUST be labelled availability-unverified and confer no entitlement, effort
   or billing proof. Route aliases owned by other providers MUST NOT become Claude choices.
+  - Menus MUST rank, never hide or block, by the newest definite outcome of the agent's own real
+    turns within seven days (ADR 0124): current and default choice first, then working,
+    unverified, and model-refused last (unless pinned) with a mark, date and, if any, only an
+    allowlisted provider sentence.
+    Transient, uncertain or unattributable outcomes MUST record nothing; ranking MUST read
+    existing job state only and add no request or inference.
 - **REQ-CMD-002A (Implemented):** Discovery MUST preserve a private last-good catalog, bounded
   opaque paginated choices and cache-only Controller operation; failed refresh MUST retain choices
   and warn only after 24 hours without success. Claude refresh MUST read only local configuration

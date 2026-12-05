@@ -91,8 +91,9 @@ turn starts.
   reason: a refused turn says the selected model is unavailable and passes on
   the provider's own reason when the provider returns one (for example "usage
   credits are required", "model at capacity", "weekly limit reached"), plainly
-  or as bounded raw text, without credentials or account identifiers. That
-  notice is the next change; until then choices stay availability-unverified.
+  or as bounded raw text, without credentials or account identifiers. ADR 0124
+  adds that notice for Claude model refusals and ranks menus by recent real-turn
+  outcomes; choices without such an outcome stay availability-unverified.
 - Proxy aliases added only to make bare names work are no longer needed for
   Hub turns; they remain harmless for legacy sessions and other clients.
 - Antigravity installations without a route keep today's menus and launches.

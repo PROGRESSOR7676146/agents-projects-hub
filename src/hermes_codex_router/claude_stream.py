@@ -10,6 +10,7 @@ from .claude_event_shape import claude_event_shape
 from .claude_quota_observation import USAGE_LIMIT_TYPES, QuotaObservationCallback, QuotaObserver
 from .claude_usage import ClaudeUsageObserver, UsageSummaryCallback
 from .diagnostic_log import survived
+from .model_evidence import MODEL_REFUSAL_CODES, provider_reason
 
 if TYPE_CHECKING:
     from .claude_corrections import ClaudeCorrectionInput
@@ -33,11 +34,19 @@ class ClaudeStreamError(RuntimeError):
 class ClaudeTerminalFailure(RuntimeError):
     """A verified native terminal failure; no raw diagnostics or quota estimates."""
 
-    def __init__(self, code: str, public_message: str, session_id: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        public_message: str,
+        session_id: str,
+        provider_reason: str | None = None,
+    ) -> None:
         super().__init__(public_message)
         self.code = code
         self.public_message = public_message
         self.session_id = session_id
+        # The provider's own vetted sentence for a model refusal (ADR 0122, 0124).
+        self.provider_reason = provider_reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -583,7 +592,7 @@ def _usage_limit_rejected(event: dict[str, object]) -> bool:
     return fields.get("status") == "rejected" and fields.get("rateLimitType") in USAGE_LIMIT_TYPES
 
 
-def _terminal_failure_message(code: str) -> str:
+def _terminal_failure_message(code: str, provider_reason: str | None = None) -> str:
     """Russian owner copy (ADR 0106): what happened, what it means, one action."""
     inspect_work = "Проверьте частичный результат, прежде чем повторять."
     inspect_limits = "Проверьте частичный результат и настроенные лимиты."
@@ -623,7 +632,8 @@ def _terminal_failure_message(code: str) -> str:
             "Проверьте частичный результат и формат вывода.",
         ),
     }.get(code, ("Claude сообщил об ошибке провайдера.", inspect_work))
-    return f"⚠️ {reason} Итогового ответа нет.\n{action}"
+    said = f"\nОтвет провайдера: «{provider_reason}»" if provider_reason else ""
+    return f"⚠️ {reason} Итогового ответа нет.{said}\n{action}"
 
 
 def _validate_terminal(terminal: dict[str, object]) -> bool:
@@ -729,7 +739,10 @@ def parse_claude_stream(
     is_error = _validate_terminal(terminal)
     if is_error:
         code = _terminal_failure_code(terminal, assistant_error, quota_rejected=quota_rejected)
-        raise ClaudeTerminalFailure(code, _terminal_failure_message(code), session_id)
+        reason = provider_reason(terminal.get("result")) if code in MODEL_REFUSAL_CODES else None
+        raise ClaudeTerminalFailure(
+            code, _terminal_failure_message(code, reason), session_id, reason
+        )
     if returncode != 0:
         raise ClaudeStreamError("claude process exit conflicts with its successful result")
     text = terminal.get("result")

@@ -254,7 +254,16 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
                     with self.assertRaises(ClaudeTerminalFailure) as failure:
                         self.finish(returncode=1)
                     self.assertEqual(failure.exception.code, code)
-                    self.assertNotIn("Usage credits", failure.exception.public_message)
+                    if code == "claude_model_unavailable":
+                        # The provider's own vetted sentence explains a model refusal.
+                        reason = failure.exception.provider_reason
+                        self.assertIsNotNone(reason)
+                        self.assertIn(f"«{reason}»", failure.exception.public_message)
+                        self.assertNotIn("API Error", failure.exception.public_message)
+                    else:
+                        self.assertIsNone(failure.exception.provider_reason)
+                        # Unvetted provider text, even for a model refusal, is not quoted.
+                        self.assertNotIn("Ответ провайдера", failure.exception.public_message)
                     self.assertEqual(self.receipts, [self.identifier])
 
     def test_model_refusal_copy_names_the_model_choice(self) -> None:

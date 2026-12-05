@@ -147,7 +147,13 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
         self.assertEqual(len(parts), 1)
         self.assertIn("/model", parts[0].telegram_html)
         self.assertNotIn("Итог неизвестен", parts[0].telegram_html)
-        self.assertNotIn("Usage credits", parts[0].telegram_html)
+        # The provider's own sentence, without the CLI's wrapper (ADR 0122, 0124).
+        reason = "Usage credits are required for this model."
+        self.assertIn(f"«{reason}»", parts[0].telegram_html)
+        self.assertNotIn("API Error", parts[0].telegram_html)
+        self.assertEqual(job.error_detail, reason)
+        outcome = state.model_outcomes(job.agent_id)[job.model]
+        self.assertEqual((outcome.state, outcome.reason), ("refused", reason))
         # One model refusal is a request refusal, not a provider outage.
         self.assertNotEqual(worker._provider_state, "unavailable")
 

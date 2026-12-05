@@ -951,6 +951,10 @@ class ExternalQueueWorker:
             error_code=failure.error_code,
             provider_runtime=self.agent.runtime,
             sender_agent_id=self.agent.agent_id,
+            # Only a vetted provider sentence for a model refusal (ADR 0124).
+            error_detail=(
+                error.provider_reason if isinstance(error, ClaudeTerminalFailure) else None
+            ),
             telegram_html=(
                 self._claude_partial_notice(job, token, project_root, error.public_message)
                 if isinstance(error, ClaudeTerminalFailure)

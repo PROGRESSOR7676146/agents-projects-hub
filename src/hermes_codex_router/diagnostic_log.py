@@ -119,6 +119,7 @@ SITES = frozenset(
         "hermes_plugin.incident_rejected",
         "hermes_plugin.incident_control",
         "lifecycle.stop",
+        "model_evidence.read",
         "monitoring.error_health_publish",
         "monitoring.incident_lock",
         "monitoring.incident_projection",
