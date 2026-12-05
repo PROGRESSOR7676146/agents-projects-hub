@@ -5,6 +5,8 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.45] - 2026-12-05
+
 - Model menus learn from real turns (ADR 0124). The current and default model come first, then
   models that recently completed a turn, then unverified ones; a model the provider refused in
   the last seven days goes last with a ⚠️ mark and the provider's own sentence under the menu.
