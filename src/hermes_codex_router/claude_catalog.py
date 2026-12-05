@@ -34,7 +34,7 @@ _FAMILIES = ("fable", "opus", "sonnet", "haiku")
 _MAX_ROUTE_BYTES = 1024 * 1024
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,127}")
 # Older route names put the version first ("Claude 4.6 Opus").
-_VERSION_FIRST_LABEL = re.compile(r"Claude ([0-9]+(?:\.[0-9]+)*) ([A-Z][a-z]+)")
+_VERSION_FIRST_LABEL = re.compile(r"Claude ([0-9]+(?:\.[0-9]+)*) (Fable|Opus|Sonnet|Haiku)")
 
 
 class ClaudeRouteSettings(Protocol):

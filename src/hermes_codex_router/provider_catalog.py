@@ -46,6 +46,19 @@ def pretty_model_name(value: str) -> str:
     return " ".join(words)
 
 
+def distinct_labels(models: tuple[ProviderModel, ...]) -> tuple[ProviderModel, ...]:
+    """Show the exact ID where two models would otherwise read the same."""
+    counts: dict[str, int] = {}
+    for model in models:
+        counts[model.label] = counts.get(model.label, 0) + 1
+    return tuple(
+        model
+        if counts[model.label] == 1
+        else ProviderModel(model.model_id, model.model_id, model.efforts)
+        for model in models
+    )
+
+
 def _run_lines(argv: tuple[str, ...], run: Run) -> str:
     result = run(
         argv,
@@ -134,9 +147,11 @@ def antigravity_models(executable: str, *, run: Run = subprocess.run) -> tuple[P
         grouped.setdefault(base, [])
         if effort not in grouped[base]:
             grouped[base].append(effort)
-    models = tuple(
-        ProviderModel(model_id, pretty_model_name(model_id), tuple(efforts))
-        for model_id, efforts in grouped.items()
+    models = distinct_labels(
+        tuple(
+            ProviderModel(model_id, pretty_model_name(model_id), tuple(efforts))
+            for model_id, efforts in grouped.items()
+        )
     )
     if not models:
         raise ProviderCatalogError("Antigravity returned no usable models")

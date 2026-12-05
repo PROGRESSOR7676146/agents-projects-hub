@@ -96,15 +96,17 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
             {"id": "claude-opus-5-5", "owned_by": "anthropic"},
             {"id": "claude-quill-1", "owned_by": "anthropic", "display_name": "Claude Quill 1"},
             {"id": "claude-quill-1-1", "owned_by": "anthropic"},
+            {"id": "claude-quill-2", "owned_by": "anthropic", "display_name": "Claude 2 Preview"},
         ]
         models = route_claude_models(rows, default_model="claude-opus-5-5", default_effort="high")
         self.assertEqual(
             [model.model_id for model in models],
-            ["claude-opus-5-5", "claude-quill-1-1", "claude-quill-1"],
+            ["claude-opus-5-5", "claude-quill-2", "claude-quill-1-1", "claude-quill-1"],
         )
+        # Only a known family moves in front of the version.
+        self.assertEqual(models[1].label, "Claude 2 Preview")
         # A new family's name is not evidence of effort support.
-        self.assertEqual(models[1].efforts, ("high",))
-        self.assertEqual(models[2].efforts, ("high",))
+        self.assertEqual({model.efforts for model in models[1:]}, {("high",)})
 
     def test_equal_versions_never_depend_on_row_order(self) -> None:
         rows = [

@@ -91,6 +91,17 @@ gemini-pro-orchestrator\tOrchestrator (Carbon)
             with self.subTest(model_id=model_id):
                 self.assertEqual(pretty_model_name(model_id), label)
 
+    def test_models_that_would_read_the_same_show_their_exact_ids(self) -> None:
+        output = "gemini-3-1-flash\ngemini-3.1-flash\ngemini-3.8-flash\n"
+        models = antigravity_models(
+            "/usr/bin/agy",
+            run=lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, output, ""),
+        )
+        self.assertEqual(
+            [model.label for model in models],
+            ["gemini-3-1-flash", "gemini-3.1-flash", "Gemini 3.8 Flash"],
+        )
+
     def test_catalogs_refresh_hourly(self) -> None:
         from datetime import timedelta
 
