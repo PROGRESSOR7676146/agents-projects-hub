@@ -228,7 +228,7 @@ def wait_quiet(
             idle_since = None
         elif idle_since is None:
             idle_since = now
-        if not current and now - idle_since >= settle:
+        if idle_since is not None and now - idle_since >= settle:
             return True
         host.sleep(min(POLL, max(0.0, deadline - now)))
     return False
