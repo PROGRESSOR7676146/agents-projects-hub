@@ -25,9 +25,10 @@ Sequence:
 1. Optionally `check` a few minutes before the slot.
 2. `drain`. On exit 2, cancel the restart: Hub is running as before. On exit
    3, do not restart and report to the Hub topic.
-3. On exit 0, run `wsl --shutdown` before the printed `shutdown_before`
-   (UTC), do the host work, start WSL. If that time has passed, run `resume`
-   instead and retry another day.
+3. On exit 0, run `wsl --shutdown` within the printed
+   `shutdown_within_seconds`, counted from the end of `drain` (the printed
+   `shutdown_before` is the same moment in UTC), do the host work, start
+   WSL. If that time has passed, run `resume` instead and retry another day.
 4. `verify`. Hub units start at boot by themselves. On exit 1, report
    `verify.json` to the Hub topic. Do not restart or repeat anything.
 5. If the restart is cancelled after a successful drain, run `resume`. If

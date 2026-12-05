@@ -27,6 +27,7 @@ class FakeHost:
         self.calls = []
         self.timers = set()
         self.gateway_busy = False
+        self.gateway_left_work = False
         self.approval = False
         self.upgrade = False
         self.on_stop = lambda unit: None
@@ -92,6 +93,9 @@ class FakeHost:
     def gateway_idle(self):
         wp.need(not self.gateway_busy, "Gateway work is active or unknown")
 
+    def gateway_pending(self):
+        return self.gateway_left_work
+
 
 class WslPauseTests(unittest.TestCase):
     def setUp(self):
@@ -144,7 +148,9 @@ class WslPauseTests(unittest.TestCase):
         self.assertEqual(receipt["outcome"], "STOPPED")
         self.assertEqual(self.host.calls[arm][2], receipt["pause_id"])
         self.assertEqual(receipt["before"]["unknown_delivery"], 3)
-        self.assertLess(receipt["shutdown_before"], receipt["resume_at"])
+        self.assertGreaterEqual(
+            receipt["shutdown_within_seconds"], wp.MIN_HANDOFF - wp.SHUTDOWN_MARGIN
+        )
         self.assertTrue(all(self.host.state(u) == "inactive" for u in ORDER))
 
     def test_waits_for_running_turn_then_settles(self):
@@ -208,7 +214,7 @@ class WslPauseTests(unittest.TestCase):
         self.assert_running()
         refused = json.loads((self.pause / "drain-refused.json").read_text())
         self.assertEqual(refused["stopped_then_restarted"], ["monitor.timer", "controller.service"])
-        self.assertFalse((self.pause / "receipt.json").exists())
+        self.assertEqual(self.receipt()["outcome"], "RESTORED")
 
     def test_work_interrupted_by_the_last_stop_restores_hub(self):
         def on_stop(unit):
@@ -218,6 +224,35 @@ class WslPauseTests(unittest.TestCase):
         self.host.on_stop = on_stop
         self.assertEqual(self.drain(), wp.EXIT_REFUSED)
         self.assert_running()
+
+    def test_gateway_work_interrupted_by_its_stop_restores_hub(self):
+        def on_stop(unit):
+            if unit == "hermes-gateway.service":  # a cron claim between idle read and stop
+                self.host.gateway_left_work = True
+
+        self.host.on_stop = on_stop
+        self.assertEqual(self.drain(), wp.EXIT_REFUSED)
+        self.assert_running()
+        self.assertEqual(self.receipt()["outcome"], "RESTORED")
+
+    def test_failed_restore_leaves_pausing_receipt_for_the_timer(self):
+        self.host.stuck.add("hermes-gateway.service")
+        real_start = self.host.start
+        self.host.start = lambda unit: None  # starts fail during the drain's restore
+        self.assertEqual(self.drain(), wp.EXIT_PARTIAL)
+        receipt = self.receipt()
+        self.assertEqual(receipt["outcome"], "PAUSING")
+        self.assertEqual(len(self.host.timers), 1)
+        with self.assertRaises(wp.Refused):
+            self.drain()
+        self.host.start = real_start
+        self.host.stuck.clear()
+        code = wp.resume(
+            self.host, self.installation, pause_id=receipt["pause_id"], from_timer=True
+        )
+        self.assertEqual(code, wp.EXIT_OK)
+        self.assertTrue(all(self.host.state(u) == "active" for u in ORDER))
+        self.assertEqual(self.receipt()["outcome"], "RESUMED")
 
     def test_unit_that_does_not_stop_or_receipt_failure_restores_hub(self):
         self.host.stuck.add("hermes-gateway.service")
@@ -307,8 +342,12 @@ class WslPauseTests(unittest.TestCase):
         problems = json.loads((self.pause / "verify.json").read_text())["problems"]
         self.assertIn("Hub unit inventory changed since the drain", problems)
 
-    def test_missing_counters_refuse_before_any_effect(self):
+    def test_missing_counters_or_malformed_revision_refuse_before_any_effect(self):
         del self.host.counters["unknown_delivery"]
+        with self.assertRaises(wp.Refused):
+            self.drain()
+        self.setUp()
+        self.host.revision["git_sha"] = "z" * 40
         with self.assertRaises(wp.Refused):
             self.drain()
         self.assertFalse([c for c in self.host.calls if c[0] in ("stop", "arm")])
@@ -320,6 +359,10 @@ class WslPauseTests(unittest.TestCase):
         self.setUp()
         self.host.upgrade = True
         self.assertEqual(wp.check(self.host, self.installation), wp.EXIT_REFUSED)
+        self.host.upgrade = False
+        with wp.flock(self.dir / "ops" / "deploy.lock"):
+            self.assertEqual(wp.check(self.host, self.installation), wp.EXIT_REFUSED)
+        self.assertEqual(wp.check(self.host, self.installation), wp.EXIT_OK)
         self.assertEqual(self.host.calls, [])
 
     def test_cli_validates_budgets_and_reports_refusal(self):

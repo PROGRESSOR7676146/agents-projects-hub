@@ -33,7 +33,11 @@ the release tool uses (`restart_order`, monitor units, state database):
   before the automatic resume. Any failure, including termination, starts
   Hub again and refuses (exit 2), or exits 3 if Hub did not come back. A
   successful drain writes a private receipt with the pause ID, boot ID,
-  revision, delivery and uncertainty counters and `shutdown_before`.
+  revision, delivery and uncertainty counters and the time left to shut
+  down (`shutdown_within_seconds`, measured on the timer's clock). From
+  arming on, a `PAUSING` receipt lets the timer resume Hub even if the drain
+  dies or its restore fails. The Gateway's work records are read again after
+  the Gateway stops.
 - `resume` starts the units again in `restart_order`; it is idempotent. The
   timer's resume acts only for its own pause.
 - `verify` runs after the restart: a new boot ID, the same unit inventory,
@@ -57,9 +61,11 @@ never followed by a restart (default 90 minutes).
 - A provider turn that needs an approval answer cannot finish once the
   controller is stopped. The drain then times out and restores Hub.
 - The external caller owns the schedule, the `wsl --shutdown` itself and the
-  disk work, and must not shut down after `shutdown_before`. Hub owns the
+  disk work, and must not shut down after `shutdown_within_seconds`. Hub owns the
   drain, the resume and the verification.
 - Between the last idle observation and a unit's stop, new work can start in
   principle. Intake is already closed then, due answers are waited for
-  before the sender stops, and the final check restores Hub if anything was
-  interrupted. This matches the guarantee of release windows.
+  before the sender stops, and the final checks of the Hub and Gateway
+  records restore Hub if anything was interrupted. A release cannot start
+  during a pause: the drain holds the release lock while it stops units,
+  and release preflights require every unit active.

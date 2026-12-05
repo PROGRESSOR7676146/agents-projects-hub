@@ -22,6 +22,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import signal
 import sqlite3
 import subprocess
@@ -75,6 +76,15 @@ COUNTERS = (
     "unresolved_uncertain_execution",
     "stalled_provider_work",
 )
+# Gateway records of work in progress, as the release window reads them.
+GATEWAY_WORK = (
+    ("state.db", "SELECT 1 FROM session_admissions WHERE status!='terminal' LIMIT 1"),
+    (
+        "cron/executions.db",
+        "SELECT 1 FROM executions WHERE status IN ('claimed','running') LIMIT 1",
+    ),
+)
+PAUSED = ("PAUSING", "STOPPED")
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PARTIAL = 0, 1, 2, 3
 
 
@@ -155,7 +165,7 @@ class Host:
         )
         return bool(waits) or bool(unknown)
 
-    def gateway_idle(self) -> None:
+    def gateway_home(self) -> Path:
         env = dict(
             item.split("=", 1)
             for item in self.identity(GATEWAY).get("Environment", "").split()
@@ -163,10 +173,23 @@ class Host:
         )
         home = env.get("HERMES_HOME")
         need(home, "Gateway home unknown")
+        return Path(str(home))
+
+    def gateway_idle(self) -> None:
         deploy = type("Deploy", (), {"need": staticmethod(need)})
         NightlyMaintenance(
-            deploy, self.run, self.sleep, gateway_home=Path(str(home)), manager=self
+            deploy, self.run, self.sleep, gateway_home=self.gateway_home(), manager=self
         )._gateway_idle()
+
+    def gateway_pending(self) -> bool:
+        """Durable Gateway work left behind, read after the Gateway stopped."""
+        home = self.gateway_home()
+        for relative, query in GATEWAY_WORK:
+            uri = (home / relative).as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=10)) as db:
+                if db.execute(query).fetchone() is not None:
+                    return True
+        return False
 
 
 @contextmanager
@@ -271,7 +294,8 @@ def counters(status: dict[str, Any]) -> dict[str, Any]:
     for key in COUNTERS:
         result[key] = reliability[key]
         need(type(result[key]) is int, f"counter {key} missing")
-    need(isinstance(result["git_sha"], str) and len(result["git_sha"]) == 40, "revision missing")
+    sha = result["git_sha"]
+    need(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha), "revision missing")
     return result
 
 
@@ -307,7 +331,7 @@ def wait_stopped(host: Host, unit: str) -> bool:
 
 def preflight(host: Host, installation: dict[str, Any]) -> None:
     receipt = read_receipt(pause_dir(installation) / "receipt.json")
-    need(receipt.get("outcome") != "STOPPED", "a pause is already in progress")
+    need(receipt.get("outcome") not in PAUSED, "a pause is already in progress")
     need(not host.upgrade_running(), "a Hub upgrade is running")
     need(
         all(host.state(unit) == "active" for unit in hub_units(installation)),
@@ -334,10 +358,13 @@ def drain(
             raise Refused(f"preflight unreadable: {type(exc).__name__}") from exc
         pause_id = uuid.uuid4().hex[:12]
         timer = RESUME_UNIT + pause_id
-        armed_at = host.wall()
+        armed = host.now()  # The timer counts elapsed time too.
         host.arm_resume(timer, resume_after, [*resume_argv, "--pause-id", pause_id])
         stopped: list[str] = []
+        pausing = {"outcome": "PAUSING", "pause_id": pause_id, "resume_unit": timer}
         try:
+            # From here the timer resumes Hub even if this process dies.
+            write_json(directory / "receipt.json", pausing)
             for unit in stop_order(installation):
                 if unit != installation["monitor_timer"]:
                     need(
@@ -354,20 +381,27 @@ def drain(
                 host.stop(unit)
                 need(wait_stopped(host, unit), f"{unit} did not stop")
             need(activity(host, state_db) != "busy", "work was interrupted by the stop")
-            resume_at = armed_at + resume_after
-            need(resume_at - host.wall() >= MIN_HANDOFF, "too little time left before auto-resume")
+            if GATEWAY in installation["restart_order"]:
+                need(not host.gateway_pending(), "Gateway work was interrupted by the stop")
+            left = resume_after - (host.now() - armed)
+            need(left >= MIN_HANDOFF, "too little time left before auto-resume")
+            shutdown_within = int(left - SHUTDOWN_MARGIN)
             receipt = {
-                "outcome": "STOPPED", "pause_id": pause_id, "resume_unit": timer,
+                **pausing, "outcome": "STOPPED",
                 "stopped_at": datetime.now(timezone.utc).isoformat(), "boot_id": host.boot_id(),
                 "units": stop_order(installation), "before": before,
-                "resume_at": datetime.fromtimestamp(resume_at, timezone.utc).isoformat(),
-                "shutdown_before": datetime.fromtimestamp(resume_at - SHUTDOWN_MARGIN, timezone.utc).isoformat(),
+                "shutdown_within_seconds": shutdown_within,
+                "shutdown_before": datetime.fromtimestamp(host.wall() + shutdown_within, timezone.utc).isoformat(),
             }  # fmt: skip
             write_json(directory / "receipt.json", receipt)
         except BaseException as exc:  # Whatever happened, put Hub back.
             failed = start_all(host, installation)
-            if not failed:
+            if not failed:  # Otherwise the PAUSING receipt keeps the timer's resume armed.
                 host.disarm_resume(timer)
+                try:
+                    write_json(directory / "receipt.json", {**pausing, "outcome": "RESTORED"})
+                except OSError:
+                    pass  # A later drain refuses until a manual resume clears it.
             result = {
                 "outcome": "REFUSED" if not failed else "PARTIAL", "reason": str(exc)[:300],
                 "pause_id": pause_id, "stopped_then_restarted": stopped, "not_active": failed,
@@ -388,7 +422,7 @@ def resume(
     directory = pause_dir(installation)
     with flock(directory / "lock", wait=900):  # A running drain finishes or restores first.
         receipt = read_receipt(directory / "receipt.json")
-        current = receipt.get("outcome") == "STOPPED"
+        current = receipt.get("outcome") in PAUSED
         if pause_id is not None and not (current and receipt.get("pause_id") == pause_id):
             print(json.dumps({"outcome": "NOTHING_TO_RESUME", "pause_id": pause_id}))
             return EXIT_OK
@@ -456,6 +490,8 @@ def check(host: Host, installation: dict[str, Any]) -> int:
     result: dict[str, Any] = {}
     try:
         preflight(host, installation)
+        with flock(Path(installation["ops_dir"]) / "deploy.lock"):
+            pass  # A release holding it would make drain refuse.
         current = activity(host, installation["state_db"])
         if current != "busy" and GATEWAY in installation["restart_order"]:
             host.gateway_idle()
