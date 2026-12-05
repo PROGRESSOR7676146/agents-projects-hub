@@ -32,11 +32,14 @@ existing job records of the agent: no extra request, no new store, no
 inference. For each model, the newest definite outcome within seven days
 counts:
 
-- *Working*: a completed turn (or one whose answer awaits delivery) on which
-  the provider reported the requested model.
+- *Working*: a completed turn (or one whose answer awaits delivery) whose
+  recorded model is the requested one, reported by the provider where the
+  adapter reports one. It is dated by its answer, not by a later delivery.
 - *Refused*: a turn that failed with a model-specific refusal code. Today these
   are Claude's `claude_model_unavailable` (usage credits required) and
-  `claude_model_not_found`. Codex and Antigravity have no adapter-tested
+  `claude_model_not_found`; the Hub starts Claude without a fallback model, so
+  the refusal belongs to the requested model. It is dated by the terminal
+  failure. Codex and Antigravity have no adapter-tested
   model-refusal classification yet, so their models only gain *working*
   evidence.
 - Everything else, such as a limit, an overload, an outage, a timeout, an
@@ -49,22 +52,25 @@ each agent has its own route and account. The direct-chat menu of an agent
 reads that chat's own state, the topic menu the Hub state.
 
 **The menu ranks; it hides and blocks nothing.** The topic's current model and
-the configured default come first, then working models, then unverified ones,
-and recently refused ones last, each group in the catalog's own order. A
-refused model keeps its button with a ⚠️ mark instead of the "new" mark, stays
-selectable and can be retried deliberately. Below the buttons the menu names,
-for refused models on that page, the date and the provider's own sentence.
-Membership, the route check, the "new" mark and selection validation are
-unchanged.
+the configured default come first, even when refused, then working models,
+then unverified ones, and recently refused ones last, each group in the
+catalog's own order. A refused model keeps its button with a ⚠️ mark instead
+of the "new" mark, stays selectable and can be retried deliberately. Below the
+buttons the menu names every refused model on that page with the date and,
+when there is one, the vetted provider sentence. Membership, the route check,
+the "new" mark and selection validation are unchanged. The order is computed
+for each page view, so a turn that completes between two page views can move a
+model across pages; reopening `/model` shows the current order.
 
 **The refusal notice passes the provider's sentence.** For a Claude model
-refusal, the failure notice adds the provider's own text after "Ответ
-провайдера:". It keeps only the sentence after the CLI's `API Error … ·`
-prefix, without the `(reset after …)` suffix, and only when it is at most 200
-plain characters with nothing that looks like an e-mail, URL, long number,
-long hexadecimal value or token. Otherwise the notice shows no quote, and the
-Hub never substitutes a guessed reason. The same vetted sentence is stored as
-the job's error detail and is what the menu repeats.
+refusal, the failure notice adds the provider's own words after "Ответ
+провайдера:" only when they contain an exact sentence from a short list of
+vetted provider sentences that carry no account, organisation, request or
+credential value; today that is "Usage credits are required for this
+model.". Any other provider text is neither quoted nor stored, and the Hub
+never substitutes a guessed reason. The vetted sentence is stored as the job's
+error detail, and the menu repeats only a stored sentence from the same list.
+Limits, capacity and other failures keep their existing notices.
 
 **No background inference.** The safety invariant stands: monitors, timers and
 health checks invoke no model. Checking a model before anyone uses it (a
@@ -83,8 +89,10 @@ refusal.
 - The first turn on a never-used model can still fail; the owner then sees the
   provider's reason and the menu learns. Models of Codex and Antigravity are
   not marked refused until their adapters classify model refusals.
-- One read of the agent's recent job rows per menu page; no new state, no
-  migration.
+- One indexed read of the agent's recent job rows per menu page; no new state,
+  no migration. A failed read shows the menu unranked.
+- New vetted provider sentences need a code change; until then a refusal is
+  marked and dated without a quote.
 - The 2026-12-02 plan for a `models check` command with an explicit `--live`
   mode after stack updates (ADR 0120 part C, first bullet) is unchanged and
   still planned.

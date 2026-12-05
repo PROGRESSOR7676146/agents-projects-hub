@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import sqlite3
 import unittest
 from datetime import datetime, timedelta, timezone
 
 from hermes_codex_router.model_evidence import (
+    PROVIDER_SENTENCES,
     REFUSED_MARK,
     ModelOutcome,
     latest_outcomes,
     menu_mark,
     provider_reason,
     rank_models,
+    read_model_outcomes,
     refused_note,
 )
 from hermes_codex_router.provider_catalog_cache import CachedProviderModel
@@ -34,9 +37,9 @@ def model(model_id: str, *, new: bool = False) -> CachedProviderModel:
 class ProviderReasonTests(unittest.TestCase):
     def test_keeps_only_the_provider_sentence(self) -> None:
         self.assertEqual(provider_reason(CREDITS), "Usage credits are required for this model.")
-        self.assertEqual(
-            provider_reason("model: example-model not found"), "model: example-model not found"
-        )
+        # Only vetted provider sentences are quoted; other provider text is not.
+        self.assertIsNone(provider_reason("model: example-model not found"))
+        self.assertIsNone(provider_reason("Organization org_acme is disabled"))
 
     def test_refuses_text_that_may_carry_identifiers_or_markup(self) -> None:
         for text in (
@@ -57,7 +60,9 @@ class ProviderReasonTests(unittest.TestCase):
 class OutcomeTests(unittest.TestCase):
     def test_newest_definite_outcome_wins_and_transients_prove_nothing(self) -> None:
         rows = [
-            ("fable", "failed", "claude_model_unavailable", CREDITS, AT, None),
+            ("fable", "failed", "claude_model_unavailable", PROVIDER_SENTENCES[0], AT, None),
+            # Stored text outside the vetted sentences is never repeated.
+            ("sonnet", "failed", "claude_model_unavailable", CREDITS, AT, None),
             ("fable", "failed", "claude_rate_limited", None, AT + timedelta(hours=1), None),
             ("fable", "indeterminate", None, None, AT + timedelta(hours=2), None),
             ("opus", "completed", None, None, AT, "opus"),
@@ -73,7 +78,8 @@ class OutcomeTests(unittest.TestCase):
             ModelOutcome("refused", AT, "Usage credits are required for this model."),
         )
         self.assertEqual(outcomes["opus"], ModelOutcome("working", AT + timedelta(hours=2)))
-        self.assertNotIn("sonnet", outcomes)
+        # The completed sonnet turn reported another model, so only the refusal counts.
+        self.assertEqual(outcomes["sonnet"], ModelOutcome("refused", AT, None))
         self.assertEqual(outcomes["haiku"].state, "working")
 
     def test_rank_pins_choices_then_working_unverified_refused(self) -> None:
@@ -104,6 +110,17 @@ class OutcomeTests(unittest.TestCase):
             "⚠️ Claude Fable — provider refused on 2026-09-21: "
             "Usage credits are required for this model.",
         )
+
+
+class _BrokenConnection:
+    def execute(self, *_args: object) -> object:
+        raise sqlite3.OperationalError("database is locked")
+
+
+class ReadTests(unittest.TestCase):
+    def test_a_failed_read_leaves_the_menu_unranked(self) -> None:
+        connection = _BrokenConnection()
+        self.assertEqual(read_model_outcomes(connection, "claude"), {})  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

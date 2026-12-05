@@ -286,6 +286,7 @@ class ControllerCommandTests(unittest.TestCase):
         error_code: str | None = None,
         error_detail: str | None = None,
         actual_model: str | None = None,
+        result_at: datetime | None = None,
     ) -> None:
         self._job_count = getattr(self, "_job_count", 0) + 1
         job_id = f"job-{self._job_count}"
@@ -319,7 +320,7 @@ class ControllerCommandTests(unittest.TestCase):
                     """INSERT INTO provider_job_results
                            (result_id, job_id, visible_response, actual_model, created_at)
                        VALUES (?, ?, 'example answer', ?, ?)""",
-                    (f"result-{job_id}", job_id, actual_model, at.isoformat()),
+                    (f"result-{job_id}", job_id, actual_model, (result_at or at).isoformat()),
                 )
 
     def test_model_menu_ranks_by_recent_real_turns_without_hiding(self) -> None:
@@ -357,6 +358,15 @@ class ControllerCommandTests(unittest.TestCase):
             "failed",
             at=now - timedelta(days=8),
             error_code="claude_model_unavailable",
+        )
+        # A success delivered late is dated by its answer, so a newer refusal stays.
+        self._job_outcome(
+            session.session_id,
+            "gpt-refused",
+            "completed",
+            at=now,
+            actual_model="gpt-refused",
+            result_at=now - timedelta(hours=2),
         )
         menu = self.orchestrator.model_menu(self.topic, "codex", catalog)
         labels = [button["text"] for button in self._buttons(menu)][:-1]

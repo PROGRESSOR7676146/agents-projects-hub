@@ -8,26 +8,36 @@ and nothing blocks a launch.
 
 from __future__ import annotations
 
-import re
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Protocol, TypeVar
 
+from .diagnostic_log import survived
+
 # Provider refusals that name the model itself, not a limit, an outage or the
-# account's access in general. Only adapter-tested codes belong here.
+# account's access in general. Only the Claude adapter emits these codes, and
+# the Hub starts Claude without a fallback model, so the refusal belongs to
+# the requested model. Only adapter-tested codes belong here.
 MODEL_REFUSAL_CODES = frozenset({"claude_model_not_found", "claude_model_unavailable"})
 # A real outcome ranks its model for this long; after that the model is
 # unverified again. Entitlements change without any version change.
 EVIDENCE_WINDOW = timedelta(days=7)
 REFUSED_MARK = "⚠️ "
-_REASON_LIMIT = 200
-_REASON_PREFIX = re.compile(r"^API Error:[^·]*·\s*")
-_REASON_RESET = re.compile(r"\s*\(reset after [^)]*\)\s*$")
-# Text that may carry an account, organisation, request or credential value.
-_REASON_UNSAFE = re.compile(r"@|https?:|\d{6,}|[0-9a-fA-F]{16,}|[A-Za-z0-9_-]{32,}")
-_REASON_ALLOWED = re.compile(r"[A-Za-z0-9 .,:;'\"()_\-/]+")
+# Exact provider sentences that carry no account, organisation, request or
+# credential value. Only these are quoted or stored; any other text is not.
+PROVIDER_SENTENCES = ("Usage credits are required for this model.",)
+
+_OUTCOME_QUERY = """
+    SELECT j.model, j.status, j.error_code, j.error_detail, j.updated_at,
+           r.actual_model, r.created_at
+    FROM provider_jobs AS j
+    LEFT JOIN provider_job_results AS r ON r.job_id = j.job_id
+    WHERE j.agent_id = ? AND j.updated_at >= ?
+      AND (j.status IN ('completed', 'result_ready')
+           OR (j.status = 'failed' AND j.error_code IN ({codes})))
+""".format(codes=", ".join(f"'{code}'" for code in sorted(MODEL_REFUSAL_CODES)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,24 +50,15 @@ class ModelOutcome:
 
 
 def provider_reason(text: object) -> str | None:
-    """The provider's own refusal sentence, or nothing when it is not safe to show.
+    """The provider's own vetted refusal sentence found in `text`, or nothing.
 
-    Claude CLI writes `API Error: Request rejected (429) · <provider text> (reset
-    after 1s)`. Only the provider text is kept, and only when it is short,
-    printable plain text without anything that looks like an identifier.
-    The Hub never substitutes a guessed reason.
+    The Hub quotes only an exact sentence from `PROVIDER_SENTENCES`, never
+    other provider text, and never substitutes a guessed reason.
     """
     if not isinstance(text, str):
         return None
-    value = _REASON_RESET.sub("", _REASON_PREFIX.sub("", text.strip())).strip()
-    if (
-        not value
-        or len(value) > _REASON_LIMIT
-        or _REASON_ALLOWED.fullmatch(value) is None
-        or _REASON_UNSAFE.search(value) is not None
-    ):
-        return None
-    return value
+    folded = text.casefold()
+    return next((known for known in PROVIDER_SENTENCES if known.casefold() in folded), None)
 
 
 def latest_outcomes(
@@ -65,17 +66,20 @@ def latest_outcomes(
 ) -> dict[str, ModelOutcome]:
     """Fold `(model, status, error_code, error_detail, at, actual_model)` rows.
 
-    A completed turn counts only when the provider reported the requested model;
-    a refusal counts only for a model-specific code. Anything else, such as a
-    limit, an outage, a timeout or an uncertain end, proves nothing and leaves
-    the earlier outcome in place. The newest definite outcome wins.
+    `at` is when the provider answered: the result's time for a success, the
+    terminal failure's time for a refusal. A completed turn counts only when
+    the recorded model is the requested one; a refusal counts only for a
+    model-specific code. Anything else, such as a limit, an outage, a timeout,
+    a stop or an uncertain end, proves nothing and leaves the earlier outcome
+    in place. The newest definite outcome wins.
     """
     outcomes: dict[str, ModelOutcome] = {}
     for model, status, error_code, error_detail, at, actual_model in rows:
         if status in {"completed", "result_ready"} and actual_model == model:
             outcome = ModelOutcome("working", at)
         elif status == "failed" and error_code in MODEL_REFUSAL_CODES:
-            outcome = ModelOutcome("refused", at, provider_reason(error_detail))
+            stored = error_detail if error_detail in PROVIDER_SENTENCES else None
+            outcome = ModelOutcome("refused", at, stored)
         else:
             continue
         previous = outcomes.get(model)
@@ -84,31 +88,39 @@ def latest_outcomes(
     return outcomes
 
 
+def _utc(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
+
+
 def read_model_outcomes(
     connection: sqlite3.Connection, agent_id: str, *, now: datetime | None = None
 ) -> dict[str, ModelOutcome]:
-    """Fold the agent's job rows of the evidence window; a read, no request."""
+    """Fold the agent's job rows of the evidence window; a read, no request.
+
+    The evidence is optional: a database error leaves the menu unranked.
+    """
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    rows = connection.execute(
-        """SELECT j.model, j.status, j.error_code, j.error_detail, j.updated_at,
-                  r.actual_model
-           FROM provider_jobs AS j
-           LEFT JOIN provider_job_results AS r ON r.job_id = j.job_id
-           WHERE j.agent_id = ? AND j.updated_at >= ?
-             AND j.status IN ('completed', 'result_ready', 'failed')
-           ORDER BY j.updated_at, j.rowid""",
-        (agent_id, (current - EVIDENCE_WINDOW).isoformat()),
-    ).fetchall()
+    cutoff = current - EVIDENCE_WINDOW
+    try:
+        # A row's last update is never earlier than its outcome, so this
+        # bound only narrows the read; the outcome time is checked below.
+        rows = connection.execute(_OUTCOME_QUERY, (agent_id, cutoff.isoformat())).fetchall()
+    except sqlite3.Error as exc:
+        survived("model_evidence.read", exc)
+        return {}
     folded: list[tuple[str, str, str | None, str | None, datetime, str | None]] = []
-    for model, status, error_code, error_detail, updated_at, actual_model in rows:
-        try:
-            at = datetime.fromisoformat(updated_at)
-        except (TypeError, ValueError):
-            continue
-        if at.tzinfo is None:
+    for model, status, error_code, error_detail, updated_at, actual_model, result_at in rows:
+        at = _utc(result_at if status != "failed" else updated_at)
+        if at is None or at < cutoff:
             continue
         folded.append((model, status, error_code, error_detail, at, actual_model))
-    return latest_outcomes(folded)
+    return latest_outcomes(sorted(folded, key=lambda row: row[4]))
 
 
 class _MenuModel(Protocol):
@@ -141,9 +153,7 @@ def rank_models(
     return tuple(model for _, model in sorted(enumerate(models), key=tier))
 
 
-def refused_note(
-    models: Sequence[tuple[str, str]], outcomes: dict[str, ModelOutcome], *, limit: int = 3
-) -> str:
+def refused_note(models: Sequence[tuple[str, str]], outcomes: dict[str, ModelOutcome]) -> str:
     """Menu lines for refused models on this page: when, and the provider's words."""
     lines: list[str] = []
     for model_id, label in models:
@@ -152,8 +162,6 @@ def refused_note(
             continue
         reason = f": {outcome.reason}" if outcome.reason else ""
         lines.append(f"{REFUSED_MARK}{label} — provider refused on {outcome.at:%Y-%m-%d}{reason}")
-        if len(lines) == limit:
-            break
     return "\n".join(lines)
 
 
