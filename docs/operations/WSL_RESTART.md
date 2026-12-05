@@ -1,0 +1,38 @@
+# Pausing Hub for a WSL restart
+
+Decision: [ADR 0125](../decisions/0125-wsl-restart-pause.md). The caller is
+the installation's scheduler or archive owner, usually a Windows client. No
+step needs the owner.
+
+Run every verb with the installed runtime's Python and the release tool's
+installation file, for example:
+
+```bash
+RUNTIME=/home/example/.local/share/agents-projects-hub-runtime/releases/REVISION/venv
+"$RUNTIME/bin/agents-projects-hub-wsl-pause" check \
+  --installation /home/example/.config/agents-projects-hub/hub-deploy.json
+```
+
+| Verb | Effect | Exit codes |
+| --- | --- | --- |
+| `check` | reads only | 0 a drain would start now, 2 busy, paused or a unit inactive |
+| `drain [--wait-seconds 1800] [--resume-after-seconds 5400]` | waits for quiet, stops Hub | 0 stopped, 2 refused and Hub running, 3 partly stopped |
+| `resume` | starts Hub units again (idempotent) | 0 running, 3 a unit did not start |
+| `verify` | after the restart, waits up to 15 minutes for Hub to come up | 0 verified, 1 a problem is listed |
+
+Sequence:
+
+1. Optionally `check` a few minutes before the slot.
+2. `drain`. On exit 2, cancel the restart: Hub is running as before. On exit
+   3, do not restart and report to the Hub topic.
+3. On exit 0, run `wsl --shutdown`, do the host work, start WSL.
+4. `verify`. Hub units start at boot by themselves. On exit 1, report
+   `verify.json` to the Hub topic. Do not restart or repeat anything.
+5. If the restart is cancelled after a successful drain, run `resume`. If
+   nobody does, the transient resume timer starts Hub after
+   `--resume-after-seconds`.
+
+The receipt and the verification result are written as `wsl-pause/receipt.json`
+and `wsl-pause/verify.json` under the installation's `ops_dir`. Do not run
+`drain` from a Hub-hosted turn: that turn keeps Hub busy, so the drain can
+only time out.

@@ -18,6 +18,8 @@ Operational truth is split by purpose:
   [`RECOVERY_CAPSULES.md`](RECOVERY_CAPSULES.md).
 - Off-machine WSL backup and isolated cold-restore drill plan:
   [`WSL_OFF_MACHINE_RECOVERY.md`](WSL_OFF_MACHINE_RECOVERY.md).
+- Pausing Hub for a WSL restart (drain, resume, verify):
+  [`WSL_RESTART.md`](WSL_RESTART.md).
 - Threat response and fail-closed behavior:
   [`SECURITY.ru.md`](../SECURITY.ru.md) and [`SECURITY.md`](../../SECURITY.md).
 - Planned post-baseline sequence: [`ROADMAP.ru.md`](../ROADMAP.ru.md).
