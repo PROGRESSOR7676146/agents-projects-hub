@@ -5,10 +5,13 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.44] - 2026-12-05
+
 - Model menus show one model per full-width button, so long names that differ only at the end
   (Lite, Preview, Tiered) are no longer cut off; back, refresh and forward share one row.
   Labels write versions with a dot ("Claude Opus 5.5", not "Claude Opus 5 5") and Claude names
-  always put the family first ("Claude Opus 4.6", not "Claude 4.6 Opus").
+  always put the family first ("Claude Opus 4.6", not "Claude 4.6 Opus"); two models whose
+  labels would read the same show their exact IDs.
 
 ## [0.11.43] - 2026-12-04
 
