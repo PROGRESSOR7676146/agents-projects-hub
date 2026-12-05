@@ -8,6 +8,7 @@ from typing import cast
 from .claude_usage_state import ClaudeUsageStatus
 from .codex_appserver import LimitWindow, RateLimits
 from .hub_config import HubConfig
+from .model_evidence import menu_mark, rank_models, refused_note
 from .model_selection import ModelSelectionError
 from .provider_catalog_cache import CatalogSnapshot
 from .provider_limits import ProviderLimit, decode_provider_limit
@@ -377,14 +378,18 @@ class ControllerCommandOrchestrator:
     ) -> HtmlCommandDecision:
         self._require_catalog(agent_id, catalog)
         active = self.state.active_session(topic.topic_id)
+        agent = self.config.require_agent(agent_id)
         page_count = max(
             1,
             (len(catalog.models) + self.MODEL_PAGE_SIZE - 1) // self.MODEL_PAGE_SIZE,
         )
         if page < 0 or page >= page_count:
             raise ModelSelectionError("model catalog page is unavailable")
+        outcomes = self.state.model_outcomes(agent_id)
+        current = [active.model] if active and active.agent_id == agent_id else []
+        ranked = rank_models(catalog.models, outcomes, [*current, agent.default_model])
         start = page * self.MODEL_PAGE_SIZE
-        models = catalog.models[start : start + self.MODEL_PAGE_SIZE]
+        models = ranked[start : start + self.MODEL_PAGE_SIZE]
         values = []
         for model in models:
             marker = (
@@ -392,12 +397,7 @@ class ControllerCommandOrchestrator:
                 if active and active.agent_id == agent_id and active.model == model.model_id
                 else ""
             )
-            is_highlighted = (
-                model.is_new
-                and "🆕" not in model.label
-                and not model.label.lower().endswith("(new)")
-            )
-            new_prefix = "🆕 " if is_highlighted else ""
+            new_prefix = menu_mark(model, outcomes)
             values.append(
                 (f"{marker}{new_prefix}{model.label}", f"choose:{agent_id}:{model.callback_key}")
             )
@@ -422,9 +422,11 @@ class ControllerCommandOrchestrator:
                 ],
             )
         )
-        agent = self.config.require_agent(agent_id)
         cached = " · cached" if catalog.last_failure_at is not None else ""
         description = f"{agent.display_name}: choose model · {page + 1}/{page_count}{cached}"
+        refused = refused_note([(model.model_id, model.label) for model in models], outcomes)
+        if refused:
+            description += "\n" + refused
         if agent.runtime == "claude":
             description += "\nConfigured choices; availability unverified."
             if (

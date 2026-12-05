@@ -40,6 +40,7 @@ from .incoming_materials import (
     IncomingMaterialRecord,
 )
 from .migrations import LATEST_SCHEMA_VERSION, migrate_connection, migrate_database
+from .model_evidence import ModelOutcome, read_model_outcomes
 from .outcome_assessment_state import OutcomeAssessmentDisposition, record_assessment
 from .provider_queue_capacity import QueueCapacityConfig
 from .queue_visibility import QueueVisibilityState
@@ -461,6 +462,12 @@ class HubState(HubStateFacade):
 
     def list_runtime_health(self) -> tuple[RuntimeHealthRecord, ...]:
         return self._runtime_health_state.list_runtime_health()
+
+    def model_outcomes(
+        self, agent_id: str, *, now: datetime | None = None
+    ) -> dict[str, ModelOutcome]:
+        """Latest definite real-turn outcome per model (ADR 0124); read-only."""
+        return read_model_outcomes(self._connection, agent_id, now=now)
 
     def runtime_health_status(
         self,

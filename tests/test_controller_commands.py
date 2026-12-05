@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
@@ -275,6 +275,113 @@ class ControllerCommandTests(unittest.TestCase):
         current = self.state.active_session(self.topic.topic_id)
         assert current is not None
         self.assertEqual(current.session_id, active.session_id)
+
+    def _job_outcome(
+        self,
+        session_id: str,
+        model: str,
+        status: str,
+        *,
+        at: datetime,
+        error_code: str | None = None,
+        error_detail: str | None = None,
+        actual_model: str | None = None,
+    ) -> None:
+        self._job_count = getattr(self, "_job_count", 0) + 1
+        job_id = f"job-{self._job_count}"
+        connection = self.state._connection
+        with connection:
+            connection.execute(
+                """INSERT INTO provider_jobs (
+                       job_id, idempotency_key, chat_id, message_id, topic_id, topic_sequence,
+                       agent_id, session_id, session_generation, model, effort, payload_text,
+                       status, error_class, error_code, error_detail, created_at, updated_at)
+                   VALUES (?, ?, -1001234567890, ?, ?, ?, 'codex', ?, 1, ?, 'high', 'example',
+                           ?, ?, ?, ?, ?, ?)""",
+                (
+                    job_id,
+                    job_id,
+                    self._job_count,
+                    self.topic.topic_id,
+                    self._job_count,
+                    session_id,
+                    model,
+                    status,
+                    "provider_terminal" if error_code else None,
+                    error_code,
+                    error_detail,
+                    at.isoformat(),
+                    at.isoformat(),
+                ),
+            )
+            if actual_model is not None:
+                connection.execute(
+                    """INSERT INTO provider_job_results
+                           (result_id, job_id, visible_response, actual_model, created_at)
+                       VALUES (?, ?, 'example answer', ?, ?)""",
+                    (f"result-{job_id}", job_id, actual_model, at.isoformat()),
+                )
+
+    def test_model_menu_ranks_by_recent_real_turns_without_hiding(self) -> None:
+        session = self.state.activate_agent(self.topic.topic_id, "codex", "gpt-next", "high")
+        now = datetime.now(timezone.utc)
+        catalog = replace(
+            self._catalog(),
+            models=tuple(
+                CachedProviderModel(model_id, label, ("high",), f"key-{model_id}")
+                for model_id, label in (
+                    ("gpt-refused", "GPT Refused"),
+                    ("gpt-unknown", "GPT Unknown"),
+                    ("gpt-working", "GPT Working"),
+                    ("gpt-old", "GPT Old"),
+                    ("gpt-example", "GPT Example"),
+                    ("gpt-next", "GPT Next"),
+                )
+            ),
+        )
+        self._job_outcome(
+            session.session_id,
+            "gpt-refused",
+            "failed",
+            at=now - timedelta(hours=1),
+            error_code="claude_model_unavailable",
+            error_detail="Usage credits are required for this model.",
+        )
+        self._job_outcome(
+            session.session_id, "gpt-working", "completed", at=now, actual_model="gpt-working"
+        )
+        # Outside the evidence window: the model is unverified again.
+        self._job_outcome(
+            session.session_id,
+            "gpt-old",
+            "failed",
+            at=now - timedelta(days=8),
+            error_code="claude_model_unavailable",
+        )
+        menu = self.orchestrator.model_menu(self.topic, "codex", catalog)
+        labels = [button["text"] for button in self._buttons(menu)][:-1]
+        # Current choice, then the default, working, unverified, and refused last.
+        self.assertEqual(
+            labels,
+            [
+                "✓ GPT Next",
+                "GPT Example",
+                "GPT Working",
+                "GPT Unknown",
+                "GPT Old",
+                "⚠️ GPT Refused",
+            ],
+        )
+        self.assertIn(
+            "GPT Refused — provider refused on "
+            f"{(now - timedelta(hours=1)):%Y-%m-%d}: "
+            "Usage credits are required for this model.",
+            menu.html,
+        )
+        # Ranking never removes a choice from the snapshot that selection validates.
+        self.orchestrator.apply_model_selection(
+            self.topic, "codex", "key-gpt-refused", "high", catalog
+        )
 
     def test_model_buttons_take_a_full_row_each(self) -> None:
         # Long names differ at the end ("... Lite Preview"); two per row cut them off.

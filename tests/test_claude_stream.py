@@ -598,12 +598,15 @@ class ClaudeStreamTests(unittest.TestCase):
                                 subtype=subtype,
                                 is_error=True,
                                 errors=["private terminal diagnostic"],
-                                result="private raw result",
+                                # A model refusal may quote a vetted provider sentence
+                                # (ADR 0124); text carrying an identifier never passes.
+                                result="private raw result for org 12345678",
                             ),
                         ),
                         expected_session_id=SESSION,
                     )
                 message = raised.exception.public_message
+                self.assertIsNone(raised.exception.provider_reason)
                 self.assertIn(reason, message)
                 self.assertIn(action, message)
                 self.assertIn("Итогового ответа нет", message)
