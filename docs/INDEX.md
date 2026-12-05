@@ -56,6 +56,7 @@ live acceptance.
 - [Recovery plane](RECOVERY_PLANE.ru.md)
 - [Reciprocal recovery capsules](operations/RECOVERY_CAPSULES.md)
 - [Off-machine WSL recovery plan](operations/WSL_OFF_MACHINE_RECOVERY.md)
+- [Pausing Hub for a WSL restart](operations/WSL_RESTART.md)
 - [Risk register](risks/RISK_REGISTER.md)
 - [Quality and stability review](operations/QUALITY_AND_STABILITY_REVIEW.md)
 - [Reliability implementation plan](operations/RELIABILITY_PLAN.md)
