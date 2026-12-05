@@ -1,30 +1,36 @@
 """Pause Hub for a host (WSL) restart and verify it afterwards; model-free.
 
-``drain`` waits until Hub is quiet, arms an automatic resume, then stops the
-monitor timer and every ``restart_order`` unit in reverse order (controller,
-that is Telegram intake, first). Before each stop it waits again until work
-admitted earlier has finished. If Hub does not become quiet in time it starts
-everything it stopped and refuses. ``resume`` starts the units again and is
-idempotent. ``check`` only reads whether a drain would start now. ``verify`` checks the restarted host against the drain receipt.
+``check`` only reads whether a drain would start now. ``drain`` takes the
+release lock, waits until Hub is quiet, arms an automatic resume bound to a
+new pause ID, then stops the monitor timer and every ``restart_order`` unit in
+reverse order (controller, that is Telegram intake, first). Before each stop it
+waits until work admitted earlier has finished, and after the last stop it
+checks that nothing was interrupted. On any failure it starts Hub again and
+refuses. ``resume`` starts Hub again and is idempotent. ``verify`` checks the
+restarted host against the pause receipt.
 
 Nothing survives the host restart except the receipt: enabled units start at
 boot, and the automatic resume (a transient timer) only covers a pause that is
-never followed by a restart. Exit codes: 0 done, 1 verification failed or
-error, 2 refused with Hub running as before, 3 Hub left partly stopped.
+never followed by a restart. The caller must shut the host down before the
+receipt's ``shutdown_before``. Exit codes: 0 done, 1 verification failed or
+error, 2 refused with Hub running, 3 Hub may be left partly stopped.
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
-from contextlib import closing
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -35,7 +41,7 @@ from hermes_codex_router.nightly_maintenance import NightlyMaintenance
 
 GATEWAY = "hermes-gateway.service"
 SENDER = "agents-projects-hub-sender.service"
-RESUME_UNIT = "agents-projects-hub-wsl-resume"
+RESUME_UNIT = "agents-projects-hub-wsl-resume-"
 # Same work, writers and sends as the pre-window quiescence gate.
 BUSY_QUERIES = (
     "SELECT 1 FROM provider_jobs WHERE status NOT IN "
@@ -44,9 +50,10 @@ BUSY_QUERIES = (
     "AND writer_mode!='telegram' LIMIT 1",
     "SELECT 1 FROM telegram_outbox WHERE status='sending' LIMIT 1",
 )
-# An answer due soon defers the pause for at most DUE_GRACE seconds: the sender
+# An answer due soon defers a stop for at most DUE_GRACE seconds: the sender
 # may hold it behind an earlier answer of its topic. It stays queued over the
-# restart and is sent afterwards.
+# restart and is sent afterwards. Answers due later cannot be claimed while
+# the sender is being stopped.
 DUE_QUERY = (
     "SELECT 1 FROM telegram_outbox WHERE status='pending' "
     "AND attempt_count < 20 AND available_at <= ? LIMIT 1"
@@ -55,11 +62,24 @@ DUE_HORIZON = 120
 DUE_GRACE = 120
 SETTLE = 10
 POLL = 2
+UNIT_SETTLE = 60
+# The caller needs this much time between a successful drain and the automatic
+# resume to shut the host down; shutdown_before keeps SHUTDOWN_MARGIN in hand.
+MIN_HANDOFF = 900
+SHUTDOWN_MARGIN = 300
+COUNTERS = (
+    "queued_work",
+    "pending_delivery",
+    "unknown_delivery",
+    "unknown_progress_delivery",
+    "unresolved_uncertain_execution",
+    "stalled_provider_work",
+)
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PARTIAL = 0, 1, 2, 3
 
 
 class Refused(RuntimeError):
-    """Hub did not become quiet; nothing is left stopped."""
+    """The pause cannot proceed."""
 
 
 def need(ok: object, message: str) -> None:
@@ -79,22 +99,17 @@ class Host:
 
     def identity(self, unit: str) -> dict[str, str]:
         out = self.run(
-            "systemctl",
-            "--user",
-            "show",
-            "-p",
-            "ActiveState",
-            "-p",
-            "MainPID",
-            "-p",
-            "Environment",
-            "--",
-            unit,
-        ).stdout
+            "systemctl", "--user", "show", "-p", "ActiveState", "-p", "MainPID",
+            "-p", "Job", "-p", "Environment", "--", unit,
+        ).stdout  # fmt: skip
         return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
 
     def state(self, unit: str) -> str:
         return self.identity(unit)["ActiveState"]
+
+    def settled_stopped(self, unit: str) -> bool:
+        props = self.identity(unit)
+        return props["ActiveState"] in ("inactive", "failed") and not props.get("Job")
 
     def stop(self, unit: str) -> None:
         self.run("systemctl", "--user", "stop", "--", unit)
@@ -102,37 +117,20 @@ class Host:
     def start(self, unit: str) -> None:
         self.run("systemctl", "--user", "start", "--", unit)
 
-    def arm_resume(self, seconds: int, argv: list[str]) -> None:
-        self.disarm_resume()
+    def arm_resume(self, name: str, seconds: int, argv: list[str]) -> None:
         self.run(
-            "systemd-run",
-            "--user",
-            "--collect",
-            f"--unit={RESUME_UNIT}",
-            f"--on-active={seconds}",
-            "--timer-property=AccuracySec=1s",
-            "--",
-            *argv,
-        )
+            "systemd-run", "--user", "--collect", f"--unit={name}", f"--on-active={seconds}",
+            "--timer-property=AccuracySec=1s", "--", *argv,
+        )  # fmt: skip
 
-    def disarm_resume(self) -> None:
-        for suffix in (".timer", ".service"):
-            self.run("systemctl", "--user", "stop", "--", RESUME_UNIT + suffix, check=False)
-            self.run("systemctl", "--user", "reset-failed", "--", RESUME_UNIT + suffix, check=False)
-
-    def resume_armed(self) -> bool:
-        return self.state(RESUME_UNIT + ".timer") in ("active", "activating")
+    def disarm_resume(self, name: str) -> None:
+        self.run("systemctl", "--user", "stop", "--", name + ".timer", check=False)
 
     def upgrade_running(self) -> bool:
         out = self.run(
-            "systemctl",
-            "--user",
-            "list-units",
-            "--no-legend",
-            "--plain",
-            "--state=active,activating",
-            "hub-upgrade-*",
-        ).stdout
+            "systemctl", "--user", "list-units", "--no-legend", "--plain",
+            "--state=active,activating", "hub-upgrade-*",
+        ).stdout  # fmt: skip
         return bool(out.strip())
 
     def status(self) -> dict[str, Any]:
@@ -144,6 +142,9 @@ class Host:
 
     def now(self) -> float:
         return time.monotonic()
+
+    def wall(self) -> float:
+        return time.time()
 
     def sleep(self, seconds: float) -> None:
         time.sleep(seconds)
@@ -164,8 +165,27 @@ class Host:
         need(home, "Gateway home unknown")
         deploy = type("Deploy", (), {"need": staticmethod(need)})
         NightlyMaintenance(
-            deploy, self.run, self.sleep, gateway_home=Path(home), manager=self
+            deploy, self.run, self.sleep, gateway_home=Path(str(home)), manager=self
         )._gateway_idle()
+
+
+@contextmanager
+def flock(path: Path, *, wait: float = 0) -> Iterator[None]:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise Refused(f"{path.name} is held by another operation") from None
+                time.sleep(1)
+        yield
+    finally:
+        os.close(fd)
 
 
 def activity(host: Host, state_db: str) -> str | None:
@@ -182,14 +202,9 @@ def activity(host: Host, state_db: str) -> str | None:
 
 
 def wait_quiet(
-    host: Host,
-    state_db: str,
-    deadline: float,
-    *,
-    gateway: bool,
-    settle: float = SETTLE,
+    host: Host, state_db: str, deadline: float, *, gateway: bool, settle: float = SETTLE,
     due_blocks: bool = True,
-) -> bool:
+) -> bool:  # fmt: skip
     idle_since = due_since = None
     while host.now() < deadline:
         try:
@@ -219,13 +234,28 @@ def wait_quiet(
     return False
 
 
+def hub_units(installation: dict[str, Any]) -> list[str]:
+    return [*installation["restart_order"], installation["monitor_timer"]]
+
+
 def stop_order(installation: dict[str, Any]) -> list[str]:
     return [installation["monitor_timer"], *reversed(installation["restart_order"])]
 
 
-def write_receipt(path: Path, value: dict[str, Any]) -> None:
+def pause_dir(installation: dict[str, Any]) -> Path:
+    return Path(installation["ops_dir"]) / "wsl-pause"
+
+
+def read_receipt(path: Path) -> dict[str, Any]:
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def write_json(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".receipt-")
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     with os.fdopen(fd, "w") as handle:
         json.dump(value, handle, indent=2, sort_keys=True)
         handle.write("\n")
@@ -237,183 +267,211 @@ def write_receipt(path: Path, value: dict[str, Any]) -> None:
 def counters(status: dict[str, Any]) -> dict[str, Any]:
     reliability = status["reliability"]
     revision = status["runtime_health"]["deployment_revision"]
-    return {
-        "git_sha": revision.get("git_sha"),
-        "revision_status": revision.get("status"),
-        **{
-            key: reliability.get(key)
-            for key in (
-                "queued_work",
-                "pending_delivery",
-                "unknown_delivery",
-                "unknown_progress_delivery",
-                "unresolved_uncertain_execution",
-                "stalled_provider_work",
-            )
-        },
-    }
+    result = {"git_sha": revision.get("git_sha"), "revision_status": revision.get("status")}
+    for key in COUNTERS:
+        result[key] = reliability[key]
+        need(type(result[key]) is int, f"counter {key} missing")
+    need(isinstance(result["git_sha"], str) and len(result["git_sha"]) == 40, "revision missing")
+    return result
 
 
-def resume(host: Host, installation: dict[str, Any], *, from_timer: bool = False) -> int:
-    failed = []
-    for unit in [*installation["restart_order"], installation["monitor_timer"]]:
+def start_all(host: Host, installation: dict[str, Any]) -> list[str]:
+    """Start every Hub unit (idempotent); return those not confirmed active."""
+    for unit in hub_units(installation):
         try:
-            if host.state(unit) != "active":
-                host.start(unit)
-            if host.state(unit) != "active":
+            host.start(unit)  # Replaces a stop job a timed-out stop may have left queued.
+        except (OSError, subprocess.SubprocessError):
+            pass
+    deadline = host.now() + UNIT_SETTLE
+    while True:
+        failed = []
+        for unit in hub_units(installation):
+            try:
+                if host.state(unit) != "active":
+                    failed.append(unit)
+            except (OSError, subprocess.SubprocessError, KeyError):
                 failed.append(unit)
-        except (OSError, subprocess.SubprocessError, KeyError):
-            failed.append(unit)
-    if not failed and not from_timer:  # The timer's own run must not stop itself.
-        host.disarm_resume()
-    print(json.dumps({"outcome": "RESUMED" if not failed else "RESUME_FAILED", "failed": failed}))
-    return EXIT_OK if not failed else EXIT_PARTIAL
+        if not failed or host.now() >= deadline:
+            return failed
+        host.sleep(POLL)
+
+
+def wait_stopped(host: Host, unit: str) -> bool:
+    deadline = host.now() + UNIT_SETTLE
+    while not host.settled_stopped(unit):
+        if host.now() >= deadline:
+            return False
+        host.sleep(POLL)
+    return True
+
+
+def preflight(host: Host, installation: dict[str, Any]) -> None:
+    receipt = read_receipt(pause_dir(installation) / "receipt.json")
+    need(receipt.get("outcome") != "STOPPED", "a pause is already in progress")
+    need(not host.upgrade_running(), "a Hub upgrade is running")
+    need(
+        all(host.state(unit) == "active" for unit in hub_units(installation)),
+        "a Hub unit is not active",
+    )
 
 
 def drain(
-    host: Host,
-    installation: dict[str, Any],
-    receipt: Path,
-    *,
-    wait_seconds: int,
-    resume_after: int,
+    host: Host, installation: dict[str, Any], *, wait_seconds: int, resume_after: int,
     resume_argv: list[str],
-) -> int:
-    order = stop_order(installation)
+) -> int:  # fmt: skip
+    directory = pause_dir(installation)
     state_db = installation["state_db"]
-    started = datetime.now(timezone.utc).isoformat()
-    try:
-        need(not host.resume_armed(), "a pause is already in progress")
-        need(not host.upgrade_running(), "a Hub upgrade is running")
-        need(all(host.state(unit) == "active" for unit in order), "a Hub unit is not active")
-    except (OSError, subprocess.SubprocessError, KeyError) as exc:
-        raise Refused(f"preflight unreadable: {type(exc).__name__}") from exc
-    deadline = host.now() + wait_seconds
-    if not wait_quiet(host, state_db, deadline, gateway=True):
-        raise Refused("Hub did not become quiet before the deadline")
-    try:
-        before = counters(host.status())
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-        raise Refused(f"status unreadable: {type(exc).__name__}") from exc
-    host.arm_resume(resume_after, resume_argv)
-    stopped: list[str] = []
-    try:
-        for unit in order:
-            gateway = unit == GATEWAY
-            if unit != installation["monitor_timer"]:
-                need(
-                    host.state(installation["monitor_service"]) != "active"
-                    or wait_monitor(host, installation, deadline),
-                    "monitor still running",
-                )
-                # Intake is closed from the controller on: work admitted earlier
-                # only has to finish; answers due soon must leave before the sender stops.
-                need(
-                    wait_quiet(
-                        host,
-                        state_db,
-                        deadline,
-                        gateway=gateway,
-                        settle=0,
-                        due_blocks=unit == SENDER,
-                    ),
-                    f"work did not finish before stopping {unit}",
-                )
-            host.stop(unit)
-            stopped.append(unit)
-            need(host.state(unit) in ("inactive", "failed"), f"{unit} did not stop")
-    except Exception as exc:  # Whatever happened, put back what was stopped.
-        restored = resume(host, installation) == EXIT_OK
-        write_receipt(
-            receipt,
-            {
-                "outcome": "REFUSED" if restored else "PARTIAL",
-                "reason": str(exc),
-                "started_at": started,
-                "stopped_then_restarted": stopped,
-            },
-        )
-        return EXIT_REFUSED if restored else EXIT_PARTIAL
-    write_receipt(
-        receipt,
-        {
-            "outcome": "STOPPED",
-            "started_at": started,
-            "stopped_at": datetime.now(timezone.utc).isoformat(),
-            "boot_id": host.boot_id(),
-            "units": order,
-            "before": before,
-            "resume_after_seconds": resume_after,
-        },
-    )
+    with flock(directory / "lock"), flock(Path(installation["ops_dir"]) / "deploy.lock"):
+        try:
+            preflight(host, installation)
+            deadline = host.now() + wait_seconds
+            need(
+                wait_quiet(host, state_db, deadline, gateway=True),
+                "Hub did not become quiet in time",
+            )
+            before = counters(host.status())
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+            raise Refused(f"preflight unreadable: {type(exc).__name__}") from exc
+        pause_id = uuid.uuid4().hex[:12]
+        timer = RESUME_UNIT + pause_id
+        armed_at = host.wall()
+        host.arm_resume(timer, resume_after, [*resume_argv, "--pause-id", pause_id])
+        stopped: list[str] = []
+        try:
+            for unit in stop_order(installation):
+                if unit != installation["monitor_timer"]:
+                    need(
+                        wait_stopped(host, installation["monitor_service"]), "monitor still running"
+                    )
+                    # Intake is closed from the controller on: work admitted earlier
+                    # only has to finish; due answers must leave before the sender stops.
+                    need(
+                        wait_quiet(host, state_db, deadline, gateway=unit == GATEWAY, settle=0,
+                                   due_blocks=unit == SENDER),
+                        f"work did not finish before stopping {unit}",
+                    )  # fmt: skip
+                stopped.append(unit)
+                host.stop(unit)
+                need(wait_stopped(host, unit), f"{unit} did not stop")
+            need(activity(host, state_db) != "busy", "work was interrupted by the stop")
+            resume_at = armed_at + resume_after
+            need(resume_at - host.wall() >= MIN_HANDOFF, "too little time left before auto-resume")
+            receipt = {
+                "outcome": "STOPPED", "pause_id": pause_id, "resume_unit": timer,
+                "stopped_at": datetime.now(timezone.utc).isoformat(), "boot_id": host.boot_id(),
+                "units": stop_order(installation), "before": before,
+                "resume_at": datetime.fromtimestamp(resume_at, timezone.utc).isoformat(),
+                "shutdown_before": datetime.fromtimestamp(resume_at - SHUTDOWN_MARGIN, timezone.utc).isoformat(),
+            }  # fmt: skip
+            write_json(directory / "receipt.json", receipt)
+        except BaseException as exc:  # Whatever happened, put Hub back.
+            failed = start_all(host, installation)
+            if not failed:
+                host.disarm_resume(timer)
+            result = {
+                "outcome": "REFUSED" if not failed else "PARTIAL", "reason": str(exc)[:300],
+                "pause_id": pause_id, "stopped_then_restarted": stopped, "not_active": failed,
+            }  # fmt: skip
+            try:
+                write_json(directory / "drain-refused.json", result)
+            finally:
+                print(json.dumps(result, sort_keys=True))
+            return EXIT_REFUSED if not failed else EXIT_PARTIAL
+    print(json.dumps(receipt, sort_keys=True))
     return EXIT_OK
 
 
-def wait_monitor(host: Host, installation: dict[str, Any], deadline: float) -> bool:
-    while host.now() < deadline:
-        if host.state(installation["monitor_service"]) != "active":
-            return True
-        host.sleep(POLL)
-    return False
+def resume(
+    host: Host, installation: dict[str, Any], *, pause_id: str | None = None,
+    from_timer: bool = False,
+) -> int:  # fmt: skip
+    directory = pause_dir(installation)
+    with flock(directory / "lock", wait=900):  # A running drain finishes or restores first.
+        receipt = read_receipt(directory / "receipt.json")
+        current = receipt.get("outcome") == "STOPPED"
+        if pause_id is not None and not (current and receipt.get("pause_id") == pause_id):
+            print(json.dumps({"outcome": "NOTHING_TO_RESUME", "pause_id": pause_id}))
+            return EXIT_OK
+        failed = start_all(host, installation)
+        if not failed and current:
+            if not from_timer:  # The timer's own run must not stop itself.
+                host.disarm_resume(receipt["resume_unit"])
+            write_json(directory / "receipt.json", {**receipt, "outcome": "RESUMED"})
+    print(
+        json.dumps({"outcome": "RESUMED" if not failed else "RESUME_FAILED", "not_active": failed})
+    )
+    return EXIT_OK if not failed else EXIT_PARTIAL
 
 
-def verify(host: Host, installation: dict[str, Any], receipt: Path, wait_seconds: int) -> int:
-    data = json.loads(receipt.read_text())
-    if data.get("outcome") != "STOPPED":
-        print(json.dumps({"outcome": "NO_PAUSE", "receipt": data.get("outcome")}))
-        return EXIT_FAILED
-    deadline = host.now() + wait_seconds
-    problems: list[str] = ["not checked"]
-    while True:
-        units = [*installation["restart_order"], installation["monitor_timer"]]
-        try:
-            problems = [f"{unit} not active" for unit in units if host.state(unit) != "active"]
-            after = None if problems else counters(host.status())
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-            problems, after = [f"state unreadable: {type(exc).__name__}"], None
-        if after is not None:
-            before = data["before"]
-            if after["revision_status"] != "converged" or after["git_sha"] != before["git_sha"]:
-                problems.append("revision not converged on the paused revision")
-            for key in ("unresolved_uncertain_execution", "stalled_provider_work"):
-                if after[key]:
-                    problems.append(f"{key}={after[key]}")
-            for key in ("unknown_delivery", "unknown_progress_delivery"):
-                if (after[key] or 0) > (before[key] or 0):
-                    problems.append(f"{key} grew {before[key]}->{after[key]}")
-        if not problems or host.now() >= deadline:
-            break
-        host.sleep(5)
-    result = {
-        "outcome": "VERIFIED" if not problems else "VERIFY_FAILED",
-        "problems": problems,
-        "host_restarted": host.boot_id() != data["boot_id"],
-    }
-    write_receipt(receipt.with_name("verify.json"), result)
-    print(json.dumps(result))
+def verify(host: Host, installation: dict[str, Any], wait_seconds: int) -> int:
+    directory = pause_dir(installation)
+    with flock(directory / "lock", wait=60):
+        receipt = read_receipt(directory / "receipt.json")
+        if receipt.get("outcome") != "STOPPED":
+            print(json.dumps({"outcome": "NO_PAUSE", "receipt": receipt.get("outcome")}))
+            return EXIT_FAILED
+        deadline = host.now() + wait_seconds
+        while True:
+            problems = check_restarted(host, installation, receipt)
+            if not problems or host.now() >= deadline:
+                break
+            host.sleep(5)
+        result = {"outcome": "VERIFIED" if not problems else "VERIFY_FAILED", "problems": problems,
+                  "pause_id": receipt["pause_id"]}  # fmt: skip
+        write_json(directory / "verify.json", result)
+        if not problems:
+            write_json(directory / "receipt.json", {**receipt, "outcome": "VERIFIED"})
+    print(json.dumps(result, sort_keys=True))
     return EXIT_OK if not problems else EXIT_FAILED
+
+
+def check_restarted(host: Host, installation: dict[str, Any], receipt: dict[str, Any]) -> list[str]:
+    problems = []
+    if host.boot_id() == receipt["boot_id"]:
+        problems.append("host was not restarted since the drain")
+    if receipt["units"] != stop_order(installation):
+        problems.append("Hub unit inventory changed since the drain")
+    try:
+        problems += [
+            f"{u} not active" for u in hub_units(installation) if host.state(u) != "active"
+        ]
+        if problems:
+            return problems
+        after, before = counters(host.status()), receipt["before"]
+    except (Refused, OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        return [*problems, f"state unreadable: {type(exc).__name__}: {str(exc)[:120]}"]
+    if after["revision_status"] != "converged" or after["git_sha"] != before["git_sha"]:
+        problems.append("revision not converged on the paused revision")
+    for key in ("unresolved_uncertain_execution", "stalled_provider_work"):
+        if after[key]:
+            problems.append(f"{key}={after[key]}")
+    for key in ("unknown_delivery", "unknown_progress_delivery"):
+        if after[key] > before[key]:
+            problems.append(f"{key} grew {before[key]}->{after[key]}")
+    return problems
 
 
 def check(host: Host, installation: dict[str, Any]) -> int:
     """Read-only: would a drain start now? Stops nothing."""
-    units = [*installation["restart_order"], installation["monitor_timer"]]
-    inactive = [unit for unit in units if host.state(unit) != "active"]
+    result: dict[str, Any] = {}
     try:
+        preflight(host, installation)
         current = activity(host, installation["state_db"])
         if current != "busy" and GATEWAY in installation["restart_order"]:
             host.gateway_idle()
-    except (Refused, OSError, sqlite3.Error, ValueError, KeyError) as exc:
-        current = f"busy ({exc})"
-    result = {
-        "activity": current,
-        "inactive_units": inactive,
-        "pause_armed": host.resume_armed(),
-        "counters": counters(host.status()),
-    }
+        result["counters"] = counters(host.status())
+    except (
+        Refused,
+        OSError,
+        subprocess.SubprocessError,
+        sqlite3.Error,
+        ValueError,
+        KeyError,
+    ) as exc:
+        current = f"refused: {exc}"
+    result["activity"] = current
     print(json.dumps(result, sort_keys=True))
-    return (
-        EXIT_OK if current is None and not inactive and not result["pause_armed"] else EXIT_REFUSED
-    )
+    return EXIT_OK if current is None else EXIT_REFUSED
 
 
 def main(
@@ -424,48 +482,38 @@ def main(
     parser.add_argument("--installation", type=Path, required=True)
     parser.add_argument("--wait-seconds", type=int, default=1800)
     parser.add_argument("--resume-after-seconds", type=int, default=5400)
+    parser.add_argument("--pause-id", help=argparse.SUPPRESS)
     parser.add_argument("--from-timer", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    installation = json.loads(args.installation.read_text())
-    receipt = Path(installation["ops_dir"]) / "wsl-pause" / "receipt.json"
-    host = host_factory(installation)
-    if args.command == "check":
-        return check(host, installation)
-    if args.command == "resume":
-        return resume(host, installation, from_timer=args.from_timer)
-    if args.command == "verify":
-        return verify(host, installation, receipt, min(args.wait_seconds, 900))
-    if (
-        not 60 <= args.wait_seconds <= 3600
-        or not args.wait_seconds < args.resume_after_seconds <= 6 * 3600
+    if args.command == "drain" and not (
+        60 <= args.wait_seconds <= 3600
+        and args.wait_seconds + MIN_HANDOFF + 600 <= args.resume_after_seconds <= 6 * 3600
     ):
-        parser.error("need 60 <= wait < resume-after <= 21600 seconds")
-    resume_argv = [
-        sys.executable,
-        "-I",
-        "-B",
-        str(Path(__file__).resolve()),
-        "resume",
-        "--installation",
-        str(args.installation.resolve()),
-        "--from-timer",
-    ]
+        parser.error("need 60 <= wait <= 3600 and wait + 1500 <= resume-after <= 21600 seconds")
+    installation = json.loads(args.installation.read_text())
+    host = host_factory(installation)
     try:
-        code = drain(
-            host,
-            installation,
-            receipt,
-            wait_seconds=args.wait_seconds,
-            resume_after=args.resume_after_seconds,
-            resume_argv=resume_argv,
-        )
-    except Refused as exc:
-        write_receipt(
-            receipt, {"outcome": "REFUSED", "reason": str(exc), "stopped_then_restarted": []}
-        )
-        code = EXIT_REFUSED
-    print(receipt.read_text().strip())
-    return code
+        if args.command == "check":
+            return check(host, installation)
+        if args.command == "resume":
+            return resume(host, installation, pause_id=args.pause_id, from_timer=args.from_timer)
+        if args.command == "verify":
+            return verify(host, installation, min(args.wait_seconds, 900))
+
+        def terminated(_signum: int, _frame: object) -> None:
+            raise SystemExit("drain terminated")  # Lets drain put Hub back.
+
+        for number in (signal.SIGTERM, signal.SIGHUP):  # e.g. the caller's session ends
+            signal.signal(number, terminated)
+        resume_argv = [
+            sys.executable, "-I", "-B", str(Path(__file__).resolve()), "resume",
+            "--installation", str(args.installation.resolve()), "--from-timer",
+        ]  # fmt: skip
+        return drain(host, installation, wait_seconds=args.wait_seconds,
+                     resume_after=args.resume_after_seconds, resume_argv=resume_argv)  # fmt: skip
+    except Refused as exc:  # Raised only before any effect.
+        print(json.dumps({"outcome": "REFUSED", "reason": str(exc)}))
+        return EXIT_REFUSED
 
 
 if __name__ == "__main__":

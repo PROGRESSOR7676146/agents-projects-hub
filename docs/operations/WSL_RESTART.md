@@ -15,7 +15,7 @@ RUNTIME=/home/example/.local/share/agents-projects-hub-runtime/releases/REVISION
 
 | Verb | Effect | Exit codes |
 | --- | --- | --- |
-| `check` | reads only | 0 a drain would start now, 2 busy, paused or a unit inactive |
+| `check` | reads only | 0 a drain would start now, 2 busy, paused, upgrading or a unit inactive |
 | `drain [--wait-seconds 1800] [--resume-after-seconds 5400]` | waits for quiet, stops Hub | 0 stopped, 2 refused and Hub running, 3 partly stopped |
 | `resume` | starts Hub units again (idempotent) | 0 running, 3 a unit did not start |
 | `verify` | after the restart, waits up to 15 minutes for Hub to come up | 0 verified, 1 a problem is listed |
@@ -25,14 +25,18 @@ Sequence:
 1. Optionally `check` a few minutes before the slot.
 2. `drain`. On exit 2, cancel the restart: Hub is running as before. On exit
    3, do not restart and report to the Hub topic.
-3. On exit 0, run `wsl --shutdown`, do the host work, start WSL.
+3. On exit 0, run `wsl --shutdown` before the printed `shutdown_before`
+   (UTC), do the host work, start WSL. If that time has passed, run `resume`
+   instead and retry another day.
 4. `verify`. Hub units start at boot by themselves. On exit 1, report
    `verify.json` to the Hub topic. Do not restart or repeat anything.
 5. If the restart is cancelled after a successful drain, run `resume`. If
    nobody does, the transient resume timer starts Hub after
    `--resume-after-seconds`.
 
-The receipt and the verification result are written as `wsl-pause/receipt.json`
-and `wsl-pause/verify.json` under the installation's `ops_dir`. Do not run
+The receipt, a refused drain and the verification result are written as
+`wsl-pause/receipt.json`, `wsl-pause/drain-refused.json` and
+`wsl-pause/verify.json` under the installation's `ops_dir`. `verify` fails
+when the host was not actually restarted since the drain. Do not run
 `drain` from a Hub-hosted turn: that turn keeps Hub busy, so the drain can
 only time out.

@@ -20,18 +20,24 @@ model-free local command with four verbs, all reading the installation file
 the release tool uses (`restart_order`, monitor units, state database):
 
 - `check` only reads: activity, Gateway idleness, unit states and counters.
-- `drain` waits up to `--wait-seconds` until Hub is quiet with the same
-  predicate as the pre-window quiescence gate (provider work, non-Telegram
-  writers, sends in progress, approval waits) plus Gateway idleness; an answer
-  due within two minutes defers it for at most two minutes. It then arms a
-  transient resume timer, stops the monitor timer and the `restart_order`
-  units in reverse order (controller first), and before each stop waits for
-  work admitted earlier to finish. Every unit must report stopped. If anything
-  fails, it starts every unit it stopped and refuses (exit 2); if that restart
-  also fails it exits 3. A successful drain writes a private receipt with the
-  boot ID, the revision and the delivery and uncertainty counters.
-- `resume` starts the units again in `restart_order`; it is idempotent.
-- `verify` runs after the restart: every unit active, the revision converged on
+- `drain` holds the release tool's lock, refuses while a pause, an upgrade
+  or an inactive unit exists, and waits up to `--wait-seconds` until Hub is
+  quiet with the same predicate as the pre-window quiescence gate (provider
+  work, non-Telegram writers, sends in progress, approval waits) plus Gateway
+  idleness; an answer due within two minutes defers it for at most two
+  minutes. It then arms a transient resume timer bound to a new pause ID,
+  stops the monitor timer, waits for a running monitor to finish, and stops
+  the `restart_order` units in reverse order (controller first), waiting
+  before each stop for work admitted earlier to finish. After the last stop
+  nothing may have been interrupted and at least 15 minutes must remain
+  before the automatic resume. Any failure, including termination, starts
+  Hub again and refuses (exit 2), or exits 3 if Hub did not come back. A
+  successful drain writes a private receipt with the pause ID, boot ID,
+  revision, delivery and uncertainty counters and `shutdown_before`.
+- `resume` starts the units again in `restart_order`; it is idempotent. The
+  timer's resume acts only for its own pause.
+- `verify` runs after the restart: a new boot ID, the same unit inventory,
+  every unit active, the revision converged on
   the paused revision, no unresolved uncertain execution or stalled work, and
   no growth of unknown deliveries since the drain.
 
@@ -51,4 +57,9 @@ never followed by a restart (default 90 minutes).
 - A provider turn that needs an approval answer cannot finish once the
   controller is stopped. The drain then times out and restores Hub.
 - The external caller owns the schedule, the `wsl --shutdown` itself and the
-  disk work. Hub owns the drain, the resume and the verification.
+  disk work, and must not shut down after `shutdown_before`. Hub owns the
+  drain, the resume and the verification.
+- Between the last idle observation and a unit's stop, new work can start in
+  principle. Intake is already closed then, due answers are waited for
+  before the sender stops, and the final check restores Hub if anything was
+  interrupted. This matches the guarantee of release windows.
