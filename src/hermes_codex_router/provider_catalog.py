@@ -26,9 +26,24 @@ class ProviderModel:
     efforts: tuple[str, ...]
 
 
+def _version_part(word: str) -> bool:
+    return word.isdigit() and len(word) <= 2
+
+
 def pretty_model_name(value: str) -> str:
-    words = value.replace("_", "-").split("-")
-    return " ".join(word.upper() if word.lower() == "gpt" else word.title() for word in words)
+    """Readable label from an ID: ``claude-opus-5-5`` becomes ``Claude Opus 5.5``.
+
+    Adjacent short numbers form one dotted version; a date stays a separate word.
+    """
+    words: list[str] = []
+    previous = ""
+    for word in value.replace("_", "-").split("-"):
+        if words and _version_part(word) and _version_part(previous):
+            words[-1] += f".{word}"
+        else:
+            words.append(word.upper() if word.lower() == "gpt" else word.title())
+        previous = word
+    return " ".join(words)
 
 
 def _run_lines(argv: tuple[str, ...], run: Run) -> str:

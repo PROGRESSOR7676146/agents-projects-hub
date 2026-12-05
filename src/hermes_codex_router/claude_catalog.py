@@ -33,6 +33,8 @@ _ROUTE_DEADLINE_SECONDS = 15.0
 _FAMILIES = ("fable", "opus", "sonnet", "haiku")
 _MAX_ROUTE_BYTES = 1024 * 1024
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,127}")
+# Older route names put the version first ("Claude 4.6 Opus").
+_VERSION_FIRST_LABEL = re.compile(r"Claude ([0-9]+(?:\.[0-9]+)*) ([A-Z][a-z]+)")
 
 
 class ClaudeRouteSettings(Protocol):
@@ -184,6 +186,9 @@ def route_claude_models(
         label = display.strip() if isinstance(display, str) and display.strip() else model_id
         if len(label) > 96 or not label.isprintable():
             label = model_id
+        reordered = _VERSION_FIRST_LABEL.fullmatch(label)
+        if reordered is not None:
+            label = f"Claude {reordered[2]} {reordered[1]}"
         match = _ROUTE_MODEL.fullmatch(model_id)
         if match is None:
             other.append((model_id, label))

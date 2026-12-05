@@ -84,6 +84,8 @@ class ClaudeRouteCatalogTests(unittest.TestCase):
             ],
         )
         self.assertEqual(models[1].label, "Claude Opus 5.5")
+        # The route's older "Claude 4.1 Opus" reads like every other choice.
+        self.assertEqual(models[5].label, "Claude Opus 4.1")
         self.assertEqual(models[1].efforts, ("low", "medium", "high", "xhigh", "max"))
         self.assertEqual(models[3].efforts, ("high",))
         # Without per-model evidence, other choices offer the configured effort only.

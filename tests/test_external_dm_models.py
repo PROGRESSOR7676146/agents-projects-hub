@@ -132,6 +132,12 @@ class ExternalDirectModelTests(unittest.TestCase):
                         ("high", "medium"),
                         "abcdef123456",
                     ),
+                    CachedProviderModel(
+                        "opencode-go/example-model-lite-preview",
+                        "Example Model Lite Preview",
+                        ("high",),
+                        "fedcba654321",
+                    ),
                 ),
                 datetime.now(timezone.utc),
                 "test",
@@ -157,6 +163,9 @@ class ExternalDirectModelTests(unittest.TestCase):
             }
             with patch.object(ExternalAgentService, "_catalog", return_value=snapshot):
                 self.assertTrue(service.handle_update(message))
+                rows = cast(dict[str, Any], service.telegram.markups[-1])["inline_keyboard"]
+                # One model per row, so long names are not cut off.
+                self.assertEqual([len(row) for row in rows], [1, 1, 1])
                 choose = callbacks(service.telegram.markups[-1])[0]
                 self.assertTrue(
                     service.handle_update(

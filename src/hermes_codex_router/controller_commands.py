@@ -409,12 +409,15 @@ class ControllerCommandOrchestrator:
             navigation.append(("→", f"models:{agent_id}:{page + 1}"))
         keyboard = cast(
             list[list[dict[str, str]]],
-            self._inline_grid(bind_controls(self.state, topic.topic_id, values))["inline_keyboard"],
+            # One model per row: long names differ at the end and must not be cut off.
+            self._inline_grid(bind_controls(self.state, topic.topic_id, values), width=1)[
+                "inline_keyboard"
+            ],
         )
         keyboard.extend(
             cast(
                 list[list[dict[str, str]]],
-                self._inline_grid(bind_controls(self.state, topic.topic_id, navigation))[
+                self._inline_grid(bind_controls(self.state, topic.topic_id, navigation), width=3)[
                     "inline_keyboard"
                 ],
             )

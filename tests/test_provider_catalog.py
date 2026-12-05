@@ -7,6 +7,7 @@ from hermes_codex_router.provider_catalog import (
     ProviderModel,
     antigravity_models,
     opencode_models,
+    pretty_model_name,
 )
 
 
@@ -52,7 +53,7 @@ claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)
                     "Gemini 3.7 Flash",
                     ("high", "medium", "low"),
                 ),
-                ProviderModel("claude-sonnet-4-6", "Claude Sonnet 4 6", ("default",)),
+                ProviderModel("claude-sonnet-4-6", "Claude Sonnet 4.6", ("default",)),
             ),
         )
 
@@ -74,6 +75,21 @@ gemini-pro-orchestrator\tOrchestrator (Carbon)
                 ProviderModel("gemini-pro-orchestrator", "Gemini Pro Orchestrator", ("default",)),
             ),
         )
+
+    def test_pretty_names_join_version_numbers_with_a_dot(self) -> None:
+        cases = {
+            "claude-opus-5-5": "Claude Opus 5.5",
+            "claude-opus-5": "Claude Opus 5",
+            "claude-3-5-haiku-20241022": "Claude 3.5 Haiku 20241022",
+            "claude-opus-4-20250514": "Claude Opus 4 20250514",
+            "gemini-3.1-flash-lite-preview": "Gemini 3.1 Flash Lite Preview",
+            "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+            "gpt-5-5": "GPT 5.5",
+            "tab_flash_lite_preview": "Tab Flash Lite Preview",
+        }
+        for model_id, label in cases.items():
+            with self.subTest(model_id=model_id):
+                self.assertEqual(pretty_model_name(model_id), label)
 
     def test_catalogs_refresh_hourly(self) -> None:
         from datetime import timedelta

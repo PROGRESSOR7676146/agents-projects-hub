@@ -276,6 +276,24 @@ class ControllerCommandTests(unittest.TestCase):
         assert current is not None
         self.assertEqual(current.session_id, active.session_id)
 
+    def test_model_buttons_take_a_full_row_each(self) -> None:
+        # Long names differ at the end ("... Lite Preview"); two per row cut them off.
+        menu = self.orchestrator.model_menu(self.topic, "codex", self._catalog())
+        rows = cast(list[list[dict[str, str]]], menu.reply_markup["inline_keyboard"])
+        self.assertEqual([len(row) for row in rows], [1, 1, 1])
+        self.assertEqual(rows[-1][0]["callback_data"], "modelrefresh:codex:0")
+        long_catalog = replace(
+            self._catalog(),
+            models=tuple(
+                CachedProviderModel(f"gpt-{n}", f"GPT {n}", ("high",), f"key-{n}")
+                for n in range(20)
+            ),
+        )
+        middle = self.orchestrator.model_menu(self.topic, "codex", long_catalog, page=1)
+        rows = cast(list[list[dict[str, str]]], middle.reply_markup["inline_keyboard"])
+        # Back, refresh and forward stay together on one row.
+        self.assertEqual([len(row) for row in rows], [1] * 8 + [3])
+
     def test_apply_uses_the_displayed_catalog_snapshot_exactly(self) -> None:
         old = self.state.activate_agent(self.topic.topic_id, "codex", "gpt-example", "high")
         result = self.orchestrator.apply_model_selection(
