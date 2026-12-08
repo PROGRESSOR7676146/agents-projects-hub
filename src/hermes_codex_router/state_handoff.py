@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 class HandoffAdmission:
     source_session_id: str
     source_sequence: int
+    # The delivered source job. Without it every later job counts as later input.
+    source_job_id: str | None = None
 
 
 def _prefix(topic_id: int) -> str:
@@ -73,12 +75,57 @@ def is_model_handoff_successor(
     )
 
 
+# Input that the source turn itself took in (a Codex steer or a Claude stream
+# follow-up) has a higher topic sequence but belongs to that turn's answer, so
+# it is not later input. Every part must hold, from durable state only:
+# the later job is completed, has no answer of its own, shares the source job's
+# topic, session and generation, and was absorbed into exactly the source job
+# no later than that job's saved result. Claude follow-ups also need the
+# terminal receipt inside the parent's terminal count and a validated completion.
+_ABSORBED_INTO_SOURCE = """
+    (:source IS NOT NULL AND later.status = 'completed'
+     AND NOT EXISTS (SELECT 1 FROM provider_job_results own WHERE own.job_id = later.job_id)
+     AND EXISTS (
+        SELECT 1 FROM provider_jobs source
+        JOIN provider_job_results result ON result.job_id = source.job_id
+        WHERE source.job_id = :source AND source.topic_sequence = :sequence
+          AND source.topic_id = later.topic_id AND source.session_id = later.session_id
+          AND source.session_generation = later.session_generation
+          AND (EXISTS (
+                SELECT 1 FROM provider_job_absorptions absorption
+                WHERE absorption.child_job_id = later.job_id
+                  AND absorption.parent_job_id = source.job_id
+                  AND absorption.created_at <= result.created_at)
+               {claude})))"""
+_CLAUDE_ABSORBED = """
+               OR EXISTS (
+                SELECT 1 FROM claude_input_children child
+                JOIN claude_input_runs run ON run.parent_job_id = child.parent_job_id
+                WHERE child.child_job_id = later.job_id AND child.parent_job_id = source.job_id
+                  AND run.completion_validated = 1 AND child.receipt_terminal IS NOT NULL
+                  AND child.receipt_terminal <= run.terminal_count
+                  AND later.updated_at <= result.created_at)"""
+
+
 def has_later_handoff_input(
     db: sqlite3.Connection, topic_id: int, handoff: HandoffAdmission
 ) -> bool:
+    claude_tables = (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='claude_input_children'"
+        ).fetchone()
+        is not None
+    )
+    absorbed = _ABSORBED_INTO_SOURCE.format(claude=_CLAUDE_ABSORBED if claude_tables else "")
     row = db.execute(
-        """SELECT 1 FROM provider_jobs
-           WHERE topic_id = ? AND session_id = ? AND topic_sequence > ? LIMIT 1""",
-        (topic_id, handoff.source_session_id, handoff.source_sequence),
+        f"""SELECT 1 FROM provider_jobs later
+            WHERE later.topic_id = :topic AND later.session_id = :session
+              AND later.topic_sequence > :sequence AND NOT {absorbed} LIMIT 1""",
+        {
+            "topic": topic_id,
+            "session": handoff.source_session_id,
+            "sequence": handoff.source_sequence,
+            "source": handoff.source_job_id,
+        },
     ).fetchone()
     return row is not None

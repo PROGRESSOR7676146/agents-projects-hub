@@ -123,3 +123,34 @@ issues in the first candidate; all are fixed with these tests. The model-selecti
 extension covers first input, restart, repeated selection, an input race, manual
 reset, older-runtime agent switching and isolation from staged forwarded files. Release, enabling and owner live acceptance
 are tracked in the [stabilization plan](../operations/STABILIZATION_PLAN.md).
+
+## Amendment (2026-12-08): input absorbed into the source turn is not later input
+
+A source turn can take in a follow-up while it runs: Codex steering writes a
+`provider_job_absorptions` row and Claude stream input a `claude_input_children`
+row. The follow-up job keeps a higher topic sequence, but the source turn's
+saved answer already covers it. The first rule ("any job with a higher sequence
+in the session is later input") therefore refused the card of a fully delivered
+answer as stale, and the refusal showed only in the transient callback answer.
+
+Decision: for the delivered source job, a higher-sequence job is **not** later
+input only when durable state proves all of the following; every other later
+job, and any doubt, still makes the card stale:
+
+- it is `completed`, has no answer of its own, and shares the source job's
+  topic, session and session generation;
+- it was absorbed into exactly the source job, and the source job has a saved
+  result;
+- Codex: the absorption was recorded no later than that result; Claude: the
+  parent's completion was validated, the follow-up's terminal receipt is inside
+  the parent's terminal count, and it was settled no later than that result.
+
+The button check and the admission transaction use this one predicate
+(`has_later_handoff_input` with the source job id, so an admission that does not
+name its job keeps the strict rule). The press still refuses for a local writer,
+pending provider work and a changed or foreign session, and stays one
+transaction and idempotent. REQ-CTX-009 is unchanged: absorbed input is not
+"later input after the source answer". Source implementation only: release,
+installation and live acceptance are separate. The time condition matters: a
+steer can be absorbed after the parent's result was saved, when the answer may
+not cover it, so such a follow-up keeps the card stale.
