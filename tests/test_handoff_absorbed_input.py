@@ -176,7 +176,7 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
         )
         self.assertTrue(self.later())
 
-    def test_a_follow_up_with_its_own_answer_or_another_session_still_closes(self) -> None:
+    def test_a_follow_up_with_its_own_answer_or_another_generation_still_closes(self) -> None:
         self.finish_parent()
         self.force(
             "UPDATE provider_jobs SET session_generation = session_generation + 1 WHERE job_id = ?",
@@ -262,6 +262,54 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
             "1" * 64,
         )
         self.assertTrue(self.later())
+
+    def result_time(self) -> str:
+        return str(
+            self.db.execute(
+                "SELECT created_at FROM provider_job_results WHERE job_id = ?", (self.parent_id,)
+            ).fetchone()[0]
+        )
+
+    def test_a_steer_recorded_at_or_after_the_result_time_keeps_the_card_stale(self) -> None:
+        self.finish_parent()
+        topic_id, handoff = self.admission(self.parent_id)
+        extra = self.extra_completed_follow_up(3)
+        # The first follow-up already qualifies through the native-input run.
+        self.force(
+            "INSERT INTO provider_job_absorptions (child_job_id, parent_job_id, provider_turn_id,"
+            " created_at) VALUES (?, ?, 'turn-example', ?)",
+            extra,
+            self.parent_id,
+            self.result_time(),
+        )
+        self.assertTrue(has_later_handoff_input(self.db, topic_id, handoff))  # equal stamps
+        self.force(
+            "UPDATE provider_job_absorptions SET created_at = '2000-01-01T00:00:00+00:00'"
+            " WHERE child_job_id = ?",
+            extra,
+        )
+        self.assertFalse(has_later_handoff_input(self.db, topic_id, handoff))
+        self.force(
+            "UPDATE provider_job_absorptions SET created_at = '2999-01-01T00:00:00+00:00'"
+            " WHERE child_job_id = ?",
+            extra,
+        )
+        self.assertTrue(has_later_handoff_input(self.db, topic_id, handoff))
+
+    def test_without_the_native_input_tables_the_codex_rule_still_works(self) -> None:
+        self.finish_parent()
+        topic_id, handoff = self.admission(self.parent_id)
+        self.force("DROP TABLE claude_input_children")
+        self.force("DROP TABLE claude_input_runs")
+        # The Claude follow-up no longer proves absorption; it is plain later input.
+        self.assertTrue(has_later_handoff_input(self.db, topic_id, handoff))
+        self.force(
+            "INSERT INTO provider_job_absorptions (child_job_id, parent_job_id, provider_turn_id,"
+            " created_at) VALUES (?, ?, 'turn-example', '2000-01-01T00:00:00+00:00')",
+            self.child_id,
+            self.parent_id,
+        )
+        self.assertFalse(has_later_handoff_input(self.db, topic_id, handoff))
 
     def test_a_result_must_exist_before_anything_is_absorbed_into_it(self) -> None:
         self.finish_parent()

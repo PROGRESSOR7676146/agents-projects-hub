@@ -80,8 +80,12 @@ def is_model_handoff_successor(
 # it is not later input. Every part must hold, from durable state only:
 # the later job is completed, has no answer of its own, shares the source job's
 # topic, session and generation, and was absorbed into exactly the source job
-# no later than that job's saved result. Claude follow-ups also need the
-# terminal receipt inside the parent's terminal count and a validated completion.
+# strictly before that job's saved result (equal stamps prove no order). Claude
+# follow-ups also need the terminal receipt inside the parent's terminal count,
+# a validated completion and a settlement no later than the result: a completed
+# follow-up is settled only inside the parent's result transaction, with the
+# result's own timestamp, and no later writer rewrites a completed job's row, so
+# a drifted stamp can only make the card stale. Unknown (NULL) counts as later.
 _ABSORBED_INTO_SOURCE = """
     (:source IS NOT NULL AND later.status = 'completed'
      AND NOT EXISTS (SELECT 1 FROM provider_job_results own WHERE own.job_id = later.job_id)
@@ -95,7 +99,7 @@ _ABSORBED_INTO_SOURCE = """
                 SELECT 1 FROM provider_job_absorptions absorption
                 WHERE absorption.child_job_id = later.job_id
                   AND absorption.parent_job_id = source.job_id
-                  AND absorption.created_at <= result.created_at)
+                  AND absorption.created_at < result.created_at)
                {claude})))"""
 _CLAUDE_ABSORBED = """
                OR EXISTS (
@@ -120,7 +124,8 @@ def has_later_handoff_input(
     row = db.execute(
         f"""SELECT 1 FROM provider_jobs later
             WHERE later.topic_id = :topic AND later.session_id = :session
-              AND later.topic_sequence > :sequence AND NOT {absorbed} LIMIT 1""",
+              AND later.topic_sequence > :sequence
+              AND COALESCE({absorbed}, 0) = 0 LIMIT 1""",
         {
             "topic": topic_id,
             "session": handoff.source_session_id,
