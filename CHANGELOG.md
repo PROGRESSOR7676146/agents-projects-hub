@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.46] - 2026-12-08
+
+- The installed `agents-projects-hub-wsl-pause` command drains Hub for a host
+  restart, resumes it after cancellation and verifies it after boot (ADR 0125).
+  A scheduler can invoke it with the user runtime directory unset.
+
 ## [0.11.45] - 2026-12-05
 
 - Model menus learn from real turns (ADR 0124). The current and default model come first, then

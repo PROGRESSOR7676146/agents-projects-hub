@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import sys
 import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from hermes_codex_router import wsl_pause as wp
 
@@ -140,6 +143,19 @@ class WslPauseTests(unittest.TestCase):
     def assert_running(self):
         self.assertTrue(all(self.host.state(u) == "active" for u in [*ORDER, "monitor.timer"]))
         self.assertEqual(self.host.timers, set())
+
+    def test_scheduler_children_get_user_runtime_directory(self):
+        with patch.object(wp, "load_hub_config"):
+            host = wp.Host(self.installation)
+        for supplied in (None, "/example/runtime"):
+            with self.subTest(supplied=supplied), patch.dict(os.environ, clear=True):
+                if supplied is not None:
+                    os.environ["XDG_RUNTIME_DIR"] = supplied
+                result = host.run(
+                    sys.executable, "-c", "import os; print(os.getenv('XDG_RUNTIME_DIR'))"
+                )
+                self.assertEqual(result.stdout.strip(), supplied or f"/run/user/{os.getuid()}")
+                self.assertEqual(os.getenv("XDG_RUNTIME_DIR"), supplied)
 
     def test_quiet_hub_stops_timer_then_controller_first_and_records_receipt(self):
         self.assertEqual(self.drain(), wp.EXIT_OK)

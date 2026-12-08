@@ -105,7 +105,11 @@ class Host:
         self.profile = load_hub_config(Path(installation["hub_config"])).codex_permission_profile
 
     def run(self, *argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(argv, check=check, text=True, capture_output=True, timeout=120)
+        env = os.environ.copy()
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        return subprocess.run(
+            argv, check=check, text=True, capture_output=True, timeout=120, env=env
+        )
 
     def identity(self, unit: str) -> dict[str, str]:
         out = self.run(

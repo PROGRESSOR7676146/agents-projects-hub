@@ -4,6 +4,9 @@ Decision: [ADR 0125](../decisions/0125-wsl-restart-pause.md). The caller is
 the installation's scheduler or archive owner, usually a Windows client. No
 step needs the owner.
 
+A scheduler may leave `XDG_RUNTIME_DIR` unset. The command then uses
+`/run/user/<uid>` to reach the caller’s systemd user manager.
+
 Run every verb with the installed runtime's Python and the release tool's
 installation file, for example:
 
