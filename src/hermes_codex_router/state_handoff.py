@@ -77,15 +77,18 @@ def is_model_handoff_successor(
 
 # Input that the source turn itself took in (a Codex steer or a Claude stream
 # follow-up) has a higher topic sequence but belongs to that turn's answer, so
-# it is not later input. Every part must hold, from durable state only:
-# the later job is completed, has no answer of its own, shares the source job's
-# topic, session and generation, and was absorbed into exactly the source job
-# strictly before that job's saved result (equal stamps prove no order). Claude
-# follow-ups also need the terminal receipt inside the parent's terminal count,
-# a validated completion and a settlement no later than the result: a completed
-# follow-up is settled only inside the parent's result transaction, with the
-# result's own timestamp, and no later writer rewrites a completed job's row, so
-# a drifted stamp can only make the card stale. Unknown (NULL) counts as later.
+# it is not later input. Every part must hold, from durable state and without
+# comparing clocks: the later job is completed, has no answer of its own and
+# shares the source job's topic, session and generation; the source job has a
+# saved result; and the job was absorbed into exactly the source job:
+# - Codex: the absorption names the provider turn recorded for the source job,
+#   the very turn that produced the result. An absorption is written only
+#   while its parent executes, and a result commit leaves the executing state in
+#   the same transaction, so a steer cannot be absorbed after the result.
+# - Claude: the parent's completion was validated and the follow-up's terminal
+#   receipt lies inside the parent's terminal count. A follow-up is completed
+#   only inside the parent's result transaction, after that validation.
+# Anything unknown (NULL) counts as later input.
 _ABSORBED_INTO_SOURCE = """
     (:source IS NOT NULL AND later.status = 'completed'
      AND NOT EXISTS (SELECT 1 FROM provider_job_results own WHERE own.job_id = later.job_id)
@@ -97,9 +100,11 @@ _ABSORBED_INTO_SOURCE = """
           AND source.session_generation = later.session_generation
           AND (EXISTS (
                 SELECT 1 FROM provider_job_absorptions absorption
+                JOIN provider_execution_checkpoints turn ON turn.job_id = source.job_id
                 WHERE absorption.child_job_id = later.job_id
                   AND absorption.parent_job_id = source.job_id
-                  AND absorption.created_at < result.created_at)
+                  AND turn.provider_turn_id IS NOT NULL
+                  AND turn.provider_turn_id = absorption.provider_turn_id)
                {claude})))"""
 _CLAUDE_ABSORBED = """
                OR EXISTS (
@@ -107,8 +112,7 @@ _CLAUDE_ABSORBED = """
                 JOIN claude_input_runs run ON run.parent_job_id = child.parent_job_id
                 WHERE child.child_job_id = later.job_id AND child.parent_job_id = source.job_id
                   AND run.completion_validated = 1 AND child.receipt_terminal IS NOT NULL
-                  AND child.receipt_terminal <= run.terminal_count
-                  AND later.updated_at <= result.created_at)"""
+                  AND child.receipt_terminal <= run.terminal_count)"""
 
 
 def has_later_handoff_input(

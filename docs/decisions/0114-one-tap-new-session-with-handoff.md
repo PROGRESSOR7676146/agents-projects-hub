@@ -135,15 +135,17 @@ answer as stale, and the refusal showed only in the transient callback answer.
 
 Decision: for the delivered source job, a higher-sequence job is **not** later
 input only when durable state proves all of the following; every other later
-job, and any doubt, still makes the card stale:
+job, and any doubt, still makes the card stale. No clock comparison is used:
 
 - it is `completed`, has no answer of its own, and shares the source job's
-  topic, session and session generation;
-- it was absorbed into exactly the source job, and the source job has a saved
-  result;
-- Codex: the absorption was recorded no later than that result; Claude: the
-  parent's completion was validated, the follow-up's terminal receipt is inside
-  the parent's terminal count, and it was settled no later than that result.
+  topic, session and session generation, and the source job has a saved result;
+- it was absorbed into exactly the source job: for Codex the absorption names
+  the provider turn recorded for the source job, the turn that produced the
+  result (an absorption is written only while its parent executes, and the
+  result commit leaves that state in its own transaction, so a steer cannot be
+  absorbed after the result); for Claude the parent's completion was validated
+  and the follow-up's terminal receipt lies inside the parent's terminal count
+  (a follow-up is completed only inside the parent's result transaction).
 
 The button check and the admission transaction use this one predicate
 (`has_later_handoff_input` with the source job id, so an admission that does not
@@ -151,6 +153,4 @@ name its job keeps the strict rule). The press still refuses for a local writer,
 pending provider work and a changed or foreign session, and stays one
 transaction and idempotent. REQ-CTX-009 is unchanged: absorbed input is not
 "later input after the source answer". Source implementation only: release,
-installation and live acceptance are separate. The time condition matters: a
-steer can be absorbed after the parent's result was saved, when the answer may
-not cover it, so such a follow-up keeps the card stale.
+installation and live acceptance are separate.

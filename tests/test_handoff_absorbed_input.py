@@ -14,6 +14,7 @@ from typing import Any
 from hermes_codex_router.claude_correction_state import ClaudeCorrectionState
 from hermes_codex_router.claude_corrections import ClaudeInputFrame
 from hermes_codex_router.execution_journal import ExecutionJournal
+from hermes_codex_router.state import StateError
 from hermes_codex_router.state_handoff import HandoffAdmission, has_later_handoff_input
 from tests import test_claude_native_worker as fixtures
 
@@ -167,14 +168,14 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
                 )
                 self.assertTrue(self.later())
 
-    def test_an_event_settled_after_the_result_still_closes_the_transition(self) -> None:
+    def test_the_decision_does_not_depend_on_clock_stamps(self) -> None:
         self.finish_parent()
         self.assertFalse(self.later())
-        self.force(
-            "UPDATE provider_jobs SET updated_at = '2999-01-01T00:00:00+00:00' WHERE job_id = ?",
-            self.child_id,
-        )
-        self.assertTrue(self.later())
+        for stamp in ("2999-01-01T00:00:00+00:00", "1970-01-01T00:00:00+00:00"):
+            self.force(
+                "UPDATE provider_jobs SET updated_at = ? WHERE job_id = ?", stamp, self.child_id
+            )
+            self.assertFalse(self.later())
 
     def test_a_follow_up_with_its_own_answer_or_another_generation_still_closes(self) -> None:
         self.finish_parent()
@@ -204,12 +205,8 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
         self.finish_parent()
         topic_id, handoff = self.admission(self.parent_id)
         extra = self.extra_completed_follow_up(3)
-        self.force(
-            "INSERT INTO provider_job_absorptions (child_job_id, parent_job_id, provider_turn_id,"
-            " created_at) VALUES (?, ?, 'turn-example', '2000-01-01T00:00:00+00:00')",
-            extra,
-            self.parent_id,
-        )
+        self.record_turn("turn-example")
+        self.absorb(extra)
         self.assertFalse(has_later_handoff_input(self.db, topic_id, handoff))
         child_sequence = self.state.get_provider_job(self.child_id).topic_sequence
         wrong = HandoffAdmission(handoff.source_session_id, child_sequence, self.parent_id)
@@ -225,6 +222,7 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
             self.child_id,
         )
         self.assertFalse(self.later())
+        self.record_turn("turn-example")
         foreign = self.extra_completed_follow_up(4)
         self.force(
             "UPDATE provider_jobs SET topic_sequence = topic_sequence + 10 WHERE job_id = ?",
@@ -239,12 +237,7 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
         self.assertTrue(self.later())
         self.force("DELETE FROM provider_job_absorptions WHERE child_job_id = ?", foreign)
         self.assertTrue(self.later())  # An unabsorbed later job closes it.
-        # The same through a native-input run that belongs to the other parent, with
-        # a settlement time that would otherwise qualify.
-        self.force(
-            "UPDATE provider_jobs SET updated_at = '2000-01-01T00:00:00+00:00' WHERE job_id = ?",
-            foreign,
-        )
+        # The same through a native-input run that belongs to the other parent.
         self.force(
             "INSERT INTO claude_input_runs (parent_job_id, initial_input_uuid, initial_digest,"
             " native_session_id, project_root, initial_receipt_terminal, terminal_count,"
@@ -263,38 +256,58 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
         )
         self.assertTrue(self.later())
 
-    def result_time(self) -> str:
-        return str(
-            self.db.execute(
-                "SELECT created_at FROM provider_job_results WHERE job_id = ?", (self.parent_id,)
-            ).fetchone()[0]
+    def record_turn(self, turn_id: str | None) -> None:
+        """The provider turn recorded for the source job (a Codex turn id)."""
+        self.force(
+            "INSERT INTO provider_execution_checkpoints (job_id, provider_thread_id, project_root,"
+            " provider_turn_id, updated_at) VALUES (?, 'thread-example', '/example/root', ?,"
+            " '2000-01-01T00:00:00+00:00') ON CONFLICT(job_id) DO UPDATE SET"
+            " provider_turn_id = excluded.provider_turn_id",
+            self.parent_id,
+            turn_id,
         )
 
-    def test_a_steer_recorded_at_or_after_the_result_time_keeps_the_card_stale(self) -> None:
+    def absorb(self, child_id: str, turn_id: str = "turn-example") -> None:
+        self.force(
+            "INSERT INTO provider_job_absorptions (child_job_id, parent_job_id, provider_turn_id,"
+            " created_at) VALUES (?, ?, ?, '2000-01-01T00:00:00+00:00')",
+            child_id,
+            self.parent_id,
+            turn_id,
+        )
+
+    def test_a_steer_must_name_the_turn_that_produced_the_result(self) -> None:
         self.finish_parent()
         topic_id, handoff = self.admission(self.parent_id)
         extra = self.extra_completed_follow_up(3)
         # The first follow-up already qualifies through the native-input run.
-        self.force(
-            "INSERT INTO provider_job_absorptions (child_job_id, parent_job_id, provider_turn_id,"
-            " created_at) VALUES (?, ?, 'turn-example', ?)",
-            extra,
-            self.parent_id,
-            self.result_time(),
-        )
-        self.assertTrue(has_later_handoff_input(self.db, topic_id, handoff))  # equal stamps
-        self.force(
-            "UPDATE provider_job_absorptions SET created_at = '2000-01-01T00:00:00+00:00'"
-            " WHERE child_job_id = ?",
-            extra,
-        )
+        self.absorb(extra, "turn-other")
+        self.record_turn("turn-example")
+        self.assertTrue(has_later_handoff_input(self.db, topic_id, handoff))  # another turn
+        self.force("DELETE FROM provider_job_absorptions WHERE child_job_id = ?", extra)
+        self.absorb(extra, "turn-example")
         self.assertFalse(has_later_handoff_input(self.db, topic_id, handoff))
-        self.force(
-            "UPDATE provider_job_absorptions SET created_at = '2999-01-01T00:00:00+00:00'"
-            " WHERE child_job_id = ?",
-            extra,
-        )
+        self.record_turn(None)  # no recorded turn proves nothing
         self.assertTrue(has_later_handoff_input(self.db, topic_id, handoff))
+
+    def test_a_steer_cannot_be_absorbed_once_the_result_is_saved(self) -> None:
+        # The writer guard the Codex rule relies on: only an executing parent absorbs.
+        self.finish_parent()
+        late = self.extra_completed_follow_up(3)
+        self.force(
+            "UPDATE provider_jobs SET status = 'executing', lease_owner = 'w', lease_token = 't',"
+            " lease_expires_at = '2999-01-01T00:00:00+00:00' WHERE job_id = ?",
+            late,
+        )
+        with self.assertRaises(StateError):
+            self.state.complete_steered_job(
+                late, "t", parent_job_id=self.parent_id, provider_turn_id="turn-example"
+            )
+        self.assertIsNone(
+            self.db.execute(
+                "SELECT 1 FROM provider_job_absorptions WHERE child_job_id = ?", (late,)
+            ).fetchone()
+        )
 
     def test_without_the_native_input_tables_the_codex_rule_still_works(self) -> None:
         self.finish_parent()
@@ -303,12 +316,8 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
         self.force("DROP TABLE claude_input_runs")
         # The Claude follow-up no longer proves absorption; it is plain later input.
         self.assertTrue(has_later_handoff_input(self.db, topic_id, handoff))
-        self.force(
-            "INSERT INTO provider_job_absorptions (child_job_id, parent_job_id, provider_turn_id,"
-            " created_at) VALUES (?, ?, 'turn-example', '2000-01-01T00:00:00+00:00')",
-            self.child_id,
-            self.parent_id,
-        )
+        self.record_turn("turn-example")
+        self.absorb(self.child_id)
         self.assertFalse(has_later_handoff_input(self.db, topic_id, handoff))
 
     def test_a_result_must_exist_before_anything_is_absorbed_into_it(self) -> None:
