@@ -5,6 +5,9 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- `agents-projects-hub-wsl-pause drain` now refuses with a structured result (exit 2, Hub untouched)
+  when the resume timer cannot be armed, instead of ending in a traceback (ADR 0125).
+
 ## [0.11.48] - 2026-12-09
 
 - Reply choice buttons are numbered and always end with «Свой вариант» (ADR 0097, 2026-12-09

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -302,6 +303,23 @@ class WslPauseTests(unittest.TestCase):
         with self.assertRaises(wp.Refused):
             self.drain()
         self.assertEqual(self.receipt(), receipt)
+
+    def test_unarmable_resume_timer_refuses_before_any_effect(self):
+        path = self.dir / "installation.json"
+        path.write_text(json.dumps(self.installation))
+        failure = subprocess.CalledProcessError(1, "systemd-run")
+        with patch.object(self.host, "arm_resume", side_effect=failure):
+            with self.assertRaisesRegex(wp.Refused, "could not arm the resume timer"):
+                self.drain()
+            code = wp.main(
+                ["drain", "--installation", str(path), "--wait-seconds", "60"],
+                host_factory=lambda _: self.host,
+            )
+        self.assertEqual(code, wp.EXIT_REFUSED)
+        self.assertEqual(self.stops(), [])
+        self.assertFalse((self.pause / "receipt.json").exists())
+        self.assert_running()
+        self.assertTrue(any(call[0] == "disarm" for call in self.host.calls))
 
     def test_drain_refuses_while_release_lock_is_held(self):
         with wp.flock(self.dir / "ops" / "deploy.lock"):
