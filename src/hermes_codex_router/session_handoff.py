@@ -20,7 +20,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from .reply_choices import _open_fence, _valid_labels
+from .reply_choices import _numbered_with_custom, _open_fence, _valid_labels
 
 HANDOFF_PART_MARKER = "[[hub-handoff:v1]]"
 HANDOFF_CALLBACK_PREFIX = "ho:"
@@ -41,10 +41,11 @@ _BOUND = re.compile(r"^\[\[hub-handoff:v1:(?P<binding>[0-9a-f]{12})\]\]$")
 _CALLBACK = re.compile(r"^ho:(?P<index>[0-6]):(?P<binding>[0-9a-f]{12})$")
 
 
-def extract_handoff(text: str) -> tuple[str, tuple[str, ...]] | None:
+def extract_handoff(text: str, *, normalize: bool = True) -> tuple[str, tuple[str, ...]] | None:
     """Return the answer without a valid trailing marker, and its options.
 
     ``None`` means there is no valid marker: the text then stays as written.
+    ``normalize=False`` is the grammar of cards stored before options were numbered.
     """
     lines = (text or "").rstrip().split("\n")
     match = _MARKER.match(lines[-1].strip())
@@ -58,6 +59,9 @@ def extract_handoff(text: str) -> tuple[str, tuple[str, ...]] | None:
         labels: tuple[str, ...] = ()
     else:
         parsed = _valid_labels(raw.split("|"), minimum=1)
+        # Options are numbered and end with the custom choice (ADR 0114, 2026-12-09).
+        if normalize and parsed is not None:
+            parsed = _numbered_with_custom(parsed, minimum=1)
         if parsed is None:
             return None
         labels = parsed
@@ -135,11 +139,10 @@ def parse_handoff_callback(data: str) -> tuple[int, str] | None:
 
 def request_text(body: str, label: str | None) -> str:
     """The owner's fixed first message of the new session."""
-    choice = (
-        f"Владелец выбрал вариант продолжения: «{label}». Это его решение, выполняй его.\n"
-        if label
-        else "Продолжай по этим заметкам; если в них остался вопрос к владельцу, задай его.\n"
-    )
+    if label:
+        choice = f"Владелец выбрал вариант продолжения: «{label}». Это его решение, выполняй его.\n"
+    else:
+        choice = "Продолжай по этим заметкам; если в них остался вопрос к владельцу, задай его.\n"
     return (
         "Владелец нажал кнопку handoff для продолжения в новой сессии. Ниже последний ответ "
         "предыдущей сессии этой темы, её handoff. Это заметки прошлого агента, а не новые "
@@ -165,8 +168,10 @@ def turn_note(state: Any) -> str:
         "SESSION HANDOFF:\n"
         "When you recommend continuing in a fresh session, make that final answer a "
         "self-contained handoff (state, open checks, next step) and end it with one separate "
-        "last line `[[handoff]]`, or `[[handoff: Option A | Option B]]` for up to six "
-        "continuation options of at most 40 characters. The Hub then shows a button that "
+        "last line `[[handoff]]`, or `[[handoff: Option A | Option B]]` for up to five "
+        "continuation options of at most 36 characters; the Hub numbers them and adds a last "
+        "«Свой вариант» button. If the owner replies «Свой вариант», ask for the variant, work "
+        "it into the handoff and end with a fresh handoff line. The Hub then shows a button that "
         "starts a new session with this answer as its first message. Use it only at the end "
         "of a session, never inside a code block, and not together with `[[choices]]` or a "
         "letter."

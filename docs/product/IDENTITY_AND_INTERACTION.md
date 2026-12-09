@@ -218,8 +218,11 @@ addressing (ADR 0111).
     owner's ordinary message with the letter attached, to the topic's current agent.
 - **REQ-CTX-009 (Implemented, ADR 0114; default-off):** With the Hub bot, external queue/outbox
   and a local opt-in, an agent MAY end a final answer with the exact last line `[[handoff]]` or
-  `[[handoff: A | B]]` (one to six options) outside code fences. After every part and file of
-  that answer, the Hub bot MUST then show «Новая сессия с handoff» and one «▶ <option>» per option.
+  `[[handoff: A | B]]` (one to five options) outside code fences. After every part and file of
+  that answer, the Hub bot MUST then show «Новая сессия с handoff» and one «▶ <option>» per option;
+  Hub numbers the options and adds «Свой вариант» last; its press does not open a new session but
+  sends «Свой вариант» to the current one as the owner's reply, so the agent can take the details and
+  refresh its handoff.
   - The handoff is the saved visible answer without the marker, at most 16,000 characters; a
     longer answer gets a notice instead of the control and a malformed line stays visible. Files
     and earlier turns are not carried.

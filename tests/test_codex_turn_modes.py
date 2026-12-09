@@ -268,7 +268,9 @@ class CodexTurnModePipelineTests(unittest.TestCase):
         )
         self.assertIn("/goal (active, observed)", prepared.telegram_html)
         self.assertIn("Example unavailable material", prepared.telegram_html)
-        self.assertEqual(split_handoff_suffix(prepared.telegram_html)[1], ("Next task",))
+        self.assertEqual(
+            split_handoff_suffix(prepared.telegram_html)[1], ("1. Next task", "Свой вариант")
+        )
         self.assertTrue(prepared.visible_response.endswith("\n[[handoff: Next task]]"))
         self.assertEqual(transport.sent[1], {"id": 44, "result": {"decision": "decline"}})
         self.assertEqual(len(transport.sent), 2)

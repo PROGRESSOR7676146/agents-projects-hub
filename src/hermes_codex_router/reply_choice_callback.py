@@ -9,15 +9,15 @@ result is the same as typing the label.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from typing import Any
 
+from .callback_text_reply import forward_press_as_reply
 from .diagnostic_log import survived
 from .reply_choices import parse_choice_callback, session_binding
 from .session_handoff import HANDOFF_CALLBACK_PREFIX
 from .session_handoff_callback import handle_session_handoff
-from .telegram import TelegramError, TopicCallback, _InternalSyntheticTopicUpdate
+from .telegram import TelegramError, TopicCallback
 
 
 def handle_reply_choice(
@@ -47,31 +47,9 @@ def handle_reply_choice(
     if _choice_recorded(service, record):
         _answer(service, callback.callback_id, "Выбор уже сделан")
         return True
-    synthetic_update_id = -(
-        int.from_bytes(hashlib.sha256(callback.callback_id.encode("utf-8")).digest()[:4], "big") + 1
-    )
-    synthetic_message: dict[str, object] = {
-        # The pressed Hub message id is unique in the chat and never a user message.
-        # Durable admission is idempotent per (chat, message id), so a press that
-        # is retried after a failure below cannot start a second turn.
-        "message_id": callback.message_id,
-        "from": {"id": callback.sender_id, "is_bot": False},
-        "chat": {
-            "id": callback.chat_id,
-            "type": "supergroup",
-            "title": project_id,
-            "is_forum": True,
-        },
-        "text": label,
-    }
-    if callback.thread_id != 1:
-        synthetic_message["message_thread_id"] = callback.thread_id
-        synthetic_message["is_topic_message"] = True
     # Forward first: until ingress accepts the reply nothing marks the choice as
     # made, so a failure here leaves the buttons usable for another press.
-    accepted = service.handle_update(
-        _InternalSyntheticTopicUpdate(update_id=synthetic_update_id, message=synthetic_message)
-    )
+    accepted = forward_press_as_reply(service, callback, project_id, label)
     if not accepted:
         return False
     # Admission is idempotent per pressed message: after a crash between

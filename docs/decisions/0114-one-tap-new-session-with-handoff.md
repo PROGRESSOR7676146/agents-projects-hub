@@ -27,7 +27,7 @@ delivery of the control, and a default-off owner setting.
 ## Decision
 
 1. **Marker.** A final answer MAY end with one exact last line `[[handoff]]` or
-   `[[handoff: A | B]]` (one to six options, the label rules of `[[choices]]`)
+   `[[handoff: A | B]]` (one to five options; Hub numbers them and appends «Свой вариант», see the 2026-12-09 amendment)
    outside an open code fence. Being the last line, it cannot be combined with
    `[[choices]]` or a letter. A malformed line stays visible. Progress messages
    never carry it.
@@ -154,3 +154,29 @@ pending provider work and a changed or foreign session, and stays one
 transaction and idempotent. REQ-CTX-009 is unchanged: absorbed input is not
 "later input after the source answer". Source implementation only: release,
 installation and live acceptance are separate.
+
+## Amendment 2026-12-09: numbered options and a last custom choice
+
+Same owner rule as for `[[choices]]` (ADR 0097, 2026-12-09 amendment). When a handoff
+line carries options, Hub extracts one to five, numbers them unless the agent
+did, and appends «Свой вариант», so the card shows up to six «▶» buttons and
+the callback index range is unchanged. A plain `[[handoff]]` has no options and
+gets no custom button: «Новая сессия с handoff» already continues from the notes.
+More than five options, or a numbered label over 40 characters, leaves the line
+visible text.
+
+A press of «Свой вариант» does not open a successor (owner correction, same day).
+The owner's details belong to the session that has the context, before it is
+closed: the press is forwarded to the current session as the owner's ordinary
+reply, through the same ingress path as a `[[choices]]` press and with the same
+once-only record. The card is marked «✓ ▶ Свой вариант». The agent asks for the
+variant, works it into its handoff if needed and ends with a fresh `[[handoff]]`
+line, so there is no pause for a successor that would have to ask. The press
+needs the same guards as any press (delivered control, saved answer, no later
+work, Telegram writer) plus one more: the active session must still be the one that
+wrote the answer, never an empty successor after a model change. It is spent only
+once ingress accepted it and the admitted input is its own, not that of a concurrent
+press of another button of the card; the forwarded
+reply then makes that card stale like any later input. The labels shown on the
+card and on the done mark include the number. Cards already stored keep their
+labels and presses.

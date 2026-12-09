@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .callback_text_reply import forward_press_as_reply
 from .controller_admission import (
     CommittedAdmission,
     DuplicateAdmission,
@@ -23,6 +24,7 @@ from .controller_admission import (
     controller_provider_admission,
 )
 from .diagnostic_log import survived
+from .reply_choices import CUSTOM_CHOICE_LABEL
 from .session_handoff import (
     HANDOFF_DONE_CALLBACK,
     done_keyboard,
@@ -87,8 +89,8 @@ def handle_session_handoff(
         _answer(service, callback.callback_id, STALE)
         return True
     saved = _saved_answer(state, job_id)
-    extracted = extract_handoff(saved) if saved is not None else None
-    if job.topic_id != topic_id or extracted is None or extracted[1] != labels:
+    extracted = _saved_options(saved, labels)
+    if job.topic_id != topic_id or extracted is None:
         _answer(service, callback.callback_id, STALE)
         return True
     body = extracted[0]
@@ -98,6 +100,12 @@ def handle_session_handoff(
     if refusal is not None or target is None or not fits(body, labels):
         _answer(service, callback.callback_id, refusal or STALE)
         return True
+    if label == CUSTOM_CHOICE_LABEL:
+        if target.session_id != job.session_id:
+            # The details belong to the session that has the context, not to a successor.
+            _answer(service, callback.callback_id, STALE)
+            return True
+        return _continue_in_current_session(service, callback, project_id, record, label)
     text = request_text(body, label)
     message = TopicMessage(
         update_id=0,
@@ -171,6 +179,64 @@ def handle_session_handoff(
         # The press is already settled; a repeat is refused by the record.
         survived("session_handoff.markup", error)
     return True
+
+
+def _continue_in_current_session(
+    service: Any, callback: TopicCallback, project_id: str, record: str, label: str
+) -> bool:
+    """«Свой вариант»: the owner describes the variant to the session that has the context.
+
+    No successor is opened. The label reaches the current session as the owner's
+    ordinary reply, so the agent asks for the variant, works it into its handoff
+    and offers a fresh control. The press is spent only once ingress accepted it.
+    """
+    if not forward_press_as_reply(service, callback, project_id, label):
+        _answer(service, callback.callback_id, "Hub не смог принять нажатие, попробуй ещё раз")
+        return False
+    if _admitted_text(service.state, callback) not in (None, label):
+        # Another press of this card won admission for the same message id.
+        _answer(service, callback.callback_id, USED)
+        return True
+    service.state.claim_callback(
+        record, observer_agent_id=getattr(service, "ingress_identity", service.agent.agent_id)
+    )
+    try:
+        service.telegram.call(
+            "editMessageReplyMarkup",
+            chat_id=callback.chat_id,
+            message_id=callback.message_id,
+            reply_markup=json.dumps(done_keyboard(label), ensure_ascii=False),
+        )
+        service.telegram.answer_callback(callback.callback_id, f"Отправлено: {label}")
+    except TelegramError as error:
+        survived("session_handoff.markup", error)
+    return True
+
+
+def _admitted_text(state: Any, callback: TopicCallback) -> str | None:
+    row = state._connection.execute(
+        """SELECT input_text FROM provider_job_inputs
+           WHERE chat_id = ? AND message_id = ? ORDER BY part_index LIMIT 1""",
+        (callback.chat_id, callback.message_id),
+    ).fetchone()
+    return None if row is None else str(row[0])
+
+
+def _saved_options(
+    saved: str | None, labels: tuple[str, ...]
+) -> tuple[str, tuple[str, ...]] | None:
+    """The saved answer and options, if they are those of the delivered control.
+
+    Cards delivered before options were numbered keep their stored labels, so the
+    old grammar is accepted for them.
+    """
+    if saved is None:
+        return None
+    for normalize in (True, False):
+        extracted = extract_handoff(saved, normalize=normalize)
+        if extracted is not None and extracted[1] == labels:
+            return extracted
+    return None
 
 
 def _session_refusal(state: Any, topic_id: int, job: Any) -> str | None:

@@ -28,6 +28,7 @@ from hermes_codex_router.incoming_materials import IncomingMaterialDraft
 from hermes_codex_router.metadata import format_agent_response
 from hermes_codex_router.models import Project, ProjectRegistry
 from hermes_codex_router.provider_catalog_cache import CachedProviderModel, CatalogSnapshot
+from hermes_codex_router.reply_choices import CUSTOM_CHOICE_LABEL
 from hermes_codex_router.service import ProjectHubService
 from hermes_codex_router.session_handoff import (
     HANDOFF_PART_MARKER,
@@ -67,9 +68,12 @@ class GrammarTests(unittest.TestCase):
     def test_options_case_and_spacing(self) -> None:
         self.assertEqual(
             extract_handoff(f"{ANSWER}\n  [[ HANDOFF : Релиз |  Кнопка ]]  \n"),
-            (ANSWER, ("Релиз", "Кнопка")),
+            (ANSWER, ("1. Релиз", "2. Кнопка", CUSTOM_CHOICE_LABEL)),
         )
-        self.assertEqual(extract_handoff(f"{ANSWER}\n[[handoff: Релиз]]"), (ANSWER, ("Релиз",)))
+        self.assertEqual(
+            extract_handoff(f"{ANSWER}\n[[handoff: Релиз]]"),
+            (ANSWER, ("1. Релиз", CUSTOM_CHOICE_LABEL)),
+        )
 
     def test_invalid_markers_leave_the_text_alone(self) -> None:
         for text in (
@@ -113,6 +117,31 @@ class GrammarTests(unittest.TestCase):
         for data in ("ho:7:0123456789ab", "ho:done", "ch:1:0123456789ab", "ho:1:XYZ"):
             self.assertIsNone(parse_handoff_callback(data))
 
+    def test_options_are_numbered_and_end_with_the_custom_choice(self) -> None:
+        for body, expected in (
+            ("1. Ship | 2. Wait", ("1. Ship", "2. Wait")),
+            ("A | B | Свой вариант", ("1. A", "2. B")),
+            ("a | b | c | d | e", ("1. a", "2. b", "3. c", "4. d", "5. e")),
+        ):
+            self.assertEqual(
+                extract_handoff(f"{ANSWER}\n[[handoff: {body}]]"),
+                (ANSWER, (*expected, CUSTOM_CHOICE_LABEL)),
+                body,
+            )
+        for body, expected in (
+            ("1. Ship | 2. Свой вариант", ("1. Ship",)),
+            ("1. Ship | Wait", ("1. Ship", "2. Wait")),
+        ):
+            self.assertEqual(
+                extract_handoff(f"{ANSWER}\n[[handoff: {body}]]"),
+                (ANSWER, (*expected, CUSTOM_CHOICE_LABEL)),
+                body,
+            )
+        self.assertIsNone(extract_handoff(f"{ANSWER}\n[[handoff: A | Свой вариант | B]]"))
+        for body in ("a | b | c | d | e | f", "Свой вариант", "x | " + "y" * 38):
+            marker = f"{ANSWER}\n[[handoff: {body}]]"
+            self.assertIsNone(extract_handoff(marker), body)
+
     def test_request_text_labels_provenance_and_bounds(self) -> None:
         plain = request_text(ANSWER, None)
         chosen = request_text(ANSWER, "Релиз")
@@ -129,7 +158,7 @@ class GrammarTests(unittest.TestCase):
             {"Agent": "Example", "Context remaining": "13.0% (26,000 tokens)"},
         )
         visible, options = split_handoff_suffix(html)
-        self.assertEqual(options, ("A",))
+        self.assertEqual(options, ("1. A", CUSTOM_CHOICE_LABEL))
         self.assertIn("13.0% (26,000 tokens)", visible)
         self.assertNotIn("handoff", visible)
         html = format_agent_response(f"{ANSWER}\n[[handoff]]\n[[choices: A | B]]", {})
@@ -364,7 +393,8 @@ class PressTests(unittest.TestCase):
         job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз | Кнопка]]")
         self.assertEqual(self.hub.sent[-1][2], HANDOFF_PROMPT_HTML)
         self.assertEqual(
-            self.hub.markups[-1], keyboard(("Релиз", "Кнопка"), handoff_binding(job_id))
+            self.hub.markups[-1],
+            keyboard(("1. Релиз", "2. Кнопка", CUSTOM_CHOICE_LABEL), handoff_binding(job_id)),
         )
         self.assertEqual(control, 555)
 
@@ -397,18 +427,90 @@ class PressTests(unittest.TestCase):
         self.assertEqual(self.state.get_session(self.s1.session_id).status, "archived")
         [(message_id, text)] = self.jobs_in(s2.session_id)
         self.assertEqual(message_id, control)
-        self.assertEqual(text, request_text(ANSWER, "Релиз"))
+        self.assertEqual(text, request_text(ANSWER, "1. Релиз"))
         markups = [
             params for method, params in self.hub.calls if method == "editMessageReplyMarkup"
         ]
         self.assertEqual(
             json.loads(str(markups[-1]["reply_markup"]))["inline_keyboard"][0][0]["text"],
-            "✓ ▶ Релиз",
+            "✓ ▶ 1. Релиз",
         )
         # A second press, even of another option, changes nothing.
         self.assertTrue(self.press(control, f"ho:0:{binding}", callback_id="cb-2"))
         self.assertEqual(self.state.active_session(self.topic_id), s2)
         self.assertEqual(len(self.jobs_in(s2.session_id)), 1)
+
+    def test_custom_choice_press_stays_in_the_current_session_as_the_owners_reply(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз | Кнопка]]")
+        forwarded: list[tuple[int, str]] = []
+
+        def ingress(update: Any) -> bool:
+            forwarded.append((update["message"]["message_id"], update["message"]["text"]))
+            return True
+
+        cast(Any, self.service).handle_update = ingress
+        self.assertTrue(self.press(control, f"ho:3:{handoff_binding(job_id)}"))
+        # No successor: «Свой вариант» goes to the current session as ordinary input.
+        self.assertEqual(forwarded, [(control, CUSTOM_CHOICE_LABEL)])
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+        self.assertEqual(self.state.get_session(self.s1.session_id).status, self.s1.status)
+        markups = [
+            params for method, params in self.hub.calls if method == "editMessageReplyMarkup"
+        ]
+        self.assertIn(f"✓ ▶ {CUSTOM_CHOICE_LABEL}", json.dumps(markups[-1], ensure_ascii=False))
+        self.press(control, f"ho:3:{handoff_binding(job_id)}", callback_id="again")
+        self.assertEqual(self.hub.callbacks[-1][1], "Кнопка уже использована")
+        self.assertEqual(len(forwarded), 1)
+
+    def test_custom_choice_press_is_kept_usable_when_ingress_refuses(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        cast(Any, self.service).handle_update = lambda update: False
+        self.assertFalse(self.press(control, f"ho:2:{handoff_binding(job_id)}"))
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+        self.assertFalse(
+            self.state._connection.execute(
+                "SELECT 1 FROM observed_callbacks WHERE callback_id LIKE 'handoff:%'"
+            ).fetchall()
+        )
+
+    def test_custom_choice_is_refused_when_a_successor_replaced_the_source_session(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.select_model()
+        forwarded: list[object] = []
+        cast(Any, self.service).handle_update = lambda update: forwarded.append(update) or True
+        self.press(control, f"ho:2:{handoff_binding(job_id)}")
+        self.assertEqual(self.hub.callbacks[-1][1], "Кнопка устарела")
+        self.assertEqual(forwarded, [])
+
+    def test_custom_choice_press_that_lost_admission_to_another_press_is_not_marked(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        cast(Any, self.service).handle_update = lambda update: True
+        with mock.patch(
+            "hermes_codex_router.session_handoff_callback._admitted_text",
+            return_value=request_text(ANSWER, "1. Релиз"),
+        ):
+            self.press(control, f"ho:2:{handoff_binding(job_id)}")
+        self.assertEqual(self.hub.callbacks[-1][1], "Кнопка уже использована")
+        self.assertFalse(
+            self.state._connection.execute(
+                "SELECT 1 FROM observed_callbacks WHERE callback_id LIKE 'handoff:%'"
+            ).fetchall()
+        )
+
+    def test_card_stored_before_numbering_keeps_working(self) -> None:
+        with mock.patch(
+            "hermes_codex_router.session_handoff._numbered_with_custom",
+            lambda labels, minimum=1: labels,
+        ):
+            job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз | Кнопка]]")
+        self.assertEqual(
+            extract_handoff(f"{ANSWER}\n[[handoff: Релиз | Кнопка]]", normalize=False),
+            (ANSWER, ("Релиз", "Кнопка")),
+        )
+        self.assertTrue(self.press(control, f"ho:2:{handoff_binding(job_id)}"))
+        s2 = self.state.active_session(self.topic_id)
+        assert s2 is not None
+        self.assertEqual(self.jobs_in(s2.session_id), [(control, request_text(ANSWER, "Кнопка"))])
 
     def test_plain_press_carries_no_option(self) -> None:
         job_id, control = self.answer(f"{ANSWER}\n[[handoff]]")
@@ -424,7 +526,7 @@ class PressTests(unittest.TestCase):
         self.press(control, f"ho:2:{binding}")
         self.assertEqual(self.state.active_session(self.topic_id), selected)
         self.assertEqual(
-            self.jobs_in(selected.session_id), [(control, request_text(ANSWER, "Кнопка"))]
+            self.jobs_in(selected.session_id), [(control, request_text(ANSWER, "2. Кнопка"))]
         )
         self.press(control, f"ho:1:{binding}", callback_id="again")
         self.assertEqual(self.hub.callbacks[-1][1], "Кнопка уже использована")
@@ -557,7 +659,7 @@ class PressTests(unittest.TestCase):
         self.press(control, f"ho:0:{binding}", bot=4242)  # Not the Hub bot's message.
         self.press(control - 1, f"ho:0:{binding}", callback_id="cb-2")  # Not the control.
         self.press(control, "ho:0:0123456789ab", callback_id="cb-3")  # Wrong binding.
-        self.press(control, f"ho:2:{binding}", callback_id="cb-4")  # No such option.
+        self.press(control, f"ho:3:{binding}", callback_id="cb-4")  # No such option.
         self.press(control, f"ho:0:{binding}", sender=7, callback_id="cb-5")  # Not the owner.
         self.assert_unchanged()
 
