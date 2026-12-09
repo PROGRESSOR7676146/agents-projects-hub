@@ -363,7 +363,16 @@ def drain(
         pause_id = uuid.uuid4().hex[:12]
         timer = RESUME_UNIT + pause_id
         armed = host.now()  # The timer counts elapsed time too.
-        host.arm_resume(timer, resume_after, [*resume_argv, "--pause-id", pause_id])
+        try:
+            host.arm_resume(timer, resume_after, [*resume_argv, "--pause-id", pause_id])
+        except (OSError, subprocess.SubprocessError) as exc:
+            # Nothing is stopped yet and no receipt exists: refuse as a structured result
+            # instead of a traceback, and drop a half-created timer if there is one.
+            try:
+                host.disarm_resume(timer)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            raise Refused(f"could not arm the resume timer: {type(exc).__name__}") from exc
         stopped: list[str] = []
         pausing = {"outcome": "PAUSING", "pause_id": pause_id, "resume_unit": timer}
         try:

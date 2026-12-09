@@ -51,3 +51,14 @@ The receipt, a refused drain and the verification result are written as
 when the host was not actually restarted since the drain. Do not run
 `drain` from a Hub-hosted turn: that turn keeps Hub busy, so the drain can
 only time out.
+
+## Release acceptance of the resume timer
+
+The timer's run is bound to its pause: `resume --pause-id ID` with an ID that
+is not the current pause answers `NOTHING_TO_RESUME` and changes nothing, and
+with the current ID it resumes Hub once. A release that changes this command
+keeps both checks in its acceptance. The stale-ID check is safe on a running
+Hub and may run at any time. The matching-ID check needs a real pause, so it
+belongs to a scheduled restart window, never to a daytime test. If the timer
+cannot be armed, `drain` refuses before stopping anything (exit 2, reason
+`could not arm the resume timer`).
