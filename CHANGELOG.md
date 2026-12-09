@@ -5,6 +5,9 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Reply choice buttons are numbered and always end with «Свой вариант» (ADR 0097, 2026-12-09
+  amendment). Agents offer 2–5 options; Hub numbers them and adds the custom choice.
+
 ## [0.11.47] - 2026-12-09
 
 - The one-tap fresh-session handoff card no longer goes stale when the answer's own

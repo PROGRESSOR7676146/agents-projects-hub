@@ -111,7 +111,8 @@ addressing (ADR 0111).
 - **REQ-UX-006 (Implemented for project topics, ADR 0097):** Decision buttons MAY offer bounded
   choices, but callbacks MUST remain persisted and bound to the owner, topic and session;
   model-supplied commands MUST NOT execute directly. A press MUST act only as the sender's ordinary
-  reply with the label.
+  reply with the label. Every offered choice MUST consist of 2–5 numbered or lettered options
+  followed by a last «Свой вариант» button that Hub adds when the provider did not.
 - **REQ-UX-007 (Planned):** Complex reversible work MAY offer a durable 60-second
   Start/Clarify/Cancel grace period after explaining its approach; simple work starts immediately.
   Timer expiry MUST NOT authorize destruction or new authority, and restart, correction and stop

@@ -4,6 +4,7 @@ import unittest
 
 from hermes_codex_router.reply_choices import (
     CHOICE_PART_MARKER,
+    CUSTOM_CHOICE_LABEL,
     append_choice_suffix,
     choice_part_html,
     extract_reply_choices,
@@ -19,11 +20,42 @@ class ReplyChoicesTests(unittest.TestCase):
     def test_trailing_marker_is_removed_and_labels_are_returned(self) -> None:
         text, labels = extract_reply_choices("Pick one.\n\n[[choices: Yes | No | Later]]\n")
         self.assertEqual(text, "Pick one.")
-        self.assertEqual(labels, ("Yes", "No", "Later"))
+        self.assertEqual(labels, ("1. Yes", "2. No", "3. Later", CUSTOM_CHOICE_LABEL))
 
     def test_marker_is_case_insensitive_and_tolerates_spacing(self) -> None:
         text, labels = extract_reply_choices("Q?\n[[ Choices :  A  |B ]]")
-        self.assertEqual((text, labels), ("Q?", ("A", "B")))
+        self.assertEqual((text, labels), ("Q?", ("1. A", "2. B", CUSTOM_CHOICE_LABEL)))
+
+    def test_provider_numbering_is_kept_and_not_doubled(self) -> None:
+        for body, expected in (
+            ("1. Ship | 2. Wait", ("1. Ship", "2. Wait")),
+            ("A) Ship | B) Wait", ("A) Ship", "B) Wait")),
+            ("А. Ship | Б. Wait", ("А. Ship", "Б. Wait")),
+        ):
+            _, labels = extract_reply_choices(f"Q\n[[choices: {body}]]")
+            self.assertEqual(labels, (*expected, CUSTOM_CHOICE_LABEL), body)
+
+    def test_provider_custom_choice_is_not_duplicated(self) -> None:
+        for custom in ("Свой вариант", "свой вариант"):
+            _, labels = extract_reply_choices(f"Q\n[[choices: A | B | {custom}]]")
+            self.assertEqual(labels, ("1. A", "2. B", CUSTOM_CHOICE_LABEL))
+
+    def test_five_options_fit_with_the_custom_choice_and_six_do_not(self) -> None:
+        _, labels = extract_reply_choices("Q\n[[choices: a | b | c | d | e]]")
+        self.assertEqual(len(labels), 6)
+        self.assertEqual(labels[-1], CUSTOM_CHOICE_LABEL)
+        source = "Q\n[[choices: a | b | c | d | e | f]]"
+        self.assertEqual(extract_reply_choices(source), (source, ()))
+
+    def test_a_custom_choice_alone_is_not_a_choice(self) -> None:
+        source = "Q\n[[choices: A | Свой вариант]]"
+        self.assertEqual(extract_reply_choices(source), (source, ()))
+
+    def test_a_label_too_long_once_numbered_leaves_the_text_visible(self) -> None:
+        source = "Q\n[[choices: A | " + "x" * 38 + "]]"
+        self.assertEqual(extract_reply_choices(source), (source, ()))
+        _, labels = extract_reply_choices("Q\n[[choices: A | " + "x" * 37 + "]]")
+        self.assertEqual(len(labels[1]), 40)
 
     def test_text_without_marker_is_unchanged(self) -> None:
         self.assertEqual(extract_reply_choices("Plain answer"), ("Plain answer", ()))
@@ -45,7 +77,7 @@ class ReplyChoicesTests(unittest.TestCase):
     def test_marker_after_a_closed_code_fence_is_used(self) -> None:
         for fence in ("```\ncode\n```\n", "~~~~\ncode\n~~~~~\n", "````\n```\n````\n"):
             text, labels = extract_reply_choices("Before\n" + fence + "[[choices: A | B]]")
-            self.assertEqual(labels, ("A", "B"), fence)
+            self.assertEqual(labels, ("1. A", "2. B", CUSTOM_CHOICE_LABEL), fence)
             self.assertEqual(text, ("Before\n" + fence).rstrip())
 
     def test_invalid_label_sets_leave_the_text_visible(self) -> None:
@@ -62,7 +94,7 @@ class ReplyChoicesTests(unittest.TestCase):
 
     def test_marker_alone_is_not_removed_into_an_empty_answer(self) -> None:
         source = "[[choices: A | B]]"
-        self.assertEqual(extract_reply_choices(source), ("", ("A", "B")))
+        self.assertEqual(extract_reply_choices(source), ("", ("1. A", "2. B", CUSTOM_CHOICE_LABEL)))
 
     def test_choice_part_round_trips_escaped_labels(self) -> None:
         labels = ("A & B", "<tag>", "Нет")

@@ -59,8 +59,9 @@ class ReplyChoiceDeliveryTests(unittest.TestCase):
                 hub.markups[0],
                 {
                     "inline_keyboard": [
-                        [{"text": "Yes", "callback_data": f"ch:0:{binding}"}],
-                        [{"text": "No", "callback_data": f"ch:1:{binding}"}],
+                        [{"text": "1. Yes", "callback_data": f"ch:0:{binding}"}],
+                        [{"text": "2. No", "callback_data": f"ch:1:{binding}"}],
+                        [{"text": "Свой вариант", "callback_data": f"ch:2:{binding}"}],
                     ]
                 },
             )
