@@ -219,7 +219,23 @@ class PressTests(unittest.TestCase):
 
     # Fixture: one answer with a delivered handoff control ------------------
 
-    def answer(self, text: str, message_id: int = 10) -> tuple[str, int]:
+    def absorb_follow_up(self, parent_job_id: str, child_job_id: str, *, turn: str) -> None:
+        """What a steer leaves behind: a completed follow-up absorbed into its parent's turn."""
+        with self.state._connection:
+            self.state._connection.execute(
+                "UPDATE provider_jobs SET status = 'completed' WHERE job_id = ?", (child_job_id,)
+            )
+            self.state._connection.execute(
+                """INSERT INTO provider_job_absorptions
+                   (child_job_id, parent_job_id, provider_turn_id, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (child_job_id, parent_job_id, turn, datetime.now(timezone.utc).isoformat()),
+            )
+
+    def answer(
+        self, text: str, message_id: int = 10, *, absorb: str | None = None
+    ) -> tuple[str, int]:
+        """One delivered answer; ``absorb`` adds a follow-up taken in by this turn or by another."""
         state = self.state
         session = state.active_session(self.topic_id)
         assert session is not None
@@ -239,6 +255,35 @@ class PressTests(unittest.TestCase):
         leased = state.lease_provider_job("codex", "test-worker")
         assert leased is not None and leased.lease_token is not None
         state.mark_provider_job_executing(job.job_id, leased.lease_token)
+        follow_up, _ = (
+            state.enqueue_provider_job(
+                idempotency_key=f"telegram:{CHAT}:{message_id + 1}",
+                chat_id=CHAT,
+                message_id=message_id + 1,
+                topic_id=self.topic_id,
+                agent_id="codex",
+                session_id=session.session_id,
+                session_generation=session.generation,
+                provider_session_id=None,
+                model=session.model,
+                effort=session.effort,
+                payload_text="fictional follow-up",
+            )
+            if absorb
+            else (None, False)
+        )
+        if follow_up is not None:
+            state._connection.execute(
+                """INSERT INTO provider_execution_checkpoints
+                   (job_id, provider_thread_id, project_root, provider_turn_id, updated_at)
+                   VALUES (?, 'thread-example', '/example/root', 'turn-example', ?)""",
+                (job.job_id, datetime.now(timezone.utc).isoformat()),
+            )
+            self.absorb_follow_up(
+                job.job_id,
+                follow_up.job_id,
+                turn="turn-example" if absorb == "same_turn" else "turn-other",
+            )
         state.commit_provider_result(
             job.job_id,
             leased.lease_token,
@@ -535,6 +580,32 @@ class PressTests(unittest.TestCase):
         self.assertIn("прошлой сессии", self.hub.callbacks[-1][1])
         self.assertEqual(self.state.active_session(self.topic_id), manual)
         self.assertEqual(self.jobs_in(manual.session_id), [])
+
+    def test_press_after_input_absorbed_into_the_source_turn_opens_the_successor(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff]]", absorb="same_turn")
+        self.press(control, f"ho:0:{handoff_binding(job_id)}")
+        self.assertEqual(self.hub.callbacks[-1][1], "Новая сессия начата")
+        self.assertNotEqual(self.state.active_session(self.topic_id), self.s1)
+
+    def test_input_absorbed_by_another_turn_keeps_the_card_stale(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff]]", absorb="other_turn")
+        self.press(control, f"ho:0:{handoff_binding(job_id)}")
+        self.assertIn("уже была работа", self.hub.callbacks[-1][1])
+        self.assert_unchanged()
+        # The transaction refuses on its own as well.
+        with mock.patch(
+            "hermes_codex_router.session_handoff_callback._session_refusal", return_value=None
+        ):
+            self.press(control, f"ho:0:{handoff_binding(job_id)}", callback_id="cb-2")
+        self.assert_unchanged()
+        self.assertFalse(self.state.message_already_observed(CHAT, control))
+
+    def test_absorbed_input_does_not_hide_a_real_later_turn(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff]]", absorb="same_turn")
+        self.answer("Later answer", message_id=20)
+        self.press(control, f"ho:0:{handoff_binding(job_id)}")
+        self.assertIn("уже была работа", self.hub.callbacks[-1][1])
+        self.assert_unchanged()
 
     def test_press_after_queued_work_is_refused(self) -> None:
         job_id, control = self.answer(f"{ANSWER}\n[[handoff]]")

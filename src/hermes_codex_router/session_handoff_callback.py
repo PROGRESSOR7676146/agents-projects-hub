@@ -117,7 +117,7 @@ def handle_session_handoff(
             topic=topic,
             session=target,
             prompt=text,
-            session_handoff=HandoffAdmission(source.session_id, job.topic_sequence),
+            session_handoff=HandoffAdmission(source.session_id, job.topic_sequence, job.job_id),
         )
     )
     if isinstance(result, DuplicateAdmission):
@@ -184,7 +184,9 @@ def _session_refusal(state: Any, topic_id: int, job: Any) -> str | None:
     ):
         return "Кнопка относится к прошлой сессии: в теме уже другая сессия"
     if has_later_handoff_input(
-        state._connection, topic_id, HandoffAdmission(job.session_id, job.topic_sequence)
+        state._connection,
+        topic_id,
+        HandoffAdmission(job.session_id, job.topic_sequence, job.job_id),
     ):
         return "После этого ответа в сессии уже была работа, кнопка устарела"
     if active.writer_mode != "telegram":
