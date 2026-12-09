@@ -19,6 +19,14 @@ class TelegramInteractionPromptTests(unittest.TestCase):
         self.assertEqual(telegram_contract_version("antigravity"), 1)
         self.assertEqual(telegram_contract_version("hermes"), 1)
 
+    def test_choice_rule_reaches_full_contract_and_reminder(self) -> None:
+        for runtime in ("codex", "claude"):
+            for new_session in (True, False):
+                prompt = telegram_developer_instructions(runtime=runtime, new_session=new_session)
+                with self.subTest(runtime=runtime, new_session=new_session):
+                    self.assertIn("«Свой вариант»", prompt)
+                    self.assertIn("2–5", prompt)
+
     def test_new_session_receives_full_contract_and_provider_note(self) -> None:
         prompt = telegram_developer_instructions(runtime="codex", new_session=True)
 

@@ -41,3 +41,23 @@ from the model or the button.
   press and the mark shows the label that was actually admitted.
 - An expired callback query is acknowledged best-effort and never fails the press.
 - Installed and live Telegram acceptance remain pending.
+
+## Amendment 2026-12-09: numbered options and a last custom choice
+
+Owner request: every choice among several options ends with «Свой вариант», and
+the options are numbered or lettered so the owner can refer to them.
+
+Hub enforces this when it extracts the line, not the model. A provider offers 2–5
+options. Hub numbers them `1. …`, `2. …` unless one already starts with a number
+or letter marker (`1.`, `A)`), and adds «Свой вариант» as the last label, so a
+valid line always yields 3–6 buttons. A provider-written «Свой вариант» is not
+duplicated. A line whose options are fewer than two or more than five, or whose
+numbered label exceeds 40 characters, stays visible text as before; the contract
+asks for labels of at most 36 characters. The rule applies to every choice line,
+including a yes/no pair.
+
+A press of «Свой вариант» is an ordinary reply; the contract tells the agent to ask
+for the owner's variant in one sentence and start nothing until it arrives.
+Stored parts from earlier releases still parse and still work. `[[handoff]]`
+continuation options are not changed here.
+

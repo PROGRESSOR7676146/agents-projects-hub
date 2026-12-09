@@ -483,7 +483,11 @@ class WorkerExecutionPhaseTests(unittest.TestCase):
         incoming = PreparedIncomingMaterials("", (), (), None, ())
         choices = "[[choices: Yes | No]]"
         for answer, notice, expected in (
-            ("Choose.\n" + choices, "\n\nAttachment unavailable", ("Yes", "No")),
+            (
+                "Choose.\n" + choices,
+                "\n\nAttachment unavailable",
+                ("1. Yes", "2. No", "Свой вариант"),
+            ),
             ("Done.", "\n\nAttachment unavailable\n" + choices, ()),
             ("Done.", "\n\nAttachment unavailable\n[[handoff]]", ()),
         ):

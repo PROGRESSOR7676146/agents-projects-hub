@@ -22,6 +22,9 @@ CHOICE_PART_MARKER = "[[hub-choices:v1]]"
 _BOUND = re.compile(r"^\[\[hub-choices:v1:(?P<binding>[0-9a-f]{12})\]\]$")
 _CALLBACK = re.compile(r"^ch:(?P<index>[0-9]):(?P<binding>[0-9a-f]{12})$")
 CHOICE_PROMPT_HTML = "Выберите вариант:"
+# Hub ends every offered choice with this label (ADR 0097, 2026-12-09 amendment).
+CUSTOM_CHOICE_LABEL = "Свой вариант"
+_NUMBERED = re.compile(r"^(?:\d{1,2}|[A-Za-zА-Яа-я])[.)]\s")
 
 _MARKER = re.compile(r"^\[\[\s*choices\s*:(?P<body>[^\[\]\n]*)\]\]$", re.IGNORECASE)
 
@@ -74,9 +77,21 @@ def extract_reply_choices(text: str) -> tuple[str, tuple[str, ...]]:
         # The marker is inside an unclosed code fence: it is example content.
         return text, ()
     labels = _valid_labels(match.group("body").split("|"))
+    if labels is not None:
+        labels = _numbered_with_custom(labels)
     if labels is None:
         return text, ()
     return "\n".join(preceding).rstrip(), labels
+
+
+def _numbered_with_custom(labels: tuple[str, ...]) -> tuple[str, ...] | None:
+    """Number the options unless the provider did, and end with the custom choice."""
+    options = labels[:-1] if labels[-1].casefold() == CUSTOM_CHOICE_LABEL.casefold() else labels
+    if not MIN_CHOICES <= len(options) <= MAX_CHOICES - 1:
+        return None
+    if not any(_NUMBERED.match(label) for label in options):
+        options = tuple(f"{index}. {label}" for index, label in enumerate(options, start=1))
+    return _valid_labels([*options, CUSTOM_CHOICE_LABEL])
 
 
 def session_binding(session_id: str) -> str:
