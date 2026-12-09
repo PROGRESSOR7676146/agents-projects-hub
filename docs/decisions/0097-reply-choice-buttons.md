@@ -59,5 +59,5 @@ including a yes/no pair.
 A press of «Свой вариант» is an ordinary reply; the contract tells the agent to ask
 for the owner's variant in one sentence and start nothing until it arrives.
 Stored parts from earlier releases still parse and still work. `[[handoff]]`
-continuation options are not changed here.
+continuation options follow the same rule (ADR 0114, same amendment date).
 

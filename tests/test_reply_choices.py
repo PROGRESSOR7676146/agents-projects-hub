@@ -40,6 +40,14 @@ class ReplyChoicesTests(unittest.TestCase):
             _, labels = extract_reply_choices(f"Q\n[[choices: A | B | {custom}]]")
             self.assertEqual(labels, ("1. A", "2. B", CUSTOM_CHOICE_LABEL))
 
+    def test_provider_numbered_custom_choice_and_mixed_numbering(self) -> None:
+        _, labels = extract_reply_choices("Q\n[[choices: 1. A | 2. B | 3. Свой вариант]]")
+        self.assertEqual(labels, ("1. A", "2. B", CUSTOM_CHOICE_LABEL))
+        _, labels = extract_reply_choices("Q\n[[choices: 1. A | B]]")
+        self.assertEqual(labels, ("1. A", "2. B", CUSTOM_CHOICE_LABEL))
+        source = "Q\n[[choices: A | Свой вариант | B]]"
+        self.assertEqual(extract_reply_choices(source), (source, ()))
+
     def test_five_options_fit_with_the_custom_choice_and_six_do_not(self) -> None:
         _, labels = extract_reply_choices("Q\n[[choices: a | b | c | d | e]]")
         self.assertEqual(len(labels), 6)

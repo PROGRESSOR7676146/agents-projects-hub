@@ -84,14 +84,28 @@ def extract_reply_choices(text: str) -> tuple[str, tuple[str, ...]]:
     return "\n".join(preceding).rstrip(), labels
 
 
-def _numbered_with_custom(labels: tuple[str, ...]) -> tuple[str, ...] | None:
+def _numbered_with_custom(
+    labels: tuple[str, ...], *, minimum: int = MIN_CHOICES
+) -> tuple[str, ...] | None:
     """Number the options unless the provider did, and end with the custom choice."""
-    options = labels[:-1] if labels[-1].casefold() == CUSTOM_CHOICE_LABEL.casefold() else labels
-    if not MIN_CHOICES <= len(options) <= MAX_CHOICES - 1:
+    options = labels[:-1] if _is_custom(labels[-1]) else labels
+    if not minimum <= len(options) <= MAX_CHOICES - 1:
         return None
-    if not any(_NUMBERED.match(label) for label in options):
-        options = tuple(f"{index}. {label}" for index, label in enumerate(options, start=1))
+    if any(_is_custom(label) for label in options):
+        return None  # The custom choice is Hub's, and only the last one.
+    # Keep the provider's own markers; number only the options that lack one.
+    options = tuple(
+        label if _NUMBERED.match(label) else f"{index}. {label}"
+        for index, label in enumerate(options, start=1)
+    )
     return _valid_labels([*options, CUSTOM_CHOICE_LABEL])
+
+
+def _is_custom(label: str) -> bool:
+    """Whether a label is the custom choice, with or without a provider marker."""
+    marker = _NUMBERED.match(label)
+    text = label[marker.end() :] if marker else label
+    return text.strip().casefold() == CUSTOM_CHOICE_LABEL.casefold()
 
 
 def session_binding(session_id: str) -> str:
