@@ -5,6 +5,14 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.47] - 2026-12-09
+
+- The one-tap fresh-session handoff card no longer goes stale when the answer's own
+  turn had already taken in a confirmed follow-up (ADR 0114, 2026-12-08 amendment).
+  Only follow-ups proven absorbed into that turn, decided from durable evidence and
+  not from clocks, are exempt; a separate later turn, a foreign parent or session, an
+  unconfirmed or ambiguous follow-up and any other turn's steer still close the card.
+
 ## [0.11.46] - 2026-12-08
 
 - The installed `agents-projects-hub-wsl-pause` command drains Hub for a host

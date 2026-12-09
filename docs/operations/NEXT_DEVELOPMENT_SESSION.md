@@ -174,8 +174,8 @@ Owner requests of 2026-11-18, taken up after the 0.11.24 deployment, in order:
    [ADR 0114, 2026-12-08 amendment](../decisions/0114-one-tap-new-session-with-handoff.md#amendment-2026-12-08-input-absorbed-into-the-source-turn-is-not-later-input):
    only follow-ups proven absorbed into that turn, without comparing clocks,
    are exempt; a separate later turn, a foreign parent or session, an unconfirmed
-   or ambiguous follow-up and any other turn's steer still close the card. Not
-   installed until a release.
+   or ambiguous follow-up and any other turn's steer still close the card.
+   Released as 0.11.47; installation waits for the owner's request.
 5. One verified update path for provider CLIs (owner, 2026-11-20), after the
    reliability work: store each native CLI build once per digest outside the
    sealed Hub release, keep a small atomic "active selection" record with the
