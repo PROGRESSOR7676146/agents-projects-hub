@@ -5,6 +5,8 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.48] - 2026-12-09
+
 - Reply choice buttons are numbered and always end with «Свой вариант» (ADR 0097, 2026-12-09
   amendment). Agents offer 2–5 options; Hub numbers them and adds the custom choice.
 - Handoff continuation options follow the same rule: one to five options, numbered, ending with
