@@ -43,8 +43,8 @@ class ReleaseIdentityTests(unittest.TestCase):
         self.assertFalse(rendered["clean_tree"])
         self.assertIs(rendered["remote_delivery_hold_recovery"], True)
         self.assertIs(rendered["remote_uncertain_decision"], True)
-        self.assertIs(rendered["receipt_bound_artifact_cleanup"], True)
-        self.assertIs(rendered["explicit_artifact_loss_declaration"], True)
+        self.assertIs(rendered["receipt_bound_artifact_cleanup"], False)
+        self.assertIs(rendered["explicit_artifact_loss_declaration"], False)
         self.assertIs(rendered["agent_mail"], True)
         output = io.StringIO()
         with (

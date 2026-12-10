@@ -30,14 +30,17 @@ class Schema62RollbackArtifactTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "state.db"
 
-    def test_target_schema_is_62(self) -> None:
-        self.assertEqual(TARGET_SCHEMA_VERSION, 62)
+    def test_target_schema_includes_the_widget_schema(self) -> None:
+        # Schema 63 (ADR 0126) is additive; the widget tables stay part of every later target.
+        self.assertGreaterEqual(TARGET_SCHEMA_VERSION, 62)
 
     def test_migration_from_61_adds_empty_widget_tables_and_backs_up_61(self) -> None:
         with patch.object(migrations, "LATEST_SCHEMA_VERSION", 61):
             migrations.migrate_database(self.path)
         result = migrations.migrate_database(self.path)
-        self.assertEqual((result.previous_version, result.current_version), (61, 62))
+        self.assertEqual(
+            (result.previous_version, result.current_version), (61, TARGET_SCHEMA_VERSION)
+        )
         assert result.backup_path is not None
         with closing(sqlite3.connect(result.backup_path)) as backup:
             self.assertEqual(backup.execute("PRAGMA user_version").fetchone()[0], 61)
@@ -63,7 +66,7 @@ class Schema62RollbackArtifactTests(unittest.TestCase):
         before = _rows(self.path)
         for _ in range(2):
             state = HubState.open(self.path, codex_permission_profile=None)
-            self.assertEqual(state.schema_version, 62)
+            self.assertEqual(state.schema_version, TARGET_SCHEMA_VERSION)
             state.close()
         self.assertEqual(_rows(self.path), before)
         with closing(sqlite3.connect(self.path)) as connection:
