@@ -13,6 +13,7 @@ from . import (
     artifact_loss_cli,
     delivery_control_cli,
     delivery_hold_cli,
+    delivery_policy_cli,
     installed_backup_cli,
     project_admin,
     registry_recovery,
@@ -197,6 +198,7 @@ def _parser() -> argparse.ArgumentParser:
     migrate.add_argument("--no-backup", action="store_true")
     delivery_hold_cli.add_parser(commands)
     delivery_control_cli.add_parser(commands)
+    delivery_policy_cli.add_parser(commands)
     artifact_loss_cli.add_parser(commands)
 
     backup = commands.add_parser("backup", help="create an SQLite-consistent state backup")
@@ -896,6 +898,7 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "migrate": _migrate_command,
     "delivery-hold": delivery_hold_cli.run,
     "delivery-control": delivery_control_cli.run,
+    "delivery-policy": delivery_policy_cli.run,
     "artifact-loss": artifact_loss_cli.run,
     "backup": _backup_command,
     "monitor": _monitor_command,

@@ -57,7 +57,15 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
   - Replacing a certain notice MUST atomically archive all parts, receipts and artifact references;
     missing historical parts or unreferenced new artifacts MUST NOT be invented.
   - Unknown final/legacy delivery MUST hold later topic outboxes and saved-result FIFO; restart and
-    age MUST NOT release it.
+    age MUST NOT release it. Only a per-answer owner decision or the standing topic policy below
+    MAY release it.
+  - A local owner MAY enable, per topic and off by default, a standing policy that lets an unknown
+    saved provider-result final stop blocking later topic work and session controls. The row MUST
+    stay unknown, never be resent, gain no receipt and keep its counts and incident; legacy rows,
+    execution notices, progress, stop, holds, writers, capacity and native uncertainty keep their
+    own guards. While such an answer is unconfirmed the Hub MUST send one deduplicated notice that
+    work continues and offer the existing private copy. Disabling MUST restore the barrier and the
+    change MUST be logged (ADR 0126).
   - Only an explicitly classified terminal resultless execution notice MAY avoid blocking later
     saved delivery; it grants no session/writer authority and leaves native/root/stop/hold checks
     intact.

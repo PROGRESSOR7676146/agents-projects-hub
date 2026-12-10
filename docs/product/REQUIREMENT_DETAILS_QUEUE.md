@@ -329,6 +329,16 @@ preserving schema/rows because46 had no writer. No Reply/assessment/replay/resen
 authority; separate exact-revision deployment/compatible rollback.
 [ADR 0063](../decisions/0063-delivery-control-reconciliation.md).
 
+Schema63 standing topic policy (ADR 0126): `topic_delivery_policies` row per topic, absent
+= off; `topic_delivery_policy_changes` append-only log; local `delivery-policy` CLI only,
+preview default. One SQL branch `standing_final_release` (unknown, purpose provider_result,
+no lease, result_ready job with saved result, same numeric destination, policy enabled) is
+OR-ed into `outbox_delivery_hold_released` and `final_control_reconciled`. No row, receipt,
+attempt or disposition is written; no resend. Separate `delivery-gap:` notice (kind
+delivery_wait) says work continues and offers the existing `/delivery` private copy;
+stale/disabled unattempted notice supersedes. Stop/hold/writer/capacity/native guards,
+legacy rows, notices and progress unchanged. Schema62 executables refuse schema63.
+
 Independent Hub notice: external queue/outbox, one exact blocking-final outbox even
 without successor. Bounded discovery validates sender/job/destination/result, skips
 bad legacy without starvation. First send rechecks effective FIFO; receipt/consent

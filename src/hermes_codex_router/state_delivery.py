@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Callable, Literal, Sequence
 from .artifacts import ValidatedArtifact
 from .delivery_control_predicates import final_control_reconciled, progress_control_reconciled
 from .delivery_hold_predicates import nonblocking_execution_notice, outbox_delivery_hold_released
+from .delivery_policy_predicates import standing_final_release
 from .delivery_receipts import DeliveryReceipts
 from .delivery_wait import prepare_delivery_waits
 from .reply_choices import choice_part_html, session_binding, split_choice_suffix
@@ -725,7 +726,9 @@ class DeliveryStateFacade:
                       (SELECT COUNT(*) FROM telegram_outbox o WHERE {nonblocking_execution_notice("o")}),
                       (SELECT COUNT(*) FROM telegram_outbox o WHERE o.status='unknown'
                        AND ({outbox_delivery_hold_released("o")} OR {final_control_reconciled("o")}
-                            OR {nonblocking_execution_notice("o")}))"""
+                            OR {nonblocking_execution_notice("o")})),
+                      (SELECT COUNT(*) FROM telegram_outbox o
+                       WHERE {standing_final_release("o")})"""
         ).fetchone()
         return {
             "unknown_delivery": int(row[0]),
@@ -733,6 +736,7 @@ class DeliveryStateFacade:
             "outstanding_delivery_holds": int(row[0]) - int(row[9]),
             "nonblocking_notice_delivery": int(row[8]),
             "released_delivery_holds": int(row[2]),
+            "standing_policy_unknown_finals": int(row[10]),
             "reconciled_final_controls": int(row[3]),
             "reconciled_progress_controls": int(row[4]),
             "outstanding_progress_holds": int(row[1]) - int(row[5]),
