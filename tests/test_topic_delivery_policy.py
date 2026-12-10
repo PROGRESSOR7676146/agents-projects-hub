@@ -111,6 +111,7 @@ class TopicDeliveryPolicyTests(unittest.TestCase):
         )
         rows = {t: self.db.execute(f"SELECT * FROM {t}").fetchall() for t in tables}
         policy = self.enable()
+        assert policy is not None
         self.assertEqual((policy.topic_id, policy.enabled), (self.topic_id, True))
         self.assertEqual(policy.authority, "local_owner_cli")
         self.assertTrue(self.queue_released())
@@ -232,6 +233,7 @@ class TopicDeliveryPolicyTests(unittest.TestCase):
         self.enable()
         self.assertTrue(self.queue_released())
         policy = self.state.set_topic_delivery_policy(self.topic_id, enabled=False)
+        assert policy is not None
         self.assertFalse(policy.enabled)
         self.assertFalse(self.queue_released())
         self.assertFalse(self.control_released())
@@ -261,8 +263,12 @@ class TopicDeliveryPolicyTests(unittest.TestCase):
     def test_setter_validates_the_topic_and_is_idempotent(self) -> None:
         with self.assertRaises(StateError):
             self.state.set_topic_delivery_policy(987654, enabled=True)
-        first = self.enable()
-        second = self.enable()
+        self.assertIsNone(self.state.set_topic_delivery_policy(self.topic_id, enabled=False))
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM topic_delivery_policy_changes").fetchone()[0], 0
+        )
+        first, second = self.enable(), self.enable()
+        assert first is not None and second is not None
         self.assertEqual((first.topic_id, first.enabled), (second.topic_id, second.enabled))
         count = self.db.execute("SELECT COUNT(*) FROM topic_delivery_policies").fetchone()[0]
         self.assertEqual(count, 1)

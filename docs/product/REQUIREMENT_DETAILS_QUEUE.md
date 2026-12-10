@@ -336,7 +336,7 @@ no lease, result_ready job with saved result, same numeric destination, policy e
 OR-ed into `outbox_delivery_hold_released` and `final_control_reconciled`. No row, receipt,
 attempt or disposition is written; no resend. Separate `delivery-gap:` notice (kind
 delivery_wait) says work continues and offers the existing `/delivery` private copy;
-stale/disabled unattempted notice supersedes. Stop/hold/writer/capacity/native guards,
+a notice suppressed before any send may serve again, an attempted one never. Stop/hold/writer/capacity/native guards,
 legacy rows, notices and progress unchanged. Schema62 executables refuse schema63.
 
 Independent Hub notice: external queue/outbox, one exact blocking-final outbox even

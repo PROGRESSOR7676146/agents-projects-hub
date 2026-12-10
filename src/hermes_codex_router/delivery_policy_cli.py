@@ -62,7 +62,7 @@ def run(args: argparse.Namespace) -> int:
         enabled = policy is not None and policy.enabled
         counts = state._connection.execute(
             "SELECT COUNT(*) FROM telegram_outbox o JOIN provider_jobs j ON j.job_id=o.job_id "
-            "WHERE j.topic_id=? AND o.status='unknown'",
+            "WHERE j.topic_id=? AND o.status='unknown' AND o.purpose='provider_result'",
             (topic_id,),
         ).fetchone()[0]
     print(
@@ -71,10 +71,12 @@ def run(args: argparse.Namespace) -> int:
                 "topic_id": topic_id,
                 "enabled": enabled,
                 "set_at": policy.set_at if policy is not None else None,
-                "unknown_finals_in_topic": int(counts),
+                "unknown_provider_results_in_topic": int(counts),
                 "automatic_resend": False,
                 "productive_replay_authorized": False,
-                "effect": EFFECT if enabled else "Policy is off; unknown finals block the topic.",
+                "effect": EFFECT
+                if enabled
+                else "No standing release; only per-answer owner decisions release an unknown final.",
             },
             indent=2,
         )

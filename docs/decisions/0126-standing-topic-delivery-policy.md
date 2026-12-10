@@ -29,8 +29,8 @@ which the schema does not allow, and a resend cannot be proven duplicate-free.
    numeric chat and thread. No Telegram setter exists in this decision.
 2. **One read predicate.** `standing_final_release(outbox)` is true for a row that
    is `unknown`, has purpose `provider_result`, no lease, a `result_ready` job with a
-   saved result, and the same numeric chat, thread and sender as the topic whose
-   policy is enabled. It is added to `outbox_delivery_hold_released` (queue, widget,
+   saved result and a reply target, and the same numeric chat, thread and sender as the
+   topic whose policy is enabled; the destination must be one the notice can address. It is added to `outbox_delivery_hold_released` (queue, widget,
    outcomes, counts) and to `final_control_reconciled` (session controls, adoption,
    relocation, lane and scope guards, job-level control predicate). Legacy rows,
    execution notices and progress deliveries never match.
@@ -45,9 +45,13 @@ which the schema does not allow, and a resend cannot be proven duplicate-free.
    private copy. It is deduplicated, suppressed if the policy is switched off before
    its first send, and uses the existing exact-warning reply and private-copy flow,
    whose lookup now accepts both notice keys.
-5. **Kill switch.** Disabling the policy removes the release at once because the
-   predicate is dynamic: the old blocking behaviour returns for rows still unknown,
-   and the log keeps who changed what and when.
+5. **Kill switch, prospective only.** Disabling removes the standing branch from every
+   later guard evaluation, so a row that is still unknown blocks the topic again. It does
+   not cancel work already admitted or a successor already leased, does not undo an
+   accepted session change, and does not revoke any per-answer decision the owner
+   recorded. The log keeps who changed what and when. A gap notice suppressed before its
+   first send may serve again after a later enable; an attempted or delivered notice
+   keeps its key and is never revived.
 6. **Not weakened.** Stop requests, owner and native holds, local writers, capacity,
    the one-active-turn lane rule, native uncertainty, indeterminate provider outcomes
    and progress or execution-notice delivery keep their own guards.

@@ -49,7 +49,7 @@ class TopicDeliveryPolicyState:
 
     def set_in_transaction(
         self, topic_id: int, enabled: bool, moment: datetime | None
-    ) -> TopicDeliveryPolicy:
+    ) -> TopicDeliveryPolicy | None:
         """Local owner action: one setting and its log, never a delivery record."""
         stamp = moment or datetime.now(timezone.utc)
         if stamp.tzinfo is None:
@@ -65,7 +65,7 @@ class TopicDeliveryPolicyState:
         if current is not None and current.enabled == enabled:
             return current
         if current is None and not enabled:
-            return TopicDeliveryPolicy(topic_id, False, MODE, AUTHORITY, now)
+            return None
         self.db.execute(
             """INSERT INTO topic_delivery_policies(topic_id,enabled,mode,authority,set_at)
                VALUES (?,?,?,?,?)

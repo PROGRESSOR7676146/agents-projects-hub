@@ -1918,7 +1918,7 @@ class HubState(HubStateFacade):
 
     def set_topic_delivery_policy(
         self, topic_id: int, *, enabled: bool, now: datetime | None = None
-    ) -> TopicDeliveryPolicy:
+    ) -> TopicDeliveryPolicy | None:
         with self._immediate_transaction():
             return TopicDeliveryPolicyState(self._connection, StateError).set_in_transaction(
                 topic_id, enabled, now

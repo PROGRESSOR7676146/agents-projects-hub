@@ -74,6 +74,50 @@ class TopicDeliveryPolicyNoticeTests(unittest.TestCase):
         bot.send_html.assert_not_called()
         self.assertFalse(sent.delivered)
 
+    def test_suppressed_gap_notice_serves_again_after_a_later_enable(self) -> None:
+        topic = self.fixture.topic.topic_id
+        self.enable()
+        self.assertEqual(self.prepare(), 1)
+        self.state.set_topic_delivery_policy(topic, enabled=False)
+        sent, bot = self.deliver(903)
+        bot.send_html.assert_not_called()
+        self.assertFalse(sent.delivered)
+        self.enable()
+        self.assertEqual(self.prepare(), 0)
+        sent, bot = self.deliver(904)
+        self.assertTrue(sent.delivered)
+        self.assertIn("продолжается", bot.send_html.call_args.args[2])
+        self.assertEqual(self.prepare(), 0)
+
+    def test_suppressed_wait_notice_serves_again_when_the_barrier_returns(self) -> None:
+        topic = self.fixture.topic.topic_id
+        with self.state._connection:
+            self.state._connection.execute("DELETE FROM task_lifecycle_notices")
+        self.assertEqual(self.prepare(), 1)
+        self.enable()
+        sent, bot = self.deliver(905)
+        bot.send_html.assert_not_called()
+        self.assertFalse(sent.delivered)
+        self.state.set_topic_delivery_policy(topic, enabled=False)
+        self.assertEqual(self.prepare(), 0)
+        sent, bot = self.deliver(906)
+        self.assertTrue(sent.delivered)
+        self.assertIn("ждут", bot.send_html.call_args.args[2])
+
+    def test_an_attempted_gap_notice_is_never_revived(self) -> None:
+        topic = self.fixture.topic.topic_id
+        self.enable()
+        self.assertEqual(self.prepare(), 1)
+        bot = Mock()
+        bot.send_html.side_effect = OSError("fictional network ambiguity")
+        deliver_task_notice(self.state.task_notices, bot, "example-sender", now=self.now)
+        self.state.set_topic_delivery_policy(topic, enabled=False)
+        self.enable()
+        self.assertEqual(self.prepare(), 0)
+        sent, bot = self.deliver(907)
+        bot.send_html.assert_not_called()
+        self.assertFalse(sent.delivered)
+
     def test_copy_button_is_issued_for_the_non_blocking_gap_and_changes_nothing(self) -> None:
         self.enable()
         self.assertEqual(self.prepare(), 1)

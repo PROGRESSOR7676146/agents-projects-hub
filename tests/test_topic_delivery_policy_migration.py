@@ -85,8 +85,12 @@ class TopicDeliveryPolicyMigrationTests(unittest.TestCase):
         with closing(HubState.open_existing(self.path, codex_permission_profile=None)) as state:
             topic_id = int(state._connection.execute("SELECT topic_id FROM topics").fetchone()[0])
             self.assertIsNone(state.topic_delivery_policy(topic_id))
-            self.assertTrue(state.set_topic_delivery_policy(topic_id, enabled=True).enabled)
-            self.assertFalse(state.set_topic_delivery_policy(topic_id, enabled=False).enabled)
+            enabled = state.set_topic_delivery_policy(topic_id, enabled=True)
+            assert enabled is not None
+            self.assertTrue(enabled.enabled)
+            disabled = state.set_topic_delivery_policy(topic_id, enabled=False)
+            assert disabled is not None
+            self.assertFalse(disabled.enabled)
             log = state._connection.execute(
                 "SELECT enabled FROM topic_delivery_policy_changes ORDER BY change_id"
             ).fetchall()

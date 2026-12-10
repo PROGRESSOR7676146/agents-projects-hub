@@ -64,8 +64,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
     stay unknown, never be resent, gain no receipt and keep its counts and incident; legacy rows,
     execution notices, progress, stop, holds, writers, capacity and native uncertainty keep their
     own guards. While such an answer is unconfirmed the Hub MUST send one deduplicated notice that
-    work continues and offer the existing private copy. Disabling MUST restore the barrier and the
-    change MUST be logged (ADR 0126).
+    work continues and offer the existing private copy. Disabling MUST remove the standing release
+    from later guard evaluations only, without cancelling admitted work, undoing accepted session
+    changes or revoking per-answer decisions, and each change MUST be logged (ADR 0126).
   - Only an explicitly classified terminal resultless execution notice MAY avoid blocking later
     saved delivery; it grants no session/writer authority and leaves native/root/stop/hold checks
     intact.
