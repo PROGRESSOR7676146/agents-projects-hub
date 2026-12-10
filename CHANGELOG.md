@@ -5,12 +5,21 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.50] - 2026-12-11
+
 - A per-topic standing policy (schema 63, ADR 0126), off by default and set only with the local
   `delivery-policy` command, lets an unknown saved final answer stop blocking later work and
   session controls in that topic. The answer stays unknown and is never resent; a separate notice
   says work continues and offers the private copy.
 - `agents-projects-hub-wsl-pause drain` now refuses with a structured result (exit 2, Hub untouched)
   when the resume timer cannot be armed, instead of ending in a traceback (ADR 0125).
+
+## [0.11.49] - 2026-12-10
+
+- Schema-63 rollback artifact for 0.11.50. Same code as 0.11.48 plus the additive schema-63
+  migration (per-topic delivery policy tables, no policy code). New document-loss declarations
+  and receipt-bound spool cleanup are off in this artifact; agent mail stays on. A 62 -> 63
+  deploy of 0.11.50 names this release as its rollback. State schema 63.
 
 ## [0.11.48] - 2026-12-09
 
