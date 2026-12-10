@@ -80,6 +80,7 @@ from .state_values import _bounded, _now, _optional_bounded, _timestamp
 from .task_lifecycle import TaskLifecycleState
 from .telegram_ingress_ledger import TelegramIngressLedger
 from .telegram_turn_provenance import TelegramTurnProvenance, validate_ingress_identity
+from .topic_delivery_policy import TopicDeliveryPolicy, TopicDeliveryPolicyState
 from .uncertain_decision_state import UncertainDecisionState
 
 MAX_PROVIDER_RESPONSE_LENGTH = 200_000
@@ -1911,6 +1912,17 @@ class HubState(HubStateFacade):
         except BaseException:
             self._connection.rollback()
             raise
+
+    def topic_delivery_policy(self, topic_id: int) -> TopicDeliveryPolicy | None:
+        return TopicDeliveryPolicyState(self._connection, StateError).get(topic_id)
+
+    def set_topic_delivery_policy(
+        self, topic_id: int, *, enabled: bool, now: datetime | None = None
+    ) -> TopicDeliveryPolicy | None:
+        with self._immediate_transaction():
+            return TopicDeliveryPolicyState(self._connection, StateError).set_in_transaction(
+                topic_id, enabled, now
+            )
 
     def preview_delivery_control(self, target_kind: str, target_id: str) -> DeliveryControlPreview:
         """Coherent local preview without migration, transport or invocation."""

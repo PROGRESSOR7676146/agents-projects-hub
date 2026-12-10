@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from .delivery_hold_predicates import job_blocks_topic_fifo
+from .delivery_policy_predicates import standing_final_release
 
 if TYPE_CHECKING:
     from .task_lifecycle import TaskLifecycleState
@@ -26,20 +27,74 @@ def delivery_wait_explanation(*, hub_owner_recovery_enabled: bool) -> str:
     )
 
 
+GAP_KEY_PREFIX = "delivery-gap:"
+
+
+def delivery_gap_explanation(*, hub_owner_recovery_enabled: bool) -> str:
+    """Visible record that a final answer is unconfirmed while the topic keeps working."""
+    action = (
+        "Чтобы получить копию в личные сообщения, ответьте /delivery на это сообщение."
+        if hub_owner_recovery_enabled
+        else "Копию можно получить только на компьютере (delivery-hold)."
+    )
+    return (
+        "📭 Один из прежних ответов сохранён, но его доставка в Telegram не подтверждена. "
+        "Работа в этой теме продолжается; повторно не отправляем и работу не повторяем.\n" + action
+    )
+
+
 # Queue-visibility snapshots have no Hub configuration and therefore must not
 # promise a callback command. The sender asks for the Hub-specific wording only
 # on the compatible configured route.
 DELIVERY_WAIT_EXPLANATION = delivery_wait_explanation(hub_owner_recovery_enabled=False)
 
 
-def _blocking_result() -> str:
+def _saved_unknown_result() -> str:
     return (
         "o.status='unknown' AND j.status='result_ready' "
         "AND o.sender_agent_id=j.agent_id AND o.chat_id=j.chat_id "
         "AND t.chat_id=o.chat_id AND t.thread_id=o.thread_id "
         "AND t.thread_id>0 AND j.message_id>0 AND o.chat_id!=0 "
-        "AND EXISTS (SELECT 1 FROM provider_job_results r WHERE r.job_id=j.job_id) "
-        f"AND {job_blocks_topic_fifo('j')}"
+        "AND EXISTS (SELECT 1 FROM provider_job_results r WHERE r.job_id=j.job_id)"
+    )
+
+
+def _blocking_result() -> str:
+    return f"{_saved_unknown_result()} AND {job_blocks_topic_fifo('j')}"
+
+
+def _standing_gap() -> str:
+    """Unconfirmed final that the standing topic policy lets the queue pass."""
+    return f"{_saved_unknown_result()} AND {standing_final_release('o')}"
+
+
+def _reactivate_unattempted(
+    connection: sqlite3.Connection,
+    prefix: str,
+    condition: str,
+    sender_agent_ids: tuple[str, ...],
+    now: datetime,
+    explanation: str,
+) -> None:
+    """A notice suppressed before any send may serve again when its condition returns.
+
+    Only a provably unattempted row qualifies: no attempt, send start, receipt or lease.
+    Delivered, unknown and attempted notices keep their key and are never revived. The text
+    is refreshed for the current recovery route, and a pass revives at most 32 rows.
+    """
+    placeholders = ",".join("?" for _ in sender_agent_ids)
+    stamp = now.isoformat()
+    connection.execute(
+        "UPDATE task_lifecycle_notices SET status='pending',telegram_html=?,"
+        "available_at=?,updated_at=? "
+        "WHERE kind='delivery_wait' AND status='superseded' AND attempt_count=0 "
+        "AND send_started_at IS NULL AND telegram_message_id IS NULL "
+        "AND lease_token IS NULL AND lease_owner IS NULL AND lease_expires_at IS NULL "
+        "AND event_key IN (SELECT ? || o.outbox_id FROM telegram_outbox o "
+        "JOIN provider_jobs j ON j.job_id=o.job_id JOIN topics t ON t.topic_id=j.topic_id "
+        f"WHERE {condition} AND o.sender_agent_id IN ({placeholders}) "
+        "ORDER BY o.created_at,o.outbox_id LIMIT 32)",
+        (explanation, stamp, stamp, prefix, *sender_agent_ids),
     )
 
 
@@ -53,29 +108,37 @@ def prepare_delivery_waits(
 ) -> int:
     """One bounded pass in the facade-owned transaction; deduplicate before send."""
     placeholders = ",".join("?" for _ in sender_agent_ids)
-    rows = connection.execute(
-        "SELECT o.outbox_id,j.job_id,o.chat_id,o.thread_id,j.message_id "
-        "FROM telegram_outbox o JOIN provider_jobs j ON j.job_id=o.job_id "
-        "JOIN topics t ON t.topic_id=j.topic_id "
-        f"WHERE {_blocking_result()} AND o.sender_agent_id IN ({placeholders}) "
-        "AND NOT EXISTS (SELECT 1 FROM task_lifecycle_notices n "
-        "WHERE n.event_key='delivery-wait:' || o.outbox_id) "
-        "ORDER BY o.created_at,o.outbox_id LIMIT 32",
-        sender_agent_ids,
-    ).fetchall()
-    explanation = delivery_wait_explanation(hub_owner_recovery_enabled=hub_owner_recovery_enabled)
-    for row in rows:
-        notices.prepare_notice_in_transaction(
-            event_key=f"delivery-wait:{row['outbox_id']}",
-            kind="delivery_wait",
-            job_id=str(row["job_id"]),
-            chat_id=int(row["chat_id"]),
-            thread_id=int(row["thread_id"]),
-            reply_to_message_id=int(row["message_id"]),
-            telegram_html=explanation,
-            now=now,
-        )
-    return len(rows)
+    waiting = delivery_wait_explanation(hub_owner_recovery_enabled=hub_owner_recovery_enabled)
+    gap = delivery_gap_explanation(hub_owner_recovery_enabled=hub_owner_recovery_enabled)
+    prepared = 0
+    for prefix, condition, explanation in (
+        ("delivery-wait:", _blocking_result(), waiting),
+        (GAP_KEY_PREFIX, _standing_gap(), gap),
+    ):
+        _reactivate_unattempted(connection, prefix, condition, sender_agent_ids, now, explanation)
+        rows = connection.execute(
+            "SELECT o.outbox_id,j.job_id,o.chat_id,o.thread_id,j.message_id "
+            "FROM telegram_outbox o JOIN provider_jobs j ON j.job_id=o.job_id "
+            "JOIN topics t ON t.topic_id=j.topic_id "
+            f"WHERE {condition} AND o.sender_agent_id IN ({placeholders}) "
+            "AND NOT EXISTS (SELECT 1 FROM task_lifecycle_notices n "
+            "WHERE n.event_key=? || o.outbox_id) "
+            "ORDER BY o.created_at,o.outbox_id LIMIT 32",
+            (*sender_agent_ids, prefix),
+        ).fetchall()
+        for row in rows:
+            notices.prepare_notice_in_transaction(
+                event_key=f"{prefix}{row['outbox_id']}",
+                kind="delivery_wait",
+                job_id=str(row["job_id"]),
+                chat_id=int(row["chat_id"]),
+                thread_id=int(row["thread_id"]),
+                reply_to_message_id=int(row["message_id"]),
+                telegram_html=explanation,
+                now=now,
+            )
+        prepared += len(rows)
+    return prepared
 
 
 def delivery_wait_notice_is_current(
@@ -87,13 +150,15 @@ def delivery_wait_notice_is_current(
     thread_id: int,
 ) -> bool:
     """Suppress an unattempted notice after exact receipt or owner reconciliation."""
+    prefix = GAP_KEY_PREFIX if event_key.startswith(GAP_KEY_PREFIX) else "delivery-wait:"
+    condition = _standing_gap() if prefix == GAP_KEY_PREFIX else _blocking_result()
     return (
         connection.execute(
             "SELECT 1 FROM telegram_outbox o JOIN provider_jobs j ON j.job_id=o.job_id "
             "JOIN topics t ON t.topic_id=j.topic_id "
-            f"WHERE {_blocking_result()} AND 'delivery-wait:' || o.outbox_id=? "
+            f"WHERE {condition} AND ? || o.outbox_id=? "
             "AND j.job_id=? AND o.chat_id=? AND o.thread_id=?",
-            (event_key, job_id, chat_id, thread_id),
+            (prefix, event_key, job_id, chat_id, thread_id),
         ).fetchone()
         is not None
     )

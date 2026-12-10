@@ -135,6 +135,7 @@ class MonitorHealthTests(unittest.TestCase):
                     "outstanding_delivery_holds": 0,
                     "nonblocking_notice_delivery": 0,
                     "released_delivery_holds": 0,
+                    "standing_policy_unknown_finals": 0,
                     "reconciled_final_controls": 0,
                     "reconciled_progress_controls": 0,
                     "outstanding_progress_holds": 0,

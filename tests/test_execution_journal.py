@@ -578,6 +578,7 @@ class ExecutionJournalTests(unittest.TestCase):
                         "schema_topic_panels.py",
                         "schema_agent_letters.py",
                         "schema_private_turn_widgets.py",
+                        "schema_topic_delivery_policies.py",
                         "schema_delivery_holds.py",
                         "schema_delivery_control.py",
                         "schema_delivery_control_activation.py",

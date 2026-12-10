@@ -5,6 +5,10 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- A per-topic standing policy (schema 63, ADR 0126), off by default and set only with the local
+  `delivery-policy` command, lets an unknown saved final answer stop blocking later work and
+  session controls in that topic. The answer stays unknown and is never resent; a separate notice
+  says work continues and offers the private copy.
 - `agents-projects-hub-wsl-pause drain` now refuses with a structured result (exit 2, Hub untouched)
   when the resume timer cannot be armed, instead of ending in a traceback (ADR 0125).
 
