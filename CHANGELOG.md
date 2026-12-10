@@ -5,6 +5,13 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.49] - 2026-12-10
+
+- Schema-63 rollback artifact for 0.11.50. Same code as 0.11.48 plus the additive schema-63
+  migration (per-topic delivery policy tables, no policy code). New document-loss declarations
+  and receipt-bound spool cleanup are off in this artifact; agent mail stays on. A 62 -> 63
+  deploy of 0.11.50 names this release as its rollback. State schema 63.
+
 ## [0.11.48] - 2026-12-09
 
 - Reply choice buttons are numbered and always end with «Свой вариант» (ADR 0097, 2026-12-09

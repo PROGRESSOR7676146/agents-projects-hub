@@ -7,8 +7,8 @@
     "local-operator"
   ],
   "runbook": "RUNBOOK.md",
-  "maintained_release": "0.11.48",
-  "state_schema": 62,
+  "maintained_release": "0.11.49",
+  "state_schema": 63,
   "max_age_days": 30,
   "required_units": [
     "agents-projects-hub.service",

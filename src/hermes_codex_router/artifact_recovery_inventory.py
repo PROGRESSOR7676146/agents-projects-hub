@@ -29,9 +29,10 @@ _GENESIS = "0" * 64
 _MIN_RECEIPT_SCHEMA = 54
 # Schema 60 adds only topic panel UI tables (ADR 0110) and schema 61 only
 # agent mail tables whose letters live in the database, not in the artifact
-# spool (ADR 0112). Schema 62 adds only private widget UI state. Outbox and
+# spool (ADR 0112). Schema 62 adds only private widget UI state and schema 63 only a per-topic
+# delivery policy setting. Outbox and
 # receipt evidence are unchanged. Review this bound for every later schema.
-_MAX_SCHEMA = 62
+_MAX_SCHEMA = 63
 
 Availability = Literal[
     "present_required",
