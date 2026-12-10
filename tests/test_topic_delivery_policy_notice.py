@@ -104,6 +104,25 @@ class TopicDeliveryPolicyNoticeTests(unittest.TestCase):
         self.assertTrue(sent.delivered)
         self.assertIn("ждут", bot.send_html.call_args.args[2])
 
+    def test_revived_gap_notice_uses_the_current_recovery_wording(self) -> None:
+        topic = self.fixture.topic.topic_id
+        self.enable()
+        self.assertEqual(self.prepare(), 1)
+        self.state.set_topic_delivery_policy(topic, enabled=False)
+        self.deliver(908)
+        self.enable()
+        self.state.delivery.prepare_delivery_wait_notices(
+            self.state.task_notices,
+            sender_agent_ids=(CODEX.agent_id,),
+            now=self.now,
+            hub_owner_recovery_enabled=False,
+        )
+        sent, bot = self.deliver(909)
+        self.assertTrue(sent.delivered)
+        text = bot.send_html.call_args.args[2]
+        self.assertNotIn("/delivery", text)
+        self.assertIn("delivery-hold", text)
+
     def test_an_attempted_gap_notice_is_never_revived(self) -> None:
         topic = self.fixture.topic.topic_id
         self.enable()

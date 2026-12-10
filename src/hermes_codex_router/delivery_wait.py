@@ -74,23 +74,27 @@ def _reactivate_unattempted(
     condition: str,
     sender_agent_ids: tuple[str, ...],
     now: datetime,
+    explanation: str,
 ) -> None:
     """A notice suppressed before any send may serve again when its condition returns.
 
     Only a provably unattempted row qualifies: no attempt, send start, receipt or lease.
-    Delivered, unknown and attempted notices keep their key and are never revived.
+    Delivered, unknown and attempted notices keep their key and are never revived. The text
+    is refreshed for the current recovery route, and a pass revives at most 32 rows.
     """
     placeholders = ",".join("?" for _ in sender_agent_ids)
     stamp = now.isoformat()
     connection.execute(
-        "UPDATE task_lifecycle_notices SET status='pending',available_at=?,updated_at=? "
+        "UPDATE task_lifecycle_notices SET status='pending',telegram_html=?,"
+        "available_at=?,updated_at=? "
         "WHERE kind='delivery_wait' AND status='superseded' AND attempt_count=0 "
         "AND send_started_at IS NULL AND telegram_message_id IS NULL "
         "AND lease_token IS NULL AND lease_owner IS NULL AND lease_expires_at IS NULL "
         "AND event_key IN (SELECT ? || o.outbox_id FROM telegram_outbox o "
         "JOIN provider_jobs j ON j.job_id=o.job_id JOIN topics t ON t.topic_id=j.topic_id "
-        f"WHERE {condition} AND o.sender_agent_id IN ({placeholders}))",
-        (stamp, stamp, prefix, *sender_agent_ids),
+        f"WHERE {condition} AND o.sender_agent_id IN ({placeholders}) "
+        "ORDER BY o.created_at,o.outbox_id LIMIT 32)",
+        (explanation, stamp, stamp, prefix, *sender_agent_ids),
     )
 
 
@@ -111,7 +115,7 @@ def prepare_delivery_waits(
         ("delivery-wait:", _blocking_result(), waiting),
         (GAP_KEY_PREFIX, _standing_gap(), gap),
     ):
-        _reactivate_unattempted(connection, prefix, condition, sender_agent_ids, now)
+        _reactivate_unattempted(connection, prefix, condition, sender_agent_ids, now, explanation)
         rows = connection.execute(
             "SELECT o.outbox_id,j.job_id,o.chat_id,o.thread_id,j.message_id "
             "FROM telegram_outbox o JOIN provider_jobs j ON j.job_id=o.job_id "
