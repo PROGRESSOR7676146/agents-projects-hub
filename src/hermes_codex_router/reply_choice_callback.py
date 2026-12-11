@@ -14,7 +14,7 @@ from typing import Any
 
 from .callback_text_reply import forward_press_as_reply
 from .diagnostic_log import survived
-from .reply_choices import parse_choice_callback, session_binding
+from .reply_choices import CUSTOM_CHOICE_LABEL, parse_choice_callback, session_binding
 from .session_handoff import HANDOFF_CALLBACK_PREFIX
 from .session_handoff_callback import handle_session_handoff
 from .telegram import TelegramError, TopicCallback
@@ -47,6 +47,12 @@ def handle_reply_choice(
     if _choice_recorded(service, record):
         _answer(service, callback.callback_id, "Выбор уже сделан")
         return True
+    # A crash after a numbered answer was admitted leaves the card unspent: the
+    # admitted label wins, so the repeat falls through to the idempotent path below.
+    if label.casefold() == CUSTOM_CHOICE_LABEL.casefold() and _admitted_label(
+        service, callback, labels
+    ) in (None, label):
+        return _await_text(service, callback, record, label)
     # Forward first: until ingress accepts the reply nothing marks the choice as
     # made, so a failure here leaves the buttons usable for another press.
     accepted = forward_press_as_reply(service, callback, project_id, label)
@@ -73,6 +79,41 @@ def handle_reply_choice(
     except TelegramError as error:
         # The reply is already accepted; stale buttons are refused by the record.
         survived("reply_choice.markup", error)
+    return True
+
+
+def _await_text(service: Any, callback: TopicCallback, record: str, label: str) -> bool:
+    """«Свой вариант»: ask for the text, keep the model out of it (ADR 0097, 2026-12-11).
+
+    Nothing is stored beyond the spent press: the owner's next message reaches the
+    agent as ordinary input, exactly as if typed without the button.
+    """
+    service.state.claim_callback(
+        record, observer_agent_id=getattr(service, "ingress_identity", service.agent.agent_id)
+    )
+    # Each call is best effort on its own, so a failed edit or an expired query
+    # cannot swallow the prompt.
+    for call in (
+        lambda: service.telegram.call(
+            "editMessageReplyMarkup",
+            chat_id=callback.chat_id,
+            message_id=callback.message_id,
+            reply_markup=json.dumps(
+                {"inline_keyboard": [[{"text": f"✓ {label}", "callback_data": "ch:done"}]]},
+                ensure_ascii=False,
+            ),
+        ),
+        lambda: service.telegram.answer_callback(callback.callback_id, "Напишите ваш вариант"),
+        lambda: service.telegram.send_html(
+            callback.chat_id,
+            callback.thread_id,
+            "Напишите ваш вариант одним сообщением: оно уйдёт агенту как обычный ответ.",
+        ),
+    ):
+        try:
+            call()
+        except TelegramError as error:
+            survived("reply_choice.markup", error)
     return True
 
 

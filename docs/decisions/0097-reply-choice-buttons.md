@@ -56,8 +56,16 @@ numbered label exceeds 40 characters, stays visible text as before; the contract
 asks for labels of at most 36 characters. The rule applies to every choice line,
 including a yes/no pair.
 
-A press of «Свой вариант» is an ordinary reply; the contract tells the agent to ask
-for the owner's variant in one sentence and start nothing until it arrives.
-Stored parts from earlier releases still parse and still work. `[[handoff]]`
+A press of «Свой вариант» was an ordinary reply that the agent answered with a
+question (replaced, see below). Stored parts from earlier releases still parse and still work. `[[handoff]]`
 continuation options follow the same rule (ADR 0114, same amendment date).
 
+## Amendment 2026-12-11: «Свой вариант» asks for text without a model turn
+
+The press no longer reaches the agent (owner decision). Hub spends the choice
+(`choice:` record), marks it «✓ Свой вариант», answers and posts one line asking
+for the variant. No state is kept: the owner's next message reaches the agent as
+ordinary input exactly as if typed without the button, and the contract no longer
+tells the agent to ask for the variant. A repeat press reports «Выбор уже сделан».
+For `[[handoff]]` the same press waits for the text and opens the successor with
+it (ADR 0114, amendment 2026-12-11).

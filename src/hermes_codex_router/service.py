@@ -48,6 +48,7 @@ from .controller_result_publication import (
     PreparedResultPublication,
     PreparedResultPublisher,
 )
+from .custom_choice_wait import cancel_wait, pending_card
 from .delivery_retry import delivery_retry_delay
 from .diagnostic_log import survived
 from .execution_journal import ExecutionJournal
@@ -117,6 +118,7 @@ from .routing import (
 from .runtime_health import CONTROLLER_INSTANCE_ID
 from .session_connect import SessionConnectStore
 from .session_controls import validate_control
+from .session_handoff_callback import handle_custom_variant
 from .state import HubState, SessionRecord, StateError, TopicRecord
 from .state_errors import CodexPermissionSelectionChanged
 from .supervisor import CodexAppServerSupervisor
@@ -515,6 +517,31 @@ class ProjectHubService:
                 survived("service.client_close", survived_error)
                 if report_close_error:
                     raise
+
+    def _pending_variant_input(
+        self, message: TopicMessage, topic: TopicRecord, project_id: str, decision: object
+    ) -> bool | None:
+        """Route the owner's input around a pending «Свой вариант»; ``None`` means ordinary."""
+        observer = getattr(self, "ingress_identity", self.agent.agent_id)
+        if pending_card(self.state, message.chat_id, message.thread_id) is None:
+            return None
+        plain = (
+            isinstance(decision, ProductiveRouteDecision)
+            and decision.parsed_command is None
+            and not message.is_forwarded
+        )
+        if not plain:
+            # An update another identity already recorded must not withdraw a newer wait.
+            if not self.state.message_already_observed(message.chat_id, message.message_id):
+                cancel_wait(self.state, message.chat_id, message.thread_id, observer=observer)
+            return None
+        return handle_custom_variant(
+            self,
+            message,
+            topic,
+            project_id,
+            plain_text=not (message.attachments or message.unavailable_materials),
+        )
 
     def _send_text(self, message: TopicMessage, text: str) -> None:
         self.telegram.send_html(message.chat_id, message.thread_id, html.escape(text))
@@ -1823,6 +1850,13 @@ class ProjectHubService:
         ):
             self.telegram.answer_callback(callback.callback_id)
             return False
+        # Pressing any button withdraws a pending «Свой вариант» (a new press re-opens it).
+        cancel_wait(
+            self.state,
+            callback.chat_id,
+            callback.thread_id,
+            observer=getattr(self, "ingress_identity", self.agent.agent_id),
+        )
         if callback.data.startswith("cx:"):
             return self._handle_connect_callback(callback)
         if callback.data.startswith("po:"):
@@ -2786,6 +2820,12 @@ class ProjectHubService:
             claude_agent_ids=self._claude_agent_ids(),
         )
         decision = decide_ingress(message, ingress_context)
+        if not isinstance(decision, IgnoreDecision):
+            # A pending «Свой вариант» of a handoff card (ADR 0114): the next plain
+            # text is the variant, any other input withdraws the wait.
+            variant = self._pending_variant_input(message, topic, binding.project_id, decision)
+            if variant is not None:
+                return variant
         if isinstance(decision, PassiveForwardDecision):
             if self.state.message_already_observed(message.chat_id, message.message_id):
                 return False
