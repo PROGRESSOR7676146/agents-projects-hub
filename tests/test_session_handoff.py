@@ -580,10 +580,10 @@ class PressTests(unittest.TestCase):
             ProductiveRouteDecision,
         )
 
-        def productive(command: object = None) -> ProductiveRouteDecision:
+        def productive(command: Any = None) -> ProductiveRouteDecision:
             return ProductiveRouteDecision(
                 ("codex",), ("codex",), (), "codex", "t", "t", "accept", False, False, command
-            )  # type: ignore[arg-type]
+            )
 
         service = cast(Any, self.service)
         service._send_text = lambda m, t: self.hub.send_html(m.chat_id, m.thread_id, t)
