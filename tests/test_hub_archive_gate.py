@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -22,12 +24,24 @@ import json, os, sys, time
 d = {directory!r}
 verb = sys.argv[1]
 spec = json.load(open(d + "/" + verb + ".json"))
+locked = any(
+    os.readlink("/proc/self/fd/" + name).endswith("gate.lock")
+    for name in os.listdir("/proc/self/fd")
+    if os.path.islink("/proc/self/fd/" + name)
+)
 with open(d + "/calls.log", "a") as log:
-    log.write(json.dumps({{"argv": sys.argv[1:], "hold": os.path.exists({hold!r})}}) + "\\n")
+    log.write(
+        json.dumps({{"argv": sys.argv[1:], "hold": os.path.exists({hold!r}), "lock": locked}})
+        + "\\n"
+    )
 if spec.get("sleep"):
     time.sleep(spec["sleep"])
 sys.stdout.write(spec["stdout"])
 sys.stdout.flush()
+if spec.get("linger"):
+    os.close(1)
+    time.sleep(spec["linger"])
+    open(d + "/lingered", "w").close()
 sys.exit(spec["code"])
 """
 
@@ -114,7 +128,11 @@ class GateFixture(WindowFixture):
 
 class PreflightTests(GateFixture):
     def with_plan(self, before: int, after: int):
-        document = {"state_schema": after, "state_schema_before": before}
+        document = {
+            "state_schema": after,
+            "state_schema_before": before,
+            "installation": self.install,
+        }
         return mock.patch.object(hub_deploy, "verify_saved_plan", return_value=document)
 
     def preflight(self) -> dict[str, Any]:
@@ -164,6 +182,7 @@ class PreflightTests(GateFixture):
             "NaN": (0, '{"format":1,"source":62,"target":63,"supported":true,"x":NaN}'),
             "empty": (0, ""),
             "garbage": (0, "ready"),
+            "deep nesting": (0, "[" * 30000),
         }
         for name, (code, body) in cases.items():
             with self.subTest(name), self.with_plan(62, 63):
@@ -248,8 +267,10 @@ class AdoptTests(GateFixture):
                 self.assertEqual(len(self.consumer_calls("adopt")), 1)
 
     def hold_clear(self):
-        path = self.ops / hub_deploy.ARCHIVE_GATE_DIR / "hold.json"
-        path.unlink(missing_ok=True)
+        directory = self.ops / hub_deploy.ARCHIVE_GATE_DIR
+        (directory / "hold.json").unlink(missing_ok=True)
+        for record in directory.glob("dispatch-*.json"):
+            record.unlink()
 
     def test_verify_resolves_an_unconfirmed_adopt_whose_reply_was_lost(self):
         self.respond("adopt", 2, "")
@@ -328,6 +349,7 @@ class AdoptTests(GateFixture):
         with self.assertRaisesRegex(hub_deploy.Refused, "could not be started"):
             gate.adopt(self.install, consumer, self.observation)
         self.assertIsNone(self.hold())
+        self.assertEqual(list((self.ops / hub_deploy.ARCHIVE_GATE_DIR).glob("dispatch-*")), [])
 
     def test_an_identity_change_during_the_check_keeps_the_hold_and_never_clears_it(self):
         self.ready()
@@ -364,6 +386,125 @@ class AdoptTests(GateFixture):
         self.assertEqual(self.verify()["outcome"], "CONFIRMED")
         self.assertIsNone(self.hold())
 
+    def test_a_confirmed_adoption_is_not_replayed_by_repeating_the_command(self):
+        self.ready()
+        self.assertEqual(self.adopt()["outcome"], "CONFIRMED")
+        self.assertIsNone(self.hold())
+        with self.assertRaisesRegex(hub_deploy.Refused, "already handed over"):
+            self.adopt()
+        self.assertEqual(len(self.consumer_calls("adopt")), 1)
+
+    def test_an_error_after_the_command_started_keeps_the_hold_and_the_guard(self):
+        self.ready()
+        with mock.patch.object(gate.select, "select", side_effect=OSError("pipe")):
+            result = self.adopt()
+        self.assertEqual(
+            (result["outcome"], result["reason_code"]), ("UNCONFIRMED", "adopt_outcome_unknown")
+        )
+        self.assertEqual(self.hold()["state"], "unconfirmed")
+        self.assertEqual(len(list((self.ops / hub_deploy.ARCHIVE_GATE_DIR).glob("dispatch-*"))), 1)
+        with self.assertRaises(hub_deploy.Refused):
+            self.adopt()
+
+    def test_the_hold_is_bound_to_the_consumer_that_was_handed_the_release(self):
+        self.respond("adopt", 2, "")
+        self.adopt()
+        other = self.fake / "other.py"
+        other.write_text(self.script.read_text())
+        other.chmod(0o700)
+        document = json.loads(self.description.read_text())
+        document["check"] = [str(other), "check"]
+        self.description.write_text(json.dumps(document))
+        self.respond("check", 0, self.check_body())
+        with self.assertRaisesRegex(hub_deploy.Refused, "another consumer"):
+            self.verify()
+        self.assertEqual(self.hold()["state"], "unconfirmed")
+
+    def test_a_missing_check_command_after_adoption_is_unknown_not_a_refusal(self):
+        check = self.fake / "check.py"
+        check.write_text(self.script.read_text())
+        check.chmod(0o700)
+        document = json.loads(self.description.read_text())
+        document["check"] = [str(check), "check"]
+        self.description.write_text(json.dumps(document))
+        consumer = self.consumer()
+        check.unlink()
+        self.respond("adopt", 0, {"format": 1, "state": "adopted"})
+        result = gate.adopt(self.install, consumer, self.observation)
+        self.assertEqual(
+            (result["outcome"], result["reason_code"]), ("UNCONFIRMED", "check_not_confirming")
+        )
+        self.assertTrue(Path(result["receipt"]).exists())
+        self.assertEqual(self.hold()["state"], "check_failed")
+
+    def test_a_reply_followed_by_slow_cleanup_is_not_killed(self):
+        self.ready()
+        self.respond("adopt", 0, {"format": 1, "state": "adopted"}, linger=1)
+        self.assertEqual(self.adopt()["outcome"], "CONFIRMED")
+        self.assertTrue((self.fake / "lingered").exists())
+
+    def test_the_gate_lock_follows_the_adopter_and_not_the_check(self):
+        self.ready()
+        self.adopt()
+        self.assertTrue(self.consumer_calls("adopt")[0]["lock"])
+        self.assertFalse(self.consumer_calls("check")[0]["lock"])
+
+    def test_a_hold_replaced_during_the_check_is_not_cleared_by_a_stale_verifier(self):
+        self.ready()
+        real = gate.run_consumer
+
+        def replacing(argv, timeout, keep_fds=()):
+            result = real(argv, timeout, keep_fds)
+            if argv[1] == "check":
+                gate._write_hold(self.install, {**self.hold(), "generation": 1})
+            return result
+
+        with mock.patch.object(gate, "run_consumer", replacing):
+            result = self.adopt()
+        self.assertEqual(result["reason_code"], "hold_changed")
+        self.assertEqual(self.hold()["generation"], 1)
+
+    def test_an_amendment_manifest_is_the_identity_and_the_window_manifest_is_refused(self):
+        window_manifest = self.ops / self.window / "release-manifest.json"
+        candidate = self.base / "private" / "candidate.json"
+        candidate.parent.mkdir(mode=0o700)
+        config = json.loads(self.hub.read_bytes())
+        config["topic_panel"] = {"enabled": True}
+        candidate.write_text(json.dumps(config))
+        candidate.chmod(0o600)
+        result = hub_deploy.reconfigure(
+            self.install,
+            self.manager,
+            self.window_runner,
+            self.sleeps.append,
+            candidate=candidate,
+            load=lambda: 0,
+        )
+        self.assertEqual(result["outcome"], "ACCEPTED", result)
+        amended = self.ops / self.window / "amendment-001" / "release-manifest.json"
+        identity = gate.window_identity(self.install)
+        self.assertEqual(identity["manifest_path"], str(amended))
+        self.assertEqual(
+            identity["manifest_sha256"], hashlib.sha256(amended.read_bytes()).hexdigest()
+        )
+        self.assertEqual(identity["git_sha"], self.new_sha)
+        self.assertNotEqual(self.observation["manifest_path"], str(amended))
+        self.assertTrue(window_manifest.exists())
+        self.ready()
+        with self.assertRaisesRegex(hub_deploy.Refused, "differs"):
+            self.adopt()  # the observation of the window manifest
+        self.assertEqual(self.consumer_calls(), [])
+
+    def test_nothing_is_confirmed_after_the_window_is_rolled_back(self):
+        hub_deploy.rollback_window(
+            self.install, self.window, self.manager, self.window_runner, self.sleeps.append
+        )
+        self.respond("check", 0, self.check_body())
+        with self.assertRaisesRegex(hub_deploy.Refused, "not accepted"):
+            self.verify()
+        with self.assertRaises(hub_deploy.Refused):
+            self.adopt()
+
 
 class HoldTests(GateFixture):
     def test_a_hold_pauses_deploy_and_reconfigure_but_not_rollback(self):
@@ -377,6 +518,38 @@ class HoldTests(GateFixture):
             self.install, self.window, self.manager, self.window_runner, self.sleeps.append
         )
         self.assertEqual(result["outcome"], "ROLLED_BACK", result)
+
+    def test_a_hold_pauses_reconfigure_itself(self):
+        self.respond("adopt", 2, "")
+        self.adopt()
+        with self.assertRaisesRegex(hub_deploy.Refused, "archive consumer hold"):
+            hub_deploy.reconfigure(
+                self.install,
+                self.manager,
+                self.window_runner,
+                self.sleeps.append,
+                candidate=None,
+                load=lambda: 0,
+            )
+
+    def test_a_dangling_hold_link_is_still_a_hold(self):
+        directory = self.ops / hub_deploy.ARCHIVE_GATE_DIR
+        directory.mkdir(mode=0o700)
+        (directory / "hold.json").symlink_to(self.base / "gone")
+        with self.assertRaisesRegex(hub_deploy.Refused, "archive consumer hold"):
+            hub_deploy._unfinished(self.install)
+        with self.assertRaises(hub_deploy.Refused):
+            self.adopt()
+        gate.supersede(self.install, "restore damaged the link")
+        hub_deploy._unfinished(self.install)
+
+    def test_preflight_answers_only_for_its_own_installation(self):
+        plan = {"state_schema": 62, "installation": {**self.install, "state_db": "/elsewhere"}}
+        with (
+            mock.patch.object(hub_deploy, "verify_saved_plan", return_value=plan),
+            self.assertRaisesRegex(hub_deploy.Refused, "another installation"),
+        ):
+            gate.preflight(self.install, self.consumer(), Path("/unused"))
 
     def test_verify_without_a_hold_reports_but_never_creates_one(self):
         self.respond("check", 0, self.check_body(inputs="mismatch"))
@@ -466,6 +639,19 @@ class ConsumerDescriptionTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(hub_deploy.Refused):
                 gate.load_consumer(self.write(document))
 
+    def test_a_fifo_is_refused_without_blocking(self):
+        fifo = self.dir / "fifo.json"
+        os.mkfifo(fifo, 0o600)
+        with self.assertRaises(hub_deploy.Refused):
+            gate.load_consumer(fifo)
+
+    def test_a_group_writable_directory_is_refused(self):
+        path = self.write(self.document())
+        self.dir.chmod(0o770)
+        self.addCleanup(self.dir.chmod, 0o700)
+        with self.assertRaises(hub_deploy.Refused):
+            gate.load_consumer(path)
+
     def test_mode_and_symlink_are_checked_on_the_opened_file(self):
         with self.assertRaises(hub_deploy.Refused):
             gate.load_consumer(self.write(self.document(), mode=0o644))
@@ -481,14 +667,32 @@ class ConsumerDescriptionTests(unittest.TestCase):
 class RunnerTests(unittest.TestCase):
     def test_a_descendant_holding_the_pipe_cannot_outlive_the_call(self):
         with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "pid"
             script = Path(tmp) / "leaky"
             script.write_text(
                 f"#!{sys.executable}\nimport subprocess\n"
-                "subprocess.Popen(['/bin/sleep','30'])\nprint('{}')\n"
+                f"p = subprocess.Popen(['/bin/sleep','30'])\n"
+                f"open({str(pid_file)!r}, 'w').write(str(p.pid))\nprint('{{}}')\n"
             )
             script.chmod(0o700)
-            result = gate.run_consumer([str(script)], 1.0)
-        self.assertIn(result.status, ("exited", "timeout"))
+            started = time.monotonic()
+            result = gate.run_consumer([str(script)], 3.0)
+            elapsed = time.monotonic() - started
+            pid = int(pid_file.read_text())
+        self.assertLess(elapsed, 10)
+        self.assertEqual(result.status, "timeout")  # no EOF: never trusted
+        for _ in range(50):
+            try:
+                alive = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+            except (FileNotFoundError, ProcessLookupError):
+                alive = False
+            if not alive:
+                break
+            time.sleep(0.1)
+        self.assertFalse(alive, "the descendant must be killed with the process group")
+
+    def test_a_missing_executable_is_reported_as_not_started(self):
+        self.assertEqual(gate.run_consumer(["/nonexistent/tool"], 1.0).status, "not_started")
 
     def test_the_environment_is_minimal(self):
         with mock.patch.dict(os.environ, {"SECRET_TOKEN": "x", "HOME": "/home/example"}):

@@ -394,7 +394,7 @@ python3.12 -I scripts/hub_archive_gate.py supersede --installation ... --owner-a
    refused before acting. Exit 2: unknown; the hold stays.
 3. With a hold, `deploy`, `apply`, `reconfigure`, Claude store changes and the
    nightly selection refuse; `rollback --window` does not. Never run `adopt`
-   again. Run `verify` with the same values; it clears the hold only when the
+   again (a record of the hand-off, kept after confirmation, refuses it). Run `verify` with the same values; it clears the hold only when the
    consumer's check matches them and Hub's window record is unchanged. If the
    consumer is not ready, repair it with its owner, then `verify`. A changed
    identity (a rollback, a new amendment manifest) needs a new observation;

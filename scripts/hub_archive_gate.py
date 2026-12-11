@@ -74,7 +74,7 @@ def strict_object(data: bytes) -> dict[str, Any]:
         value = json.loads(
             data.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=_no_constant
         )
-    except (UnicodeDecodeError, ValueError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise Refused("not one strict JSON object") from exc
     need(isinstance(value, dict), "not a JSON object")
     return value
@@ -95,7 +95,15 @@ def load_consumer(path: Path) -> dict[str, Any]:
         ),
         "consumer description must be outside Git",
     )
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    # The directory must be the owner's own: a link or file swapped in an ancestor by
+    # someone else is outside this tool's reach (ADR 0127). Non-blocking, so a FIFO
+    # cannot hang the open before the type check.
+    parent = path.parent.stat()
+    need(
+        parent.st_uid == os.geteuid() and not parent.st_mode & 0o022,
+        "consumer description directory must be owned and not group or world writable",
+    )
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
         need(
@@ -136,23 +144,33 @@ def _environment() -> dict[str, str]:
     return env
 
 
-def run_consumer(argv: list[str], timeout: float) -> Result:
-    """Run one consumer command: no shell, no stdin, bounded time and output."""
-    proc = subprocess.Popen(  # noqa: S603 - fixed argv array from a private description
-        argv,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        env=_environment(),
-        start_new_session=True,
-        close_fds=True,
-    )
+def run_consumer(argv: list[str], timeout: float, keep_fds: tuple[int, ...] = ()) -> Result:
+    """Run one consumer command: no shell, no stdin, bounded time and output.
+
+    Never raises. ``not_started`` proves the command did not run (exec failed); every
+    other non-``exited`` status means it may have acted. ``keep_fds`` are inherited, so a
+    gate lock stays held for as long as the command lives, even if the gate dies.
+    """
+    try:
+        proc = subprocess.Popen(  # noqa: S603 - fixed argv array from a private description
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=_environment(),
+            start_new_session=True,
+            close_fds=True,
+            pass_fds=keep_fds,
+        )
+    except OSError:
+        return Result("not_started", None, b"")
     status = "exited"
+    code: int | None = None
     buffer = bytearray()
-    assert proc.stdout is not None
-    fd = proc.stdout.fileno()
     deadline = time.monotonic() + timeout
     try:
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -168,19 +186,31 @@ def run_consumer(argv: list[str], timeout: float) -> Result:
             if len(buffer) > OUTPUT_LIMIT:
                 status = "overflow"
                 break
+        if status == "exited":  # the reply is complete; let the command finish within its time
+            try:
+                code = proc.wait(timeout=max(deadline - time.monotonic(), 0.0))
+            except subprocess.TimeoutExpired:
+                status = "timeout"
+    except OSError:
+        status = "error"
     finally:
         try:  # a descendant that keeps the pipe open must not outlive the call
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
-        proc.stdout.close()
-    try:
-        code = proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        code = None
-    if status == "exited" and (code is None or code < 0):
-        status = "signal"
-    return Result(status, code, bytes(buffer))
+        try:
+            proc.stdout.close()  # type: ignore[union-attr]
+        except OSError:
+            pass
+        try:
+            reaped = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            reaped = None
+    if status == "exited":
+        code = reaped if code is None else code
+        if code is None or code < 0:
+            status = "signal"
+    return Result(status, code if status == "exited" else None, bytes(buffer))
 
 
 def _body(result: Result) -> dict[str, Any] | None:
@@ -207,7 +237,11 @@ def _now() -> str:
 
 def _gate_dir(installation: dict[str, Any]) -> Path:
     path = Path(installation["ops_dir"]) / deploy.ARCHIVE_GATE_DIR
-    path.mkdir(mode=0o700, exist_ok=True)
+    try:
+        path.mkdir(mode=0o700)
+        deploy._sync_dir(path.parent)  # the new name must survive a crash before dispatch
+    except FileExistsError:
+        pass
     info = path.lstat()
     need(
         stat.S_ISDIR(info.st_mode)
@@ -228,7 +262,7 @@ def _gate_lock(installation: dict[str, Any]):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise Refused("another archive gate call is running") from exc
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -248,7 +282,7 @@ def _hold_path(installation: dict[str, Any]) -> Path:
 
 def _read_hold(installation: dict[str, Any]) -> dict[str, Any] | None:
     path = _hold_path(installation)
-    if not path.exists():
+    if not os.path.lexists(path):  # a dangling link is still a damaged hold
         return None
     try:
         return strict_object(deploy._private_bytes(path))
@@ -262,6 +296,38 @@ def _write_hold(installation: dict[str, Any], hold: dict[str, Any]) -> None:
 
 def _clear_hold(installation: dict[str, Any]) -> None:
     deploy._atomic_file(_hold_path(installation), None, 0o600)
+
+
+def consumer_id(consumer: dict[str, Any]) -> str:
+    """Identity of the consumer a hold and a dispatch belong to: its three argv arrays."""
+    keys = ("migration_support", "adopt", "check")
+    return _sha256(deploy.canonical_document({key: consumer[key] for key in keys}))
+
+
+def _record_dispatch(
+    installation: dict[str, Any], consumer: dict[str, Any], observation: dict[str, str]
+) -> Path:
+    """Create the replay guard, exclusively and durably, before the consumer can run.
+
+    It outlives the hold: a confirmed adoption must not be repeated by repeating the command.
+    """
+    key = _sha256(
+        deploy.canonical_document({"observation": observation, "consumer": consumer_id(consumer)})
+    )
+    path = _gate_dir(installation) / f"dispatch-{key}.json"
+    data = deploy.canonical_document(
+        {"observation": observation, "consumer": consumer_id(consumer), "at": _now()}
+    )
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        raise Refused("this release was already handed over; resolve it with verify") from None
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data + b"\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    deploy._sync_dir(path.parent)
+    return path
 
 
 def _receipt(installation: dict[str, Any], verb: str, document: dict[str, Any]) -> str:
@@ -336,6 +402,7 @@ def preflight(
 ) -> dict[str, Any]:
     """Advisory: does the consumer's CURRENT pin support the plan's schema transition?"""
     plan = deploy.verify_saved_plan(plan_dir, check_live=False)
+    need(plan.get("installation") == installation, "the plan belongs to another installation")
     target = plan["state_schema"]
     source = plan.get("state_schema_before", target)
     if source == target:
@@ -412,7 +479,7 @@ def adopt(
     installation: dict[str, Any], consumer: dict[str, Any], observation: dict[str, str]
 ) -> dict[str, Any]:
     """Hand one observed release to the consumer at most once; hold deploys until confirmed."""
-    with _gate_lock(installation):
+    with _gate_lock(installation) as lock_fd:
         need(_read_hold(installation) is None, "a hold exists; resolve it with verify, no retry")
         with _deploy_lock(installation):
             deploy._unfinished(installation)
@@ -424,23 +491,26 @@ def adopt(
                 "generation": time.time_ns(),
                 "window": identity["window"],
                 "observation": observation,
+                "consumer": consumer_id(consumer),
             }
             _write_hold(installation, hold)  # durable before the consumer can run
+            dispatch = _record_dispatch(installation, consumer, observation)
         started = _now()
-        try:
-            result = run_consumer(
-                [
-                    *consumer["adopt"],
-                    "--observed-release",
-                    observation["git_sha"],
-                    observation["manifest_path"],
-                    observation["manifest_sha256"],
-                ],
-                TIMEOUTS["adopt"],
-            )
-        except OSError:
-            _clear_hold(installation)  # the command never started
-            raise Refused("the consumer command could not be started") from None
+        result = run_consumer(
+            [
+                *consumer["adopt"],
+                "--observed-release",
+                observation["git_sha"],
+                observation["manifest_path"],
+                observation["manifest_sha256"],
+            ],
+            TIMEOUTS["adopt"],
+            keep_fds=(lock_fd,),  # the lock outlives a dead gate for as long as the command lives
+        )
+        if result.status == "not_started":  # exec failed: proven not to have acted
+            dispatch.unlink()
+            _clear_hold(installation)
+            raise Refused("the consumer command could not be started")
         body = _body(result)
         known = body is not None and _is_int(body.get("format"), 1)
         state = body.get("state") if known and body is not None else None
@@ -482,6 +552,10 @@ def verify(
         need(
             hold is None or hold.get("observation") == observation,
             "the hold belongs to another observation",
+        )
+        need(
+            hold is None or hold.get("consumer") == consumer_id(consumer),
+            "the hold belongs to another consumer",
         )
         if hold is None:
             window_identity(installation)  # must still be accepted and readable

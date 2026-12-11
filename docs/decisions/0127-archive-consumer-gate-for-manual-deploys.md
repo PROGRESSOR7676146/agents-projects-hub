@@ -25,7 +25,9 @@ answers for its *current* pin, `adopt` takes the observed release once, and
 `hub_deploy.py`, which stays a hotspot and gains only the hold check below.
 Its four verbs read the installation file and a private consumer description
 (`schema_version`, and `migration_support`, `adopt`, `check` as absolute argv
-arrays; owner-only mode, outside Git, opened without following links). The
+arrays; owner-only mode, outside Git, opened without blocking or following a
+final link, in a directory the owner alone can write; a replaced ancestor
+directory is outside the tool's reach). The
 description is separate from the installation file because `rollback --window`
 and `reconfigure` refuse an installation file that differs from the window's
 recorded copy. The consumer is never named in this repository.
@@ -35,8 +37,13 @@ recorded copy. The consumer is never named in this repository.
   target and `supported` true. It speaks for the consumer's pin at that moment.
 - `adopt` takes the independently observed release, manifest path and digest.
   Under the deploy lock it checks that Hub's own record of the newest
-  accepted window agrees, writes a durable **hold** (`attempted`), releases the
-  lock, and only then starts the consumer **once**. Adopted or current is
+  accepted window agrees, writes a durable **hold** (`attempted`) and an
+  exclusive **dispatch record** keyed by observation and consumer, releases the
+  lock, and only then starts the consumer **once**. The dispatch record
+  outlives the hold, so repeating the command after a confirmed adoption, or
+  after a crash that lost the receipt, is refused; only an exec failure, which
+  proves the command did not run, removes both. The child inherits the gate
+  lock, so a dead gate cannot release it while the consumer still runs. Adopted or current is
   followed by one `check`; confirmation, under the deploy lock again, requires
   a still-matching identity and clears the hold. Refusal, an unknown outcome
   (exit 2, signal, timeout, oversized or corrupt body, exit and body that
@@ -44,7 +51,10 @@ recorded copy. The consumer is never named in this repository.
 - `verify` runs `check` only. It is the sole way to resolve a hold and never
   repairs, retries `adopt` or rolls back. It confirms only exit 0, `format` 1,
   `state` ready, `inputs` match, `nightly_pending` false and the observed
-  revision, manifest path and digest. Without a hold it only reports.
+  revision, manifest path and digest. Without a hold it only reports. A hold
+  records the consumer (digest of its three argv arrays); `verify` with
+  another description is refused, so one archive's check cannot clear
+  another's hold.
 - `supersede --owner-authorized --note` removes an obsolete hold with an
   audited receipt. Nothing ages a hold out.
 

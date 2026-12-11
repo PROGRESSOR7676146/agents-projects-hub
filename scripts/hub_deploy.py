@@ -2175,7 +2175,7 @@ def window_status(installation: dict[str, Any]) -> dict[str, Any] | None:
 def _unfinished(installation: dict[str, Any], input_path: str | None = None) -> None:
     suffix = "" if input_path is None else " --installation " + shlex.quote(input_path)
     # ADR 0127: an unconfirmed archive consumer hold pauses every writer but rollback.
-    if (Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / "hold.json").exists():
+    if os.path.lexists(Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / "hold.json"):
         raise Refused(
             "archive consumer hold; resolve it with scripts/hub_archive_gate.py verify" + suffix
         )
