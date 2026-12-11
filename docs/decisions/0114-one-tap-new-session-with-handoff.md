@@ -206,5 +206,21 @@ replaces the 2026-12-09 forwarding rule (owner decision, 2026-12-11).
 6. Rollback: the earlier release leaves the rows unused and a card pressed there
    forwards «Свой вариант» as before.
 
+7. Hardening from the independent review (GPT Astra, high). The mark is opened
+   before the card is spent, so a crash between them leaves a usable card. The
+   text path rechecks the setting and requires the exact source session to be
+   active; otherwise the mark is void. A failed durable admission raises the
+   retryable acceptance error, so Telegram redelivers the text and the mark
+   stays. The prompt, the keyboard edit and the callback answer are independent
+   best-effort calls. An update another identity already recorded cannot
+   withdraw a newer mark. For `[[choices]]` an already admitted numbered answer
+   wins over a late custom press.
+
+Known limits, accepted: the callback and the text arrive through different bots,
+so a text typed *before* the press but delivered after it is taken as the
+variant (Hub shows the accepted text, and the owner presses the button first in
+practice); the confirmation line is best effort and not persisted with the
+admission.
+
 Costs accepted by the owner: the previous session no longer clarifies the
 variant; the successor, which receives the whole handoff, does.

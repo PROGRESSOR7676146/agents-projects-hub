@@ -47,7 +47,11 @@ def handle_reply_choice(
     if _choice_recorded(service, record):
         _answer(service, callback.callback_id, "Выбор уже сделан")
         return True
-    if label.casefold() == CUSTOM_CHOICE_LABEL.casefold():
+    # A crash after a numbered answer was admitted leaves the card unspent: the
+    # admitted label wins, so the repeat falls through to the idempotent path below.
+    if label.casefold() == CUSTOM_CHOICE_LABEL.casefold() and _admitted_label(
+        service, callback, labels
+    ) in (None, label):
         return _await_text(service, callback, record, label)
     # Forward first: until ingress accepts the reply nothing marks the choice as
     # made, so a failure here leaves the buttons usable for another press.

@@ -12,6 +12,7 @@ from unittest import mock
 
 from hermes_codex_router.controller_admission import (
     CommittedAdmission,
+    DurableAdmissionFailure,
     DurableAdmissionRequest,
     RejectedAdmission,
     controller_provider_admission,
@@ -60,7 +61,7 @@ from hermes_codex_router.session_handoff_callback import (
 )
 from hermes_codex_router.state import HubState, SessionRecord, StateError
 from hermes_codex_router.state_handoff import HandoffAdmission
-from hermes_codex_router.telegram import TopicMessage, parse_topic_callback
+from hermes_codex_router.telegram import TelegramError, TopicMessage, parse_topic_callback
 from tests.git_fixtures import init_git_root
 from tests.test_service_integration import persist_registry
 
@@ -617,6 +618,79 @@ class PressTests(unittest.TestCase):
             )
         )
         self.assertNotEqual(self.state.active_session(self.topic_id), self.s1)
+
+    def test_failed_admission_is_retryable_and_keeps_the_wait(self) -> None:
+        from hermes_codex_router.service import QueueAcceptanceError
+
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        failure = DurableAdmissionFailure("enqueue_uncommitted", RuntimeError("fictional"))
+        admission = mock.Mock()
+        admission.admit.return_value = failure
+        with mock.patch(
+            "hermes_codex_router.session_handoff_callback.controller_provider_admission",
+            return_value=admission,
+        ):
+            with self.assertRaises(QueueAcceptanceError):
+                self.variant(self.variant_message("вариант"))
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+        self.assertTrue(self.variant(self.variant_message("вариант")))  # the redelivery works
+
+    def test_switched_off_setting_voids_the_wait(self) -> None:
+        import dataclasses
+
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        self.service.config = dataclasses.replace(self.service.config, session_handoff=False)
+        self.assertIsNone(self.variant(self.variant_message("вариант")))
+        self.assertIsNone(pending_card(self.state, CHAT, THREAD))
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+
+    def test_prompt_survives_an_expired_callback_query(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+
+        def expired(callback_id: str, text: str = "") -> None:
+            raise TelegramError("query is too old")
+
+        cast(Any, self.hub).answer_callback = expired
+        self.custom_press(job_id, control)
+        self.assertEqual(self.hub.sent[-1][2], VARIANT_PROMPT_HTML)
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
+
+    def test_the_press_opens_the_wait_before_it_spends_the_card(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        original = self.state.claim_callback
+
+        def crash_on_spend(callback_id: str, *, observer_agent_id: str) -> bool:
+            if callback_id.startswith("handoff:"):
+                raise RuntimeError("crash after the mark")
+            return original(callback_id, observer_agent_id=observer_agent_id)
+
+        with mock.patch.object(self.state, "claim_callback", side_effect=crash_on_spend):
+            with self.assertRaises(RuntimeError):
+                self.custom_press(job_id, control)
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
+        self.assertFalse(
+            self.state._connection.execute(
+                "SELECT 1 FROM observed_callbacks WHERE callback_id LIKE 'handoff:%'"
+            ).fetchall()
+        )
+
+    def test_an_already_recorded_forward_does_not_withdraw_a_newer_wait(self) -> None:
+        from hermes_codex_router.ingress_decisions import PassiveForwardDecision
+
+        service = cast(Any, self.service)
+        topic = self.state.find_topic(CHAT, THREAD)
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        self.state.claim_message(CHAT, 720, observer_agent_id="other")
+        self.assertIsNone(
+            service._pending_variant_input(
+                self.variant_message("пересланное", 720), topic, "project", PassiveForwardDecision()
+            )
+        )
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
 
     def test_duplicate_delivery_of_the_variant_opens_one_successor(self) -> None:
         job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")

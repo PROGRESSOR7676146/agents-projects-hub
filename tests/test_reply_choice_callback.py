@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, cast
+from unittest import mock
 
 from hermes_codex_router.custom_choice_wait import open_wait, pending_card
 from hermes_codex_router.hub_config import (
@@ -185,6 +186,23 @@ class ReplyChoiceCallbackTests(unittest.TestCase):
         self.assertTrue(self.press_custom("cb-again"))
         self.assertEqual(self.telegram.callbacks[-1], ("cb-again", "Выбор уже сделан"))
         self.assertEqual(self.forwarded, [])
+
+    def test_custom_press_after_a_crash_that_admitted_a_numbered_answer_reports_it(self) -> None:
+        # The numbered press was admitted but the card was never marked: the custom press
+        # must not overwrite that choice.
+        self.assertTrue(self.press("cb-1", "ch:1"))
+        with self.service.state._connection:
+            self.service.state._connection.execute(
+                "DELETE FROM observed_callbacks WHERE callback_id LIKE 'choice:%'"
+            )
+        with mock.patch(
+            "hermes_codex_router.reply_choice_callback._admitted_label", return_value="No"
+        ):
+            self.assertTrue(self.press_custom("cb-late"))
+        self.assertNotIn("Напишите", " ".join(text for _, _, text in self.telegram.sent))
+        # Ingress deduplicates by the pressed message id; the mark shows the admitted label.
+        method, params = self.telegram.calls[-1]
+        self.assertIn("✓ No", str(params["reply_markup"]))
 
     def test_any_button_press_withdraws_a_pending_handoff_variant(self) -> None:
         open_wait(self.service.state, CHAT, 77, 4242, observer="hub")

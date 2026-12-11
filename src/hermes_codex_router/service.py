@@ -531,7 +531,9 @@ class ProjectHubService:
             and not message.is_forwarded
         )
         if not plain:
-            cancel_wait(self.state, message.chat_id, message.thread_id, observer=observer)
+            # An update another identity already recorded must not withdraw a newer wait.
+            if not self.state.message_already_observed(message.chat_id, message.message_id):
+                cancel_wait(self.state, message.chat_id, message.thread_id, observer=observer)
             return None
         return handle_custom_variant(
             self,

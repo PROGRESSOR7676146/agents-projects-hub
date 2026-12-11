@@ -236,21 +236,29 @@ def _await_variant(service: Any, callback: TopicCallback, record: str) -> bool:
     in this topic is the variant (``custom_choice_wait``).
     """
     observer = getattr(service, "ingress_identity", service.agent.agent_id)
-    service.state.claim_callback(record, observer_agent_id=observer)
+    # The mark first: a crash between the two leaves a usable card and a harmless mark.
     open_wait(
         service.state, callback.chat_id, callback.thread_id, callback.message_id, observer=observer
     )
-    try:
-        service.telegram.call(
+    service.state.claim_callback(record, observer_agent_id=observer)
+    # Each call is best effort on its own, so an expired callback query cannot
+    # swallow the prompt that tells the owner a variant is awaited.
+    for call in (
+        lambda: service.telegram.call(
             "editMessageReplyMarkup",
             chat_id=callback.chat_id,
             message_id=callback.message_id,
             reply_markup=json.dumps(done_keyboard(CUSTOM_CHOICE_LABEL), ensure_ascii=False),
-        )
-        service.telegram.answer_callback(callback.callback_id, VARIANT_PROMPT)
-        service.telegram.send_html(callback.chat_id, callback.thread_id, VARIANT_PROMPT_HTML)
-    except TelegramError as error:
-        survived("session_handoff.markup", error)
+        ),
+        lambda: service.telegram.answer_callback(callback.callback_id, VARIANT_PROMPT),
+        lambda: service.telegram.send_html(
+            callback.chat_id, callback.thread_id, VARIANT_PROMPT_HTML
+        ),
+    ):
+        try:
+            call()
+        except TelegramError as error:
+            survived("session_handoff.markup", error)
     return True
 
 
@@ -275,6 +283,13 @@ def handle_custom_variant(
     card, refusal = _resolve(
         state, message.chat_id, message.thread_id, card_id, topic, topic.topic_id, project_id, None
     )
+    if card is not None and (
+        not getattr(service.config, "session_handoff", False)
+        or card.target.session_id != card.job.session_id
+    ):
+        # Setting switched off, or an empty model successor is active: the card cannot act.
+        card = None
+        refusal = STALE
     if card is None:
         if refusal in TRANSIENT_REFUSALS:
             # Nothing is lost: the owner may send the variant again once the work settles.
@@ -309,7 +324,10 @@ def handle_custom_variant(
     if isinstance(result, DuplicateAdmission):
         return True
     if isinstance(result, DurableAdmissionFailure):
-        return False  # The mark stays; Telegram redelivers and the owner loses nothing.
+        # The mark stays and Telegram redelivers the text, as for any ordinary input.
+        from .service import QueueAcceptanceError
+
+        raise QueueAcceptanceError("handoff variant admission did not commit") from result.error
     if isinstance(result, RejectedAdmission) and not state.message_already_observed(
         message.chat_id, message.message_id
     ):
