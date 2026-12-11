@@ -400,7 +400,9 @@ def _check_confirms(result: Result, observation: dict[str, str]) -> bool:
     if body is None or result.code != 0:
         return False
     release = body.get("verified_release")
-    manifest = release.get("manifest") if isinstance(release, dict) else None
+    if not isinstance(release, dict):
+        return False
+    manifest = release.get("manifest")
     return (
         _is_int(body.get("format"), 1)
         and body.get("state") == "ready"

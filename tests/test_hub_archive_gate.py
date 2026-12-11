@@ -119,6 +119,11 @@ class GateFixture(WindowFixture):
         path = self.ops / hub_deploy.ARCHIVE_GATE_DIR / "hold.json"
         return json.loads(path.read_text()) if path.exists() else None
 
+    def held(self) -> dict[str, Any]:
+        hold = self.hold()
+        assert hold is not None, "expected a hold"
+        return hold
+
     def adopt(self) -> dict[str, Any]:
         return gate.adopt(self.install, self.consumer(), self.observation)
 
@@ -237,7 +242,7 @@ class AdoptTests(GateFixture):
         )
         self.assertNotIn("secret", json.dumps(result))
         self.assertIn("secret", Path(result["receipt"]).read_text())
-        self.assertEqual(self.hold()["state"], "refused")
+        self.assertEqual(self.held()["state"], "refused")
         self.assertEqual(self.consumer_calls("check"), [])
 
     def test_unknown_outcomes_hold_and_are_never_retried(self):
@@ -260,7 +265,7 @@ class AdoptTests(GateFixture):
                 with mock.patch.dict(gate.TIMEOUTS, {"adopt": 0.5}):
                     result = self.adopt()
                 self.assertEqual(result["outcome"], "UNCONFIRMED", name)
-                self.assertEqual(self.hold()["state"], "unconfirmed")
+                self.assertEqual(self.held()["state"], "unconfirmed")
                 self.assertEqual(self.consumer_calls("check"), [])
                 with self.assertRaises(hub_deploy.Refused):
                     self.adopt()
@@ -308,7 +313,7 @@ class AdoptTests(GateFixture):
                 self.respond("check", 0, self.check_body(**changes))
                 result = self.adopt()
                 self.assertEqual(result["reason_code"], "check_not_confirming")
-                self.assertEqual(self.hold()["state"], "check_failed")
+                self.assertEqual(self.held()["state"], "check_failed")
         self.hold_clear()
         self.respond("check", 1, good)  # a ready body with a failing exit code
         self.respond("adopt", 0, {"format": 1, "state": "adopted"})
@@ -366,7 +371,7 @@ class AdoptTests(GateFixture):
         self.assertEqual(
             (result["outcome"], result["reason_code"]), ("UNCONFIRMED", "identity_changed")
         )
-        self.assertEqual(self.hold()["state"], "stale_identity")
+        self.assertEqual(self.held()["state"], "stale_identity")
 
     def test_a_busy_deploy_lock_at_confirmation_keeps_the_hold(self):
         self.ready()
@@ -382,7 +387,7 @@ class AdoptTests(GateFixture):
         with mock.patch.object(gate, "_deploy_lock", busy_second):
             result = self.adopt()
         self.assertEqual(result["reason_code"], "deploy_lock_busy")
-        self.assertEqual(self.hold()["state"], "attempted")
+        self.assertEqual(self.held()["state"], "attempted")
         self.assertEqual(self.verify()["outcome"], "CONFIRMED")
         self.assertIsNone(self.hold())
 
@@ -403,7 +408,7 @@ class AdoptTests(GateFixture):
         self.assertEqual(
             (result["outcome"], result["reason_code"]), ("UNCONFIRMED", "adopt_outcome_unknown")
         )
-        self.assertEqual(self.hold()["state"], "unconfirmed")
+        self.assertEqual(self.held()["state"], "unconfirmed")
         self.assertEqual(len(list((self.ops / hub_deploy.ARCHIVE_GATE_DIR).glob("dispatch-*"))), 1)
         with self.assertRaises(hub_deploy.Refused):
             self.adopt()
@@ -420,7 +425,7 @@ class AdoptTests(GateFixture):
         self.respond("check", 0, self.check_body())
         with self.assertRaisesRegex(hub_deploy.Refused, "another consumer"):
             self.verify()
-        self.assertEqual(self.hold()["state"], "unconfirmed")
+        self.assertEqual(self.held()["state"], "unconfirmed")
 
     def test_a_missing_check_command_after_adoption_is_unknown_not_a_refusal(self):
         check = self.fake / "check.py"
@@ -437,7 +442,7 @@ class AdoptTests(GateFixture):
             (result["outcome"], result["reason_code"]), ("UNCONFIRMED", "check_not_confirming")
         )
         self.assertTrue(Path(result["receipt"]).exists())
-        self.assertEqual(self.hold()["state"], "check_failed")
+        self.assertEqual(self.held()["state"], "check_failed")
 
     def test_a_reply_followed_by_slow_cleanup_is_not_killed(self):
         self.ready()
@@ -458,13 +463,13 @@ class AdoptTests(GateFixture):
         def replacing(argv, timeout, keep_fds=()):
             result = real(argv, timeout, keep_fds)
             if argv[1] == "check":
-                gate._write_hold(self.install, {**self.hold(), "generation": 1})
+                gate._write_hold(self.install, {**self.held(), "generation": 1})
             return result
 
         with mock.patch.object(gate, "run_consumer", replacing):
             result = self.adopt()
         self.assertEqual(result["reason_code"], "hold_changed")
-        self.assertEqual(self.hold()["generation"], 1)
+        self.assertEqual(self.held()["generation"], 1)
 
     def test_an_amendment_manifest_is_the_identity_and_the_window_manifest_is_refused(self):
         window_manifest = self.ops / self.window / "release-manifest.json"
@@ -566,7 +571,7 @@ class HoldTests(GateFixture):
         other = {**self.observation, "manifest_sha256": "0" * 64}
         with self.assertRaisesRegex(hub_deploy.Refused, "another observation"):
             gate.verify(self.install, self.consumer(), other)
-        self.assertEqual(self.hold()["state"], "unconfirmed")
+        self.assertEqual(self.held()["state"], "unconfirmed")
 
     def test_a_corrupt_hold_still_pauses_and_only_supersede_clears_it(self):
         directory = self.ops / hub_deploy.ARCHIVE_GATE_DIR
@@ -683,6 +688,7 @@ class RunnerTests(unittest.TestCase):
             pid = int(pid_file.read_text())
         self.assertLess(elapsed, 10)
         self.assertEqual(result.status, "timeout")  # no EOF: never trusted
+        alive = True
         for _ in range(50):
             try:
                 alive = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
