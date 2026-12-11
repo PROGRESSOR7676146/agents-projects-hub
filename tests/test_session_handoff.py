@@ -16,6 +16,7 @@ from hermes_codex_router.controller_admission import (
     RejectedAdmission,
     controller_provider_admission,
 )
+from hermes_codex_router.custom_choice_wait import cancel_wait, open_wait, pending_card
 from hermes_codex_router.final_delivery import deliver_final_part
 from hermes_codex_router.hub_config import (
     AgentDefinition,
@@ -48,6 +49,14 @@ from hermes_codex_router.session_handoff import (
     request_text,
     split_handoff_suffix,
     turn_note,
+    variant_request_text,
+)
+from hermes_codex_router.session_handoff_callback import (
+    VARIANT_NEEDS_TEXT,
+    VARIANT_PROMPT,
+    VARIANT_PROMPT_HTML,
+    WORK_RUNNING,
+    handle_custom_variant,
 )
 from hermes_codex_router.state import HubState, SessionRecord, StateError
 from hermes_codex_router.state_handoff import HandoffAdmission
@@ -440,38 +449,182 @@ class PressTests(unittest.TestCase):
         self.assertEqual(self.state.active_session(self.topic_id), s2)
         self.assertEqual(len(self.jobs_in(s2.session_id)), 1)
 
-    def test_custom_choice_press_stays_in_the_current_session_as_the_owners_reply(self) -> None:
+    # «Свой вариант»: the Hub asks for the text, no model call (ADR 0114, 2026-12-11) --
+
+    def custom_press(
+        self, job_id: str, control: int, *, callback_id: str = "cb-custom", index: int = 2
+    ) -> None:
+        self.press(control, f"ho:{index}:{handoff_binding(job_id)}", callback_id=callback_id)
+
+    def variant_message(self, text: str, message_id: int = 700, **fields: Any) -> TopicMessage:
+        return TopicMessage(
+            update_id=0,
+            message_id=message_id,
+            chat_id=CHAT,
+            thread_id=THREAD,
+            chat_title="project",
+            sender_id=42,
+            text=text,
+            **fields,
+        )
+
+    def variant(self, message: TopicMessage, *, plain_text: bool = True) -> bool | None:
+        topic = self.state.find_topic(CHAT, THREAD)
+        assert topic is not None
+        self.service._send_text = lambda m, t: self.hub.send_html(m.chat_id, m.thread_id, t)  # type: ignore[method-assign]
+        return handle_custom_variant(self.service, message, topic, "project", plain_text=plain_text)
+
+    def test_custom_press_asks_for_the_variant_without_any_model_input(self) -> None:
         job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз | Кнопка]]")
-        forwarded: list[tuple[int, str]] = []
-
-        def ingress(update: Any) -> bool:
-            forwarded.append((update["message"]["message_id"], update["message"]["text"]))
-            return True
-
-        cast(Any, self.service).handle_update = ingress
-        self.assertTrue(self.press(control, f"ho:3:{handoff_binding(job_id)}"))
-        # No successor: «Свой вариант» goes to the current session as ordinary input.
-        self.assertEqual(forwarded, [(control, CUSTOM_CHOICE_LABEL)])
+        forwarded: list[object] = []
+        cast(Any, self.service).handle_update = lambda update: forwarded.append(update) or True
+        self.custom_press(job_id, control, index=3)
+        self.assertEqual(forwarded, [])
+        self.assertEqual(self.hub.callbacks[-1][1], VARIANT_PROMPT)
+        self.assertEqual(self.hub.sent[-1][2], VARIANT_PROMPT_HTML)
         self.assertEqual(self.state.active_session(self.topic_id), self.s1)
-        self.assertEqual(self.state.get_session(self.s1.session_id).status, self.s1.status)
+        self.assertNotIn(
+            CUSTOM_CHOICE_LABEL, [text for _, text in self.jobs_in(self.s1.session_id)]
+        )
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
         markups = [
             params for method, params in self.hub.calls if method == "editMessageReplyMarkup"
         ]
         self.assertIn(f"✓ ▶ {CUSTOM_CHOICE_LABEL}", json.dumps(markups[-1], ensure_ascii=False))
-        self.press(control, f"ho:3:{handoff_binding(job_id)}", callback_id="again")
+        self.custom_press(job_id, control, callback_id="again", index=3)
         self.assertEqual(self.hub.callbacks[-1][1], "Кнопка уже использована")
-        self.assertEqual(len(forwarded), 1)
 
-    def test_custom_choice_press_is_kept_usable_when_ingress_refuses(self) -> None:
-        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
-        cast(Any, self.service).handle_update = lambda update: False
-        self.assertFalse(self.press(control, f"ho:2:{handoff_binding(job_id)}"))
-        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
-        self.assertFalse(
-            self.state._connection.execute(
-                "SELECT 1 FROM observed_callbacks WHERE callback_id LIKE 'handoff:%'"
-            ).fetchall()
+    def test_next_text_opens_the_successor_with_options_and_the_variant_verbatim(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз | Кнопка]]")
+        self.custom_press(job_id, control, index=3)
+        text = "Сделай  третье,\nно  без «релиза»"
+        self.assertTrue(self.variant(self.variant_message(text)))
+        s2 = self.state.active_session(self.topic_id)
+        assert s2 is not None
+        self.assertNotEqual(s2.session_id, self.s1.session_id)
+        self.assertEqual(self.state.get_session(self.s1.session_id).status, "archived")
+        expected = variant_request_text(
+            ANSWER, ("1. Релиз", "2. Кнопка", CUSTOM_CHOICE_LABEL), text
         )
+        self.assertEqual(self.jobs_in(s2.session_id), [(700, expected)])
+        self.assertIn("1. Релиз\n2. Кнопка\n\nВАРИАНТ ВЛАДЕЛЬЦА:\n" + text, expected)
+        self.assertNotIn(
+            CUSTOM_CHOICE_LABEL,
+            expected.split("ВАРИАНТЫ НА КНОПКАХ:")[1].split("ВАРИАНТ ВЛАДЕЛЬЦА")[0],
+        )
+        self.assertIn("Принят ваш вариант", self.hub.sent[-1][2])
+        self.assertIsNone(pending_card(self.state, CHAT, THREAD))
+        # The mark is spent: later text is ordinary input.
+        self.assertIsNone(self.variant(self.variant_message("ещё", 701)))
+
+    def test_plain_text_without_a_pending_variant_is_ordinary_input(self) -> None:
+        self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.assertIsNone(self.variant(self.variant_message("привет")))
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+
+    def test_attachment_is_not_the_variant_and_is_reminded_once(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        sent = len(self.hub.sent)
+        for message_id in (710, 711):
+            self.assertIsNone(self.variant(self.variant_message("", message_id), plain_text=False))
+        self.assertEqual(len(self.hub.sent), sent + 1)
+        self.assertEqual(self.hub.sent[-1][2], VARIANT_NEEDS_TEXT)
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
+
+    def test_other_input_withdraws_the_wait_and_a_newer_press_replaces_an_older_one(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        cancel_wait(self.state, CHAT, THREAD, observer="hub")
+        self.assertIsNone(pending_card(self.state, CHAT, THREAD))
+        self.assertIsNone(self.variant(self.variant_message("после отмены")))
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+        open_wait(self.state, CHAT, THREAD, 1001, observer="hub")
+        open_wait(self.state, CHAT, THREAD, 1002, observer="hub")
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), 1002)
+        cancel_wait(self.state, CHAT, THREAD, observer="hub")
+        self.assertIsNone(pending_card(self.state, CHAT, THREAD))
+
+    def test_busy_session_refuses_the_variant_and_keeps_the_wait(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        with mock.patch(
+            "hermes_codex_router.session_handoff_callback._session_refusal",
+            return_value=WORK_RUNNING,
+        ):
+            self.assertTrue(self.variant(self.variant_message("вариант")))
+        self.assertIn("Напишите вариант ещё раз", self.hub.sent[-1][2])
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+
+    def test_stale_card_voids_the_wait_and_the_text_stays_ordinary(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        self.select_model()
+        self.assertIsNone(self.variant(self.variant_message("вариант")))
+        self.assertIsNone(pending_card(self.state, CHAT, THREAD))
+
+    def test_variant_too_long_for_the_first_message_is_refused_and_kept_waiting(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        self.assertTrue(self.variant(self.variant_message("я" * 20_000)))
+        self.assertIn("слишком длинный", self.hub.sent[-1][2])
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
+
+    def test_service_routes_plain_text_to_the_variant_and_other_input_withdraws_it(self) -> None:
+        from hermes_codex_router.ingress_decisions import (
+            EmergencyStopDecision,
+            PassiveForwardDecision,
+            ProductiveRouteDecision,
+        )
+
+        def productive(command: object = None) -> ProductiveRouteDecision:
+            return ProductiveRouteDecision(
+                ("codex",), ("codex",), (), "codex", "t", "t", "accept", False, False, command
+            )  # type: ignore[arg-type]
+
+        service = cast(Any, self.service)
+        service._send_text = lambda m, t: self.hub.send_html(m.chat_id, m.thread_id, t)
+        topic = self.state.find_topic(CHAT, THREAD)
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        for decision in (
+            productive(command=object()),
+            PassiveForwardDecision(),
+            EmergencyStopDecision(),
+        ):
+            self.custom_press(job_id, control, callback_id=f"cb-{type(decision).__name__}")
+            message = self.variant_message("/status" if decision is not None else "x")
+            self.assertIsNone(service._pending_variant_input(message, topic, "project", decision))
+            self.assertIsNone(pending_card(self.state, CHAT, THREAD))
+            with self.state._connection:
+                self.state._connection.execute(
+                    "DELETE FROM observed_callbacks WHERE callback_id LIKE 'handoff:%' "
+                    "OR callback_id LIKE 'hw%'"
+                )
+        self.custom_press(job_id, control, callback_id="cb-forward")
+        forwarded = self.variant_message("пересланное", is_forwarded=True)
+        self.assertIsNone(service._pending_variant_input(forwarded, topic, "project", productive()))
+        self.assertIsNone(pending_card(self.state, CHAT, THREAD))
+        with self.state._connection:
+            self.state._connection.execute(
+                "DELETE FROM observed_callbacks WHERE callback_id LIKE 'handoff:%' "
+                "OR callback_id LIKE 'hw%'"
+            )
+        self.custom_press(job_id, control, callback_id="cb-plain")
+        self.assertTrue(
+            service._pending_variant_input(
+                self.variant_message("мой вариант"), topic, "project", productive()
+            )
+        )
+        self.assertNotEqual(self.state.active_session(self.topic_id), self.s1)
+
+    def test_duplicate_delivery_of_the_variant_opens_one_successor(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        self.assertTrue(self.variant(self.variant_message("вариант")))
+        s2 = self.state.active_session(self.topic_id)
+        self.assertIsNone(self.variant(self.variant_message("вариант")))
+        self.assertEqual(self.state.active_session(self.topic_id), s2)
 
     def test_custom_choice_is_refused_when_a_successor_replaced_the_source_session(self) -> None:
         job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
@@ -481,21 +634,6 @@ class PressTests(unittest.TestCase):
         self.press(control, f"ho:2:{handoff_binding(job_id)}")
         self.assertEqual(self.hub.callbacks[-1][1], "Кнопка устарела")
         self.assertEqual(forwarded, [])
-
-    def test_custom_choice_press_that_lost_admission_to_another_press_is_not_marked(self) -> None:
-        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
-        cast(Any, self.service).handle_update = lambda update: True
-        with mock.patch(
-            "hermes_codex_router.session_handoff_callback._admitted_text",
-            return_value=request_text(ANSWER, "1. Релиз"),
-        ):
-            self.press(control, f"ho:2:{handoff_binding(job_id)}")
-        self.assertEqual(self.hub.callbacks[-1][1], "Кнопка уже использована")
-        self.assertFalse(
-            self.state._connection.execute(
-                "SELECT 1 FROM observed_callbacks WHERE callback_id LIKE 'handoff:%'"
-            ).fetchall()
-        )
 
     def test_card_stored_before_numbering_keeps_working(self) -> None:
         with mock.patch(

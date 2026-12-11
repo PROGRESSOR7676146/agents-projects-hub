@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from typing import Any, cast
 
+from hermes_codex_router.custom_choice_wait import open_wait, pending_card
 from hermes_codex_router.hub_config import (
     AgentDefinition,
     HubConfig,
@@ -157,6 +158,38 @@ class ReplyChoiceCallbackTests(unittest.TestCase):
             {"inline_keyboard": [[{"text": "✓ No", "callback_data": "ch:done"}]]},
         )
         self.assertEqual(self.telegram.callbacks[-1], ("cb-1", "Отправлено: No"))
+
+    def press_custom(self, callback_id: str = "cb-custom") -> bool:
+        data = f"ch:2:{self.binding}"
+        update = choice_callback(callback_id, data, binding=self.binding)
+        keyboard = update["callback_query"]["message"]["reply_markup"]["inline_keyboard"]  # type: ignore[index]
+        keyboard.append([{"text": "Свой вариант", "callback_data": data}])
+        parsed = parse_topic_callback(update)
+        assert parsed is not None
+        service = cast(Any, self.service)
+        service.handle_update = lambda update: self.forwarded.append(dict(update)) or True
+        return bool(service._handle_callback(parsed))
+
+    def test_custom_choice_asks_for_text_and_never_reaches_the_agent(self) -> None:
+        self.assertTrue(self.press_custom())
+        self.assertEqual(self.forwarded, [])
+        self.assertEqual(self.telegram.callbacks[-1], ("cb-custom", "Напишите ваш вариант"))
+        self.assertIn("Напишите ваш вариант", self.telegram.sent[-1][2])
+        method, params = self.telegram.calls[-1]
+        self.assertEqual(
+            json.loads(str(params["reply_markup"])),
+            {"inline_keyboard": [[{"text": "✓ Свой вариант", "callback_data": "ch:done"}]]},
+        )
+        # Stateless: no wait mark; the next text is ordinary input, a repeat press is spent.
+        self.assertIsNone(pending_card(self.service.state, CHAT, 77))
+        self.assertTrue(self.press_custom("cb-again"))
+        self.assertEqual(self.telegram.callbacks[-1], ("cb-again", "Выбор уже сделан"))
+        self.assertEqual(self.forwarded, [])
+
+    def test_any_button_press_withdraws_a_pending_handoff_variant(self) -> None:
+        open_wait(self.service.state, CHAT, 77, 4242, observer="hub")
+        self.assertTrue(self.press("cb-1", "ch:0"))
+        self.assertIsNone(pending_card(self.service.state, CHAT, 77))
 
     def test_second_press_and_duplicate_delivery_send_nothing(self) -> None:
         self.assertTrue(self.press("cb-1", "ch:0"))

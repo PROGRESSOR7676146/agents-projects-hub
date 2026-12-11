@@ -112,7 +112,9 @@ addressing (ADR 0111).
   choices, but callbacks MUST remain persisted and bound to the owner, topic and session;
   model-supplied commands MUST NOT execute directly. A press MUST act only as the sender's ordinary
   reply with the label. Every offered choice MUST consist of 2–5 numbered or lettered options
-  followed by a last «Свой вариант» button that Hub adds when the provider did not.
+  followed by a last «Свой вариант» button that Hub adds when the provider did not. A press of
+  «Свой вариант» MUST NOT start model work: Hub asks the owner to type the variant, and the next
+  text is ordinary input.
 - **REQ-UX-007 (Planned):** Complex reversible work MAY offer a durable 60-second
   Start/Clarify/Cancel grace period after explaining its approach; simple work starts immediately.
   Timer expiry MUST NOT authorize destruction or new authority, and restart, correction and stop
@@ -220,9 +222,11 @@ addressing (ADR 0111).
   and a local opt-in, an agent MAY end a final answer with the exact last line `[[handoff]]` or
   `[[handoff: A | B]]` (one to five options) outside code fences. After every part and file of
   that answer, the Hub bot MUST then show «Новая сессия с handoff» and one «▶ <option>» per option;
-  Hub numbers the options and adds «Свой вариант» last; its press does not open a new session but
-  sends «Свой вариант» to the current one as the owner's reply, so the agent can take the details and
-  refresh its handoff.
+  Hub numbers the options and adds «Свой вариант» last. Its press MUST NOT call a model or open a
+  session: Hub asks the owner to type the variant and leaves one passive, unexpiring mark per topic
+  (a newer press replaces it, any other input withdraws it). The owner's next plain text then
+  opens the successor, whose single first input holds the saved answer, the numbered options of
+  the buttons and that text verbatim; Hub shows the accepted text first.
   - The handoff is the saved visible answer without the marker, at most 16,000 characters; a
     longer answer gets a notice instead of the control and a malformed line stays visible. Files
     and earlier turns are not carried.

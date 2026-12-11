@@ -12,9 +12,9 @@ message as the successor's first input; any guard failure commits nothing.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 
-from .callback_text_reply import forward_press_as_reply
 from .controller_admission import (
     CommittedAdmission,
     DuplicateAdmission,
@@ -23,6 +23,7 @@ from .controller_admission import (
     RejectedAdmission,
     controller_provider_admission,
 )
+from .custom_choice_wait import close_wait, open_wait, pending_card, remind_once
 from .diagnostic_log import survived
 from .reply_choices import CUSTOM_CHOICE_LABEL
 from .session_handoff import (
@@ -34,6 +35,8 @@ from .session_handoff import (
     parse_handoff_callback,
     parse_handoff_part,
     request_text,
+    variant_fits,
+    variant_request_text,
 )
 from .state import StateError
 from .state_handoff import HandoffAdmission, has_later_handoff_input, is_model_handoff_successor
@@ -41,6 +44,18 @@ from .telegram import TelegramError, TopicCallback, TopicMessage
 
 STALE = "Кнопка устарела"
 USED = "Кнопка уже использована"
+LOCAL_WRITER = "Сессией сейчас владеет локальный терминал: верни её в Telegram и нажми снова"
+WORK_RUNNING = "Идёт ход или доставка ответа: дождись окончания и нажми снова"
+# Refusals that pass by themselves; every other reason makes a pending variant void.
+TRANSIENT_REFUSALS = {
+    LOCAL_WRITER: "сессией владеет локальный терминал",
+    WORK_RUNNING: "идёт ход или доставка ответа",
+}
+VARIANT_PROMPT = "Напишите ваш вариант одним сообщением"
+VARIANT_PROMPT_HTML = (
+    "Напишите ваш вариант одним сообщением: следующий текст в этой теме станет им."
+)
+VARIANT_NEEDS_TEXT = "Жду ваш вариант текстом; вложение вариантом не считается."
 
 
 def handle_session_handoff(
@@ -67,45 +82,33 @@ def handle_session_handoff(
         _answer(service, callback.callback_id, "Кнопка новой сессии выключена в настройках Hub")
         return True
     parsed = parse_handoff_callback(callback.data)
-    control = _delivered_control(state, callback)
     topic = state.find_topic(callback.chat_id, callback.thread_id)
-    if (
-        parsed is None
-        or control is None
-        or topic is None
-        or topic.topic_id != topic_id
-        or topic.project_id != project_id
-        or control[2] != parsed[1]
-        or parsed[0] > len(control[1])
-    ):
-        _answer(service, callback.callback_id, STALE)
-        return True
-    index = parsed[0]
-    job_id, labels, _ = control
-    try:
-        job = state.get_provider_job(job_id)
-        source = state.get_session(job.session_id)
-    except StateError:
-        _answer(service, callback.callback_id, STALE)
-        return True
-    saved = _saved_answer(state, job_id)
-    extracted = _saved_options(saved, labels)
-    if job.topic_id != topic_id or extracted is None:
-        _answer(service, callback.callback_id, STALE)
-        return True
-    body = extracted[0]
-    label = labels[index - 1] if index else None
-    target = state.active_session(topic_id)
-    refusal = _session_refusal(state, topic_id, job)
-    if refusal is not None or target is None or not fits(body, labels):
+    card, refusal = (
+        (None, STALE)
+        if parsed is None
+        else _resolve(
+            state,
+            callback.chat_id,
+            callback.thread_id,
+            callback.message_id,
+            topic,
+            topic_id,
+            project_id,
+            parsed,
+        )
+    )
+    if card is None or topic is None:
         _answer(service, callback.callback_id, refusal or STALE)
         return True
+    index = parsed[0] if parsed is not None else 0
+    job, source, target, body, labels = (card.job, card.source, card.target, card.body, card.labels)
+    label = labels[index - 1] if index else None
     if label == CUSTOM_CHOICE_LABEL:
         if target.session_id != job.session_id:
-            # The details belong to the session that has the context, not to a successor.
+            # The variant is typed for the session that has the context, not for a successor.
             _answer(service, callback.callback_id, STALE)
             return True
-        return _continue_in_current_session(service, callback, project_id, record, label)
+        return _await_variant(service, callback, record)
     text = request_text(body, label)
     message = TopicMessage(
         update_id=0,
@@ -181,45 +184,148 @@ def handle_session_handoff(
     return True
 
 
-def _continue_in_current_session(
-    service: Any, callback: TopicCallback, project_id: str, record: str, label: str
-) -> bool:
-    """«Свой вариант»: the owner describes the variant to the session that has the context.
+@dataclass(frozen=True, slots=True)
+class _Card:
+    job: Any
+    source: Any
+    target: Any
+    body: str
+    labels: tuple[str, ...]
 
-    No successor is opened. The label reaches the current session as the owner's
-    ordinary reply, so the agent asks for the variant, works it into its handoff
-    and offers a fresh control. The press is spent only once ingress accepted it.
+
+def _resolve(
+    state: Any,
+    chat_id: int,
+    thread_id: int,
+    card_id: int,
+    topic: Any,
+    topic_id: int,
+    project_id: str,
+    parsed: tuple[int, str] | None,
+) -> tuple[_Card | None, str | None]:
+    """The delivered card and its saved answer, or the plain reason it cannot act now."""
+    control = _delivered_control(state, chat_id, thread_id, card_id)
+    if (
+        control is None
+        or topic is None
+        or topic.topic_id != topic_id
+        or topic.project_id != project_id
+        or (parsed is not None and (control[2] != parsed[1] or parsed[0] > len(control[1])))
+    ):
+        return None, STALE
+    job_id, labels, _ = control
+    try:
+        job = state.get_provider_job(job_id)
+        source = state.get_session(job.session_id)
+    except StateError:
+        return None, STALE
+    extracted = _saved_options(_saved_answer(state, job_id), labels)
+    if job.topic_id != topic_id or extracted is None:
+        return None, STALE
+    target = state.active_session(topic_id)
+    refusal = _session_refusal(state, topic_id, job)
+    if refusal is not None or target is None or not fits(extracted[0], labels):
+        return None, refusal or STALE
+    return _Card(job, source, target, extracted[0], labels), None
+
+
+def _await_variant(service: Any, callback: TopicCallback, record: str) -> bool:
+    """«Свой вариант»: ask the owner to type it; no model, no session, no successor.
+
+    The card is spent and one passive mark says that the owner's next plain text
+    in this topic is the variant (``custom_choice_wait``).
     """
-    if not forward_press_as_reply(service, callback, project_id, label):
-        _answer(service, callback.callback_id, "Hub не смог принять нажатие, попробуй ещё раз")
-        return False
-    if _admitted_text(service.state, callback) not in (None, label):
-        # Another press of this card won admission for the same message id.
-        _answer(service, callback.callback_id, USED)
-        return True
-    service.state.claim_callback(
-        record, observer_agent_id=getattr(service, "ingress_identity", service.agent.agent_id)
+    observer = getattr(service, "ingress_identity", service.agent.agent_id)
+    service.state.claim_callback(record, observer_agent_id=observer)
+    open_wait(
+        service.state, callback.chat_id, callback.thread_id, callback.message_id, observer=observer
     )
     try:
         service.telegram.call(
             "editMessageReplyMarkup",
             chat_id=callback.chat_id,
             message_id=callback.message_id,
-            reply_markup=json.dumps(done_keyboard(label), ensure_ascii=False),
+            reply_markup=json.dumps(done_keyboard(CUSTOM_CHOICE_LABEL), ensure_ascii=False),
         )
-        service.telegram.answer_callback(callback.callback_id, f"Отправлено: {label}")
+        service.telegram.answer_callback(callback.callback_id, VARIANT_PROMPT)
+        service.telegram.send_html(callback.chat_id, callback.thread_id, VARIANT_PROMPT_HTML)
     except TelegramError as error:
         survived("session_handoff.markup", error)
     return True
 
 
-def _admitted_text(state: Any, callback: TopicCallback) -> str | None:
-    row = state._connection.execute(
-        """SELECT input_text FROM provider_job_inputs
-           WHERE chat_id = ? AND message_id = ? ORDER BY part_index LIMIT 1""",
-        (callback.chat_id, callback.message_id),
-    ).fetchone()
-    return None if row is None else str(row[0])
+def handle_custom_variant(
+    service: Any, message: TopicMessage, topic: Any, project_id: str, *, plain_text: bool
+) -> bool | None:
+    """The owner's next input while a «Свой вариант» of a handoff card is pending.
+
+    ``None`` lets the input continue as ordinary input; a boolean is the final
+    answer for this update. ``plain_text`` is false for attachments, forwards and
+    commands, which are never taken as the variant.
+    """
+    state = service.state
+    observer = getattr(service, "ingress_identity", service.agent.agent_id)
+    card_id = pending_card(state, message.chat_id, message.thread_id)
+    if card_id is None:
+        return None
+    if not plain_text or not message.text.strip():
+        if remind_once(state, message.chat_id, message.thread_id, card_id, observer=observer):
+            service._send_text(message, VARIANT_NEEDS_TEXT)
+        return None
+    card, refusal = _resolve(
+        state, message.chat_id, message.thread_id, card_id, topic, topic.topic_id, project_id, None
+    )
+    if card is None:
+        if refusal in TRANSIENT_REFUSALS:
+            # Nothing is lost: the owner may send the variant again once the work settles.
+            if state.claim_message(message.chat_id, message.message_id, observer_agent_id=observer):
+                service._send_text(
+                    message,
+                    f"Новая сессия сейчас невозможна: {TRANSIENT_REFUSALS[str(refusal)]}. "
+                    "Напишите вариант ещё раз позже.",
+                )
+            return True
+        # The card can no longer act: the pending mark is void, the text is ordinary input.
+        close_wait(state, message.chat_id, message.thread_id, card_id, observer=observer)
+        return None
+    if not variant_fits(card.body, card.labels, message.text):
+        if state.claim_message(message.chat_id, message.message_id, observer_agent_id=observer):
+            service._send_text(
+                message, "Вариант слишком длинный вместе с handoff. Напишите короче."
+            )
+        return True
+    text = variant_request_text(card.body, card.labels, message.text)
+    result = controller_provider_admission(service, message, card.target).admit(
+        DurableAdmissionRequest(
+            message=message,
+            topic=topic,
+            session=card.target,
+            prompt=text,
+            session_handoff=HandoffAdmission(
+                card.source.session_id, card.job.topic_sequence, card.job.job_id
+            ),
+        )
+    )
+    if isinstance(result, DuplicateAdmission):
+        return True
+    if isinstance(result, DurableAdmissionFailure):
+        return False  # The mark stays; Telegram redelivers and the owner loses nothing.
+    if isinstance(result, RejectedAdmission) and not state.message_already_observed(
+        message.chat_id, message.message_id
+    ):
+        service._send_text(message, "Сессия как раз изменилась, напишите вариант ещё раз")
+        return True
+    close_wait(state, message.chat_id, message.thread_id, card_id, observer=observer)
+    if isinstance(result, CommittedAdmission):
+        preview = " ".join(message.text.split())
+        if len(preview) > 120:
+            preview = preview[:119] + "…"
+        service._send_text(message, f"Принят ваш вариант: «{preview}». Новая сессия начата.")
+    else:
+        if not service._uses_external_outbox_sender():
+            service._deliver_embedded_blocker_notice(state)
+        service._send_text(message, "Hub не принял вариант, причина — в теме")
+    return True
 
 
 def _saved_options(
@@ -256,14 +362,14 @@ def _session_refusal(state: Any, topic_id: int, job: Any) -> str | None:
     ):
         return "После этого ответа в сессии уже была работа, кнопка устарела"
     if active.writer_mode != "telegram":
-        return "Сессией сейчас владеет локальный терминал: верни её в Telegram и нажми снова"
+        return LOCAL_WRITER
     if state.topic_has_running_dispatch(topic_id) or state.topic_has_pending_provider_job(topic_id):
-        return "Идёт ход или доставка ответа: дождись окончания и нажми снова"
+        return WORK_RUNNING
     return None
 
 
 def _delivered_control(
-    state: Any, callback: TopicCallback
+    state: Any, chat_id: int, thread_id: int, message_id: int
 ) -> tuple[str, tuple[str, ...], str] | None:
     """The source job, options and binding of the exact delivered handoff control.
 
@@ -279,7 +385,7 @@ def _delivered_control(
            JOIN telegram_outbox outbox ON outbox.outbox_id = parts.outbox_id
            WHERE outbox.chat_id = ? AND outbox.thread_id = ?
              AND parts.telegram_message_id = ? AND parts.delivered_at IS NOT NULL""",
-        (callback.chat_id, callback.thread_id, callback.message_id),
+        (chat_id, thread_id, message_id),
     ).fetchall()
     if len(rows) != 1 or not rows[0][2]:
         return None

@@ -165,18 +165,46 @@ gets no custom button: «Новая сессия с handoff» already continues 
 More than five options, or a numbered label over 40 characters, leaves the line
 visible text.
 
-A press of «Свой вариант» does not open a successor (owner correction, same day).
-The owner's details belong to the session that has the context, before it is
-closed: the press is forwarded to the current session as the owner's ordinary
-reply, through the same ingress path as a `[[choices]]` press and with the same
-once-only record. The card is marked «✓ ▶ Свой вариант». The agent asks for the
-variant, works it into its handoff if needed and ends with a fresh `[[handoff]]`
-line, so there is no pause for a successor that would have to ask. The press
-needs the same guards as any press (delivered control, saved answer, no later
-work, Telegram writer) plus one more: the active session must still be the one that
-wrote the answer, never an empty successor after a model change. It is spent only
-once ingress accepted it and the admitted input is its own, not that of a concurrent
-press of another button of the card; the forwarded
-reply then makes that card stale like any later input. The labels shown on the
-card and on the done mark include the number. Cards already stored keep their
-labels and presses.
+A press of «Свой вариант» does not open a successor by itself, and amendment
+2026-12-11 below replaces its handling. The labels shown on the card and on the
+done mark include the number. Cards already stored keep their labels and presses.
+
+## Amendment 2026-12-11: «Свой вариант» waits for the owner's text
+
+Owner acceptance showed that forwarding the press to the current session as the
+reply «Свой вариант» spent a model turn only to ask for the variant. This
+replaces the 2026-12-09 forwarding rule (owner decision, 2026-12-11).
+
+1. The press calls no model and opens no session. Under the same guards as any
+   press (delivered control, saved answer, no later work, Telegram writer, active
+   session still the one that wrote the answer) Hub spends the card, marks it
+   «✓ ▶ Свой вариант», answers «Напишите ваш вариант одним сообщением» and leaves
+   one passive mark for the topic.
+2. The mark is two append-only `observed_callbacks` rows (`hwait:` opens,
+   `hwend:` closes), so there is no schema change and an earlier release ignores
+   them. It has no expiry, never blocks the queue or a session and survives a
+   restart. A topic has at most one pending mark: a newer press supersedes an
+   older one.
+3. The owner's next plain text in the topic is the variant. The productive
+   ingress path hands it to the card again, which rebuilds everything from saved
+   state and repeats the guards. One transaction then archives the source and
+   admits as the successor's first input the saved answer, the numbered options
+   exactly as on the buttons (without the custom one) and the text verbatim, as
+   data. Hub confirms the accepted text in one line. The text is the owner's real
+   message, so duplicate delivery is idempotent.
+4. Any other input withdraws the mark: a command, a stop, a forwarded message, a
+   press of any button. A message with attachments or without text is not taken
+   as the variant; Hub reminds once and keeps the mark, and the message proceeds
+   as ordinary input. A transient refusal (running work, local writer) keeps the
+   mark and asks to send the variant again. A card that went stale voids the mark
+   and the text is ordinary input. A variant too long for the first message is
+   refused and the mark kept.
+5. The mark grants nothing: it only decides where the owner's next text goes,
+   and the same text typed at any other time would be ordinary input. Wrong
+   routing is visible, because Hub shows the accepted text before the successor
+   works.
+6. Rollback: the earlier release leaves the rows unused and a card pressed there
+   forwards «Свой вариант» as before.
+
+Costs accepted by the owner: the previous session no longer clarifies the
+variant; the successor, which receives the whole handoff, does.
