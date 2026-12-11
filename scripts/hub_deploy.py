@@ -73,6 +73,7 @@ WINDOW_DONE = ("ACCEPTED", "ROLLED_BACK", "CORE_HEALTHY_MONITOR_INCOMPLETE")
 AMENDMENT_DONE = ("ACCEPTED", "REVERTED", "CORE_HEALTHY_MONITOR_INCOMPLETE")
 AMENDMENT_EFFECTIVE = ("ACCEPTED", "CORE_HEALTHY_MONITOR_INCOMPLETE")
 MANIFEST = "release-manifest.json"
+ARCHIVE_GATE_DIR = "archive-gate"
 # Top-level Hub config keys that `reconfigure` may change on an accepted
 # window. Only the Controller, the sender and the monitor, which reads the Hub
 # config on every run, read them. Keys that Claude workers read from their own
@@ -2173,6 +2174,11 @@ def window_status(installation: dict[str, Any]) -> dict[str, Any] | None:
 
 def _unfinished(installation: dict[str, Any], input_path: str | None = None) -> None:
     suffix = "" if input_path is None else " --installation " + shlex.quote(input_path)
+    # ADR 0127: an unconfirmed archive consumer hold pauses every writer but rollback.
+    if (Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / "hold.json").exists():
+        raise Refused(
+            "archive consumer hold; resolve it with scripts/hub_archive_gate.py verify" + suffix
+        )
     for path in sorted(Path(installation["ops_dir"]).glob("window-*")):
         rows = _journal_rows(path / "journal.jsonl")
         if not rows or rows[-1]["phase"] not in WINDOW_DONE:

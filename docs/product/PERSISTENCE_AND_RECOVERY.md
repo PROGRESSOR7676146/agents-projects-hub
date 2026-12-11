@@ -102,6 +102,12 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
     rehearsed rollback. A selection MUST expire in one backup window and bind a qualified
     toolchain. A confirmed installation requires independent observation and verified archive
     adoption. A rollback or unknown outcome MUST pause future unattended changes.
+  - A manual deploy of an installation with an external archive consumer MUST hand the
+    independently observed release to that consumer at most once, only after Hub's own window
+    record agrees, and MUST pause later writers behind a durable hold, created before the hand-off,
+    until the consumer's final read confirms the same release. An unknown outcome MUST NOT be
+    retried or rolled back on an exit code alone; rollback stays available. Unattended selection
+    never performs this hand-off for a schema migration (ADR 0127).
   - Document-artifact coverage MUST be classified from a closed snapshot through its supported
     reader. Exact receipt retirement and narrow verified `unknown` receipt evidence may account for
     an absent file; owner-attested loss is explicitly `degraded_explicit_loss`, not complete
