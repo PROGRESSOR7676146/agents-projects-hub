@@ -214,12 +214,19 @@ replaces the 2026-12-09 forwarding rule (owner decision, 2026-12-11).
    stays. The prompt, the keyboard edit and the callback answer are independent
    best-effort calls. An update another identity already recorded cannot
    withdraw a newer mark. For `[[choices]]` an already admitted numbered answer
-   wins over a late custom press.
+   wins over a late custom press. A second review round (same reviewer, blockers
+   only) added: each opening has its own numbered key, so a card whose earlier
+   mark was withdrawn can open a new one; the setting is rechecked before any
+   other guard; a text with a message id below the card's was sent before the
+   owner saw it and is ordinary input; the `[[choices]]` prompt is independent of
+   the keyboard edit and the callback answer too.
 
 Known limits, accepted: the callback and the text arrive through different bots,
-so a text typed *before* the press but delivered after it is taken as the
-variant (Hub shows the accepted text, and the owner presses the button first in
-practice); the confirmation line is best effort and not persisted with the
+so a text typed between the card and the press but delivered after the press is
+taken as the variant (Hub shows the accepted text, and the owner presses the
+button first in practice); the check that a forward was already recorded and the
+withdrawal of the mark are two adjacent statements, not one transaction; the
+confirmation line is best effort and not persisted with the
 admission.
 
 Costs accepted by the owner: the previous session no longer clarifies the

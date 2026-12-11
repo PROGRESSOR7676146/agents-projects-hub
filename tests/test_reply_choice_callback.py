@@ -204,6 +204,14 @@ class ReplyChoiceCallbackTests(unittest.TestCase):
         method, params = self.telegram.calls[-1]
         self.assertIn("✓ No", str(params["reply_markup"]))
 
+    def test_custom_choice_prompt_survives_an_expired_callback_query(self) -> None:
+        def expired(callback_id: str, text: str = "") -> None:
+            raise TelegramError("query is too old")
+
+        cast(Any, self.telegram).answer_callback = expired
+        self.assertTrue(self.press_custom())
+        self.assertIn("Напишите ваш вариант", self.telegram.sent[-1][2])
+
     def test_any_button_press_withdraws_a_pending_handoff_variant(self) -> None:
         open_wait(self.service.state, CHAT, 77, 4242, observer="hub")
         self.assertTrue(self.press("cb-1", "ch:0"))

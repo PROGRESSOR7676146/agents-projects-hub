@@ -23,9 +23,24 @@ def _key(kind: str, chat_id: int, thread_id: int, card_id: int | None = None) ->
     return base if card_id is None else f"{base}{card_id}"
 
 
+def _attempts(state: Any, chat_id: int, thread_id: int, card_id: int) -> int:
+    row = state._connection.execute(
+        "SELECT COUNT(*) FROM observed_callbacks WHERE callback_id LIKE ?",
+        (_key(_OPEN, chat_id, thread_id, card_id) + ":%",),
+    ).fetchone()
+    return int(row[0])
+
+
 def open_wait(state: Any, chat_id: int, thread_id: int, card_id: int, *, observer: str) -> None:
-    """Mark that the owner is expected to type a variant for this card."""
-    state.claim_callback(_key(_OPEN, chat_id, thread_id, card_id), observer_agent_id=observer)
+    """Mark that the owner is expected to type a variant for this card.
+
+    Every opening has its own numbered key, so a card whose earlier mark was
+    closed (a crash, then a withdrawal) can open a fresh one.
+    """
+    attempt = _attempts(state, chat_id, thread_id, card_id)
+    state.claim_callback(
+        f"{_key(_OPEN, chat_id, thread_id, card_id)}:{attempt}", observer_agent_id=observer
+    )
 
 
 def pending_card(state: Any, chat_id: int, thread_id: int) -> int | None:
@@ -37,18 +52,21 @@ def pending_card(state: Any, chat_id: int, thread_id: int) -> int | None:
     ).fetchone()
     if row is None:
         return None
-    card_id = int(str(row[0]).rsplit(":", 1)[1])
+    _, _, _, card, attempt = str(row[0]).split(":")
     closed = state._connection.execute(
         "SELECT 1 FROM observed_callbacks WHERE callback_id = ?",
-        (_key(_CLOSE, chat_id, thread_id, card_id),),
+        (f"{_key(_CLOSE, chat_id, thread_id, int(card))}:{attempt}",),
     ).fetchone()
-    return None if closed is not None else card_id
+    return None if closed is not None else int(card)
 
 
 def close_wait(state: Any, chat_id: int, thread_id: int, card_id: int, *, observer: str) -> bool:
-    """Close the mark; only the first closer gets ``True``."""
+    """Close the card's latest mark; only the first closer gets ``True``."""
+    attempt = max(_attempts(state, chat_id, thread_id, card_id) - 1, 0)
     return bool(
-        state.claim_callback(_key(_CLOSE, chat_id, thread_id, card_id), observer_agent_id=observer)
+        state.claim_callback(
+            f"{_key(_CLOSE, chat_id, thread_id, card_id)}:{attempt}", observer_agent_id=observer
+        )
     )
 
 

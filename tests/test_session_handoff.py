@@ -53,6 +53,7 @@ from hermes_codex_router.session_handoff import (
     variant_request_text,
 )
 from hermes_codex_router.session_handoff_callback import (
+    LOCAL_WRITER,
     VARIANT_NEEDS_TEXT,
     VARIANT_PROMPT,
     VARIANT_PROMPT_HTML,
@@ -691,6 +692,36 @@ class PressTests(unittest.TestCase):
             )
         )
         self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
+
+    def test_a_card_can_reopen_its_wait_after_the_earlier_mark_was_withdrawn(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        open_wait(self.state, CHAT, THREAD, control, observer="hub")
+        cancel_wait(self.state, CHAT, THREAD, observer="hub")
+        self.assertIsNone(pending_card(self.state, CHAT, THREAD))
+        self.custom_press(job_id, control)
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
+        self.assertTrue(self.variant(self.variant_message("вариант")))
+        self.assertNotEqual(self.state.active_session(self.topic_id), self.s1)
+
+    def test_switched_off_setting_voids_the_wait_even_while_the_writer_is_local(self) -> None:
+        import dataclasses
+
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        self.service.config = dataclasses.replace(self.service.config, session_handoff=False)
+        with mock.patch(
+            "hermes_codex_router.session_handoff_callback._session_refusal",
+            return_value=LOCAL_WRITER,
+        ):
+            self.assertIsNone(self.variant(self.variant_message("вариант")))
+        self.assertIsNone(pending_card(self.state, CHAT, THREAD))
+
+    def test_text_sent_before_the_card_was_shown_is_not_the_variant(self) -> None:
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")
+        self.custom_press(job_id, control)
+        self.assertIsNone(self.variant(self.variant_message("старое", control - 1)))
+        self.assertEqual(pending_card(self.state, CHAT, THREAD), control)
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
 
     def test_duplicate_delivery_of_the_variant_opens_one_successor(self) -> None:
         job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз]]")

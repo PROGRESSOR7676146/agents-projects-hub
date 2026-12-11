@@ -91,8 +91,10 @@ def _await_text(service: Any, callback: TopicCallback, record: str, label: str) 
     service.state.claim_callback(
         record, observer_agent_id=getattr(service, "ingress_identity", service.agent.agent_id)
     )
-    try:
-        service.telegram.call(
+    # Each call is best effort on its own, so a failed edit or an expired query
+    # cannot swallow the prompt.
+    for call in (
+        lambda: service.telegram.call(
             "editMessageReplyMarkup",
             chat_id=callback.chat_id,
             message_id=callback.message_id,
@@ -100,15 +102,18 @@ def _await_text(service: Any, callback: TopicCallback, record: str, label: str) 
                 {"inline_keyboard": [[{"text": f"✓ {label}", "callback_data": "ch:done"}]]},
                 ensure_ascii=False,
             ),
-        )
-        service.telegram.answer_callback(callback.callback_id, "Напишите ваш вариант")
-        service.telegram.send_html(
+        ),
+        lambda: service.telegram.answer_callback(callback.callback_id, "Напишите ваш вариант"),
+        lambda: service.telegram.send_html(
             callback.chat_id,
             callback.thread_id,
             "Напишите ваш вариант одним сообщением: оно уйдёт агенту как обычный ответ.",
-        )
-    except TelegramError as error:
-        survived("reply_choice.markup", error)
+        ),
+    ):
+        try:
+            call()
+        except TelegramError as error:
+            survived("reply_choice.markup", error)
     return True
 
 
