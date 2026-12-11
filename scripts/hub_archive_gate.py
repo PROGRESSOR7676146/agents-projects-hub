@@ -42,7 +42,11 @@ except ImportError:  # run as `python3.12 -I scripts/hub_archive_gate.py`
 Refused = deploy.Refused
 need = deploy.need
 
-TIMEOUTS = {"migration_support": 30.0, "check": 60.0, "adopt": 120.0}
+TIMEOUTS = {
+    "migration_support": 60.0,
+    "check": 180.0,
+    "adopt": 300.0,
+}  # a real check takes ~20 s idle
 OUTPUT_LIMIT = 64 * 1024
 REASON_LIMIT = 500
 CONSUMER_FIELDS = {"schema_version", "migration_support", "adopt", "check"}
