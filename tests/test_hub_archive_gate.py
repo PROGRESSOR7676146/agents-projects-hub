@@ -393,6 +393,8 @@ class AdoptTests(GateFixture):
         with self.assertRaisesRegex(hub_deploy.Refused, "already handed over"):
             self.adopt()
         self.assertEqual(len(self.consumer_calls("adopt")), 1)
+        self.assertIsNone(self.hold(), "a refused repeat must not pause later deploys")
+        hub_deploy._unfinished(self.install)
 
     def test_an_error_after_the_command_started_keeps_the_hold_and_the_guard(self):
         self.ready()
@@ -690,6 +692,33 @@ class RunnerTests(unittest.TestCase):
                 break
             time.sleep(0.1)
         self.assertFalse(alive, "the descendant must be killed with the process group")
+
+    def test_a_wait_failure_after_the_command_ran_is_unknown_not_a_crash(self):
+        self.assertEqual(
+            gate.run_consumer([sys.executable, "-c", "print(1)"], 5.0).status, "exited"
+        )
+        with mock.patch.object(gate.subprocess.Popen, "wait", side_effect=PermissionError):
+            result = gate.run_consumer([sys.executable, "-c", "print(1)"], 5.0)
+        self.assertNotEqual(result.status, "exited")
+
+    def test_the_process_group_is_signalled_before_the_leader_is_reaped(self):
+        order = []
+        real_kill, real_wait = gate.os.killpg, gate.subprocess.Popen.wait
+
+        def kill(pid, sig):
+            order.append("kill")
+            return real_kill(pid, sig)
+
+        def wait(proc, *args, **kwargs):
+            order.append("reap")
+            return real_wait(proc, *args, **kwargs)
+
+        with (
+            mock.patch.object(gate.os, "killpg", kill),
+            mock.patch.object(gate.subprocess.Popen, "wait", wait),
+        ):
+            gate.run_consumer([sys.executable, "-c", "print(1)"], 5.0)
+        self.assertEqual(order[:2], ["kill", "reap"])
 
     def test_a_missing_executable_is_reported_as_not_started(self):
         self.assertEqual(gate.run_consumer(["/nonexistent/tool"], 1.0).status, "not_started")

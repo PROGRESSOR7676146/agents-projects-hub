@@ -186,15 +186,14 @@ def run_consumer(argv: list[str], timeout: float, keep_fds: tuple[int, ...] = ()
             if len(buffer) > OUTPUT_LIMIT:
                 status = "overflow"
                 break
-        if status == "exited":  # the reply is complete; let the command finish within its time
-            try:
-                code = proc.wait(timeout=max(deadline - time.monotonic(), 0.0))
-            except subprocess.TimeoutExpired:
-                status = "timeout"
+        if status == "exited" and not _finished(proc.pid, deadline):
+            status = "timeout"  # the reply is complete but the command did not finish in time
     except OSError:
         status = "error"
     finally:
-        try:  # a descendant that keeps the pipe open must not outlive the call
+        # Kill the group BEFORE reaping the leader: while it is an unreaped zombie its PID
+        # cannot be reused, so the signal can never reach an unrelated process group.
+        try:
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
@@ -203,14 +202,22 @@ def run_consumer(argv: list[str], timeout: float, keep_fds: tuple[int, ...] = ()
         except OSError:
             pass
         try:
-            reaped = proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            reaped = None
-    if status == "exited":
-        code = reaped if code is None else code
-        if code is None or code < 0:
-            status = "signal"
+            code = proc.wait(timeout=5)
+        except (subprocess.TimeoutExpired, OSError):
+            code = None
+    if status == "exited" and (code is None or code < 0):
+        status = "signal"
     return Result(status, code if status == "exited" else None, bytes(buffer))
+
+
+def _finished(pid: int, deadline: float) -> bool:
+    """Wait until the direct child has exited, without reaping it."""
+    while True:
+        if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
 
 
 def _body(result: Result) -> dict[str, Any] | None:
@@ -239,9 +246,11 @@ def _gate_dir(installation: dict[str, Any]) -> Path:
     path = Path(installation["ops_dir"]) / deploy.ARCHIVE_GATE_DIR
     try:
         path.mkdir(mode=0o700)
-        deploy._sync_dir(path.parent)  # the new name must survive a crash before dispatch
     except FileExistsError:
         pass
+    # Every call, not only the creating one: a gate that died after mkdir must not leave
+    # the name unsynced for the next call to build on.
+    deploy._sync_dir(path.parent)
     info = path.lstat()
     need(
         stat.S_ISDIR(info.st_mode)
@@ -304,6 +313,15 @@ def consumer_id(consumer: dict[str, Any]) -> str:
     return _sha256(deploy.canonical_document({key: consumer[key] for key in keys}))
 
 
+def _dispatch_path(
+    installation: dict[str, Any], consumer: dict[str, Any], observation: dict[str, str]
+) -> Path:
+    key = _sha256(
+        deploy.canonical_document({"observation": observation, "consumer": consumer_id(consumer)})
+    )
+    return _gate_dir(installation) / f"dispatch-{key}.json"
+
+
 def _record_dispatch(
     installation: dict[str, Any], consumer: dict[str, Any], observation: dict[str, str]
 ) -> Path:
@@ -311,10 +329,7 @@ def _record_dispatch(
 
     It outlives the hold: a confirmed adoption must not be repeated by repeating the command.
     """
-    key = _sha256(
-        deploy.canonical_document({"observation": observation, "consumer": consumer_id(consumer)})
-    )
-    path = _gate_dir(installation) / f"dispatch-{key}.json"
+    path = _dispatch_path(installation, consumer, observation)
     data = deploy.canonical_document(
         {"observation": observation, "consumer": consumer_id(consumer), "at": _now()}
     )
@@ -485,6 +500,10 @@ def adopt(
             deploy._unfinished(installation)
             identity = window_identity(installation)
             need(_same(identity, observation), "observation differs from Hub's window record")
+            need(  # before the hold: a refused repeat must leave no hold behind
+                not os.path.lexists(_dispatch_path(installation, consumer, observation)),
+                "this release was already handed over; resolve it with verify",
+            )
             hold = {
                 "schema_version": 1,
                 "state": "attempted",
