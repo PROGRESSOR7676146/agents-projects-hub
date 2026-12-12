@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hermes_codex_router import codex_restart_context as context
+from hermes_codex_router import unix_listener_observation as observation
 from hermes_codex_router.unix_listener_custody import ProcessIdentity
 
 
@@ -51,11 +52,11 @@ class CodexRestartContextTests(unittest.TestCase):
             listener.bind(str(path))
             listener.listen(1)
             self.assertEqual(context.inspect(path, 99999999), "unknown")
-            with patch.object(context, "verify_listener", side_effect=PermissionError):
+            with patch.object(observation, "verify_listener", side_effect=PermissionError):
                 self.assertEqual(context.inspect(path, os.getpid()), "unknown")
             with patch.object(context, "_ancestry_contains", side_effect=PermissionError):
                 self.assertEqual(context.inspect(path, os.getpid()), "unknown")
-            with patch.object(context, "verify_listener", side_effect=[None, ValueError]):
+            with patch.object(observation, "verify_listener", side_effect=[None, ValueError]):
                 self.assertEqual(context.inspect(path, os.getpid()), "unknown")
 
     def test_parent_newer_than_child_is_not_accepted_as_ancestry(self):
@@ -76,14 +77,16 @@ class CodexRestartContextTests(unittest.TestCase):
             (proc / "self").symlink_to("122")
             with patch.object(context.os, "getpid", return_value=123):
                 with self.assertRaisesRegex(ValueError, "PID numbering"):
-                    context._require_matching_pid_namespace(proc, 456)
+                    observation._require_matching_pid_namespace(proc, 456)
 
     def test_inspect_fails_closed_when_pid_namespace_guard_fails(self):
         with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as listener:
             path = Path(directory) / "server.sock"
             listener.bind(str(path))
             listener.listen(1)
-            with patch.object(context, "_require_matching_pid_namespace", side_effect=ValueError):
+            with patch.object(
+                observation, "_require_matching_pid_namespace", side_effect=ValueError
+            ):
                 self.assertEqual(context.inspect(path, os.getpid()), "unknown")
 
     def test_listener_in_a_different_pid_namespace_is_refused(self):
@@ -96,7 +99,7 @@ class CodexRestartContextTests(unittest.TestCase):
             (proc / "456/ns/pid").symlink_to("pid:[2]")
             with patch.object(context.os, "getpid", return_value=123):
                 with self.assertRaisesRegex(ValueError, "PID namespace"):
-                    context._require_matching_pid_namespace(proc, 456)
+                    observation._require_matching_pid_namespace(proc, 456)
 
     def test_unknown_cli_result_does_not_claim_success(self):
         result = subprocess.run(

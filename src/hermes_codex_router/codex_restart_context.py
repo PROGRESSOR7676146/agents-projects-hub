@@ -11,7 +11,8 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from .unix_listener_custody import process_identity, verify_listener
+from .unix_listener_custody import process_identity
+from .unix_listener_observation import observe_listener
 
 RestartContext = Literal["dependent", "not_observed", "unknown"]
 
@@ -59,29 +60,13 @@ def _ancestry_contains(proc_root: Path, owner_pid: int) -> bool:
     return False
 
 
-def _require_matching_pid_namespace(proc_root: Path, owner_pid: int) -> None:
-    """Refuse if procfs numbers do not identify this process and its peer."""
-    if int(os.readlink(proc_root / "self")) != os.getpid():
-        raise ValueError("procfs PID numbering differs from this process")
-    if os.readlink(proc_root / "self/ns/pid") != os.readlink(proc_root / str(owner_pid) / "ns/pid"):
-        raise ValueError("listener PID namespace differs")
-
-
 def inspect(socket_path: Path, owner_pid: int) -> RestartContext:
     """Check a caller-supplied owner; absence of dependency is not safety proof."""
     try:
         if owner_pid <= 0 or not socket_path.is_absolute():
             return "unknown"
-        _require_matching_pid_namespace(Path("/proc"), owner_pid)
-        resolved = socket_path.resolve(strict=True)
-        owner = process_identity(owner_pid)
-        if owner.uid != os.getuid():
-            return "unknown"
-        verify_listener(resolved, owner)
-        found = _ancestry_contains(Path("/proc"), owner_pid)
-        verify_listener(resolved, owner)
-        if process_identity(owner_pid) != owner:
-            return "unknown"
+        with observe_listener(socket_path, owner_pid):
+            found = _ancestry_contains(Path("/proc"), owner_pid)
         return "dependent" if found else "not_observed"
     except (OSError, ValueError, RuntimeError, OverflowError, IndexError):
         return "unknown"
