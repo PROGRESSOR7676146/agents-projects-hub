@@ -330,8 +330,13 @@ mode embed no Claude binary. Their worker configuration runs
 active release into the store, runs the new release's gate for it and points
 `current` at it. Every later deploy runs the new release's gate for the active
 CLI, again right before the switch, and refuses the deploy when it fails.
-`rollback --window` to a store release runs that release's gate for the active
-CLI when it has no evidence and refuses when it fails.
+Apply checks every possible store-backed return target too. When a worker config
+is renamed, the previous release uses the saved source, not the destination's
+prior contents. An embedded previous release needs no store evidence.
+`rollback --window` checks the return release selected by the live schema before
+stopping services. It runs that release's gate for the active CLI if evidence is
+missing and refuses on failure. Recovery rechecks the target selected by the
+quiesced schema before restoring files.
 
 ```text
 python3.12 -I scripts/hub_deploy.py claude-status --installation /home/example/private/installation.json

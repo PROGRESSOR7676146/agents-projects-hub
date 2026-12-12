@@ -702,16 +702,20 @@ class DeployIntegrationTests(StoreFixture):
         plan_dir = self.base / "plan"
         plan_dir.mkdir(mode=0o700)
         configs = {
-            "000-before": {"agents": [{"runtime": "claude", "executable": "/home/example/bin"}]},
+            "000-before": {
+                "agents": [{"runtime": "claude", "executable": "/home/example/old/bin/claude"}]
+            },
             "000-after": {"agents": [{"runtime": "claude", "executable": stable}]},
         }
         for name, config in configs.items():
             (plan_dir / name).write_text(json.dumps(config))
             (plan_dir / name).chmod(0o600)
         plan = {
+            "candidate_config": "worker",
             "files": [
                 {
                     "kind": "claude_config",
+                    "path": "worker",
                     "before": {"copy": "000-before"},
                     "after": {"copy": "000-after"},
                 }
@@ -730,6 +734,87 @@ class DeployIntegrationTests(StoreFixture):
             self.gate_failures.add("2.1.316")
             with self.assertRaisesRegex(hub_deploy.Refused, "failed the gate"):
                 hub_deploy._check_store_pairs(installation, plan_dir, plan, roles)
+
+    def test_renamed_worker_rechecks_source_instead_of_stale_destination(self) -> None:
+        active = self.seed()
+        plan_dir = self.base / "plan"
+        plan_dir.mkdir(mode=0o700)
+        for name, executable in (
+            ("000-before", str(store_mod.stable_path(self.store))),
+            ("001-before", "/home/example/retired/bin/claude"),
+        ):
+            config = {"agents": [{"runtime": "claude", "executable": executable}]}
+            hub_deploy._write_private(plan_dir / name, json.dumps(config).encode())
+        source = {"kind": "source_config", "before": {"copy": "000-before"}}
+        target = {"kind": "claude_config", "path": "target", "before": None}
+        plan = {
+            "candidate_config": "target",
+            "files": [source, target],
+            "old_runtime": {"root": "/home/example/old", "git_sha": OTHER_HUB},
+        }
+        self.gate_failures.add(active["version"])
+        installation = {"claude_store": str(self.store)}
+        with patch.object(store_mod, "release_gate", return_value=self.gate):
+            for before in (None, {"copy": "001-before"}):
+                target["before"] = before
+                with self.subTest(before=before), self.assertRaises(hub_deploy.Refused):
+                    hub_deploy._check_store_pairs(installation, plan_dir, plan, ("old_runtime",))
+        self.assertEqual(store_mod.current_id(self.store), active["id"])
+        self.assertTrue(store_mod.quarantined(self.store, OTHER_HUB, active["sha256"]))
+
+    def test_embedded_source_ignores_stale_store_destination(self) -> None:
+        self.seed()
+        plan_dir = self.base / "plan"
+        plan_dir.mkdir(mode=0o700)
+        for name, executable in (
+            ("000-before", "/home/example/old/custom/claude"),
+            ("001-before", str(store_mod.stable_path(self.store))),
+        ):
+            config = {"agents": [{"runtime": "claude", "executable": executable}]}
+            hub_deploy._write_private(plan_dir / name, json.dumps(config).encode())
+        plan = {
+            "candidate_config": "target",
+            "files": [
+                {"kind": "source_config", "before": {"copy": "000-before"}},
+                {"kind": "claude_config", "path": "target", "before": {"copy": "001-before"}},
+            ],
+            "old_runtime": {"root": "/home/example/old", "git_sha": OTHER_HUB},
+        }
+        with patch.object(store_mod, "ensure_pair") as check:
+            hub_deploy._check_store_pairs(
+                {"claude_store": str(self.store)}, plan_dir, plan, ("old_runtime",)
+            )
+        check.assert_not_called()
+
+    def test_in_place_worker_requires_one_unambiguous_snapshot_per_role(self) -> None:
+        self.seed()
+        stable = str(store_mod.stable_path(self.store))
+        data = {"agents": [{"runtime": "claude", "executable": stable}]}
+        hub_deploy._write_private(self.base / "worker", json.dumps(data).encode())
+        saved = {"copy": "worker"}
+        entry = {"kind": "claude_config", "path": "same", "before": saved, "after": saved}
+        plan = {
+            "candidate_config": "same",
+            "rollback_config": "same",
+            "files": [entry],
+            "old_runtime": {"root": "/home/example/old", "git_sha": OTHER_HUB},
+            "rollback_runtime": {"root": "/home/example/back", "git_sha": "d" * 40},
+        }
+        installation = {"claude_store": str(self.store)}
+        with patch.object(store_mod, "ensure_pair") as check:
+            hub_deploy._check_store_pairs(installation, self.base, plan, ("old_runtime",))
+            self.assertEqual(check.call_args.args[2], OTHER_HUB)
+            for role, files in (
+                ("old_runtime", []),
+                ("old_runtime", [entry, entry]),
+                ("rollback_runtime", [entry]),  # never infer it from the candidate
+                ("old_runtime", [entry, {"kind": "source_config", "before": None}]),
+            ):
+                with self.subTest(role=role, files=files), self.assertRaises(hub_deploy.Refused):
+                    hub_deploy._check_store_pairs(
+                        installation, self.base, dict(plan, files=files), (role,)
+                    )
+            check.assert_called_once()
 
     def seed_digest(self) -> str:
         record = store_mod.current(self.store)
