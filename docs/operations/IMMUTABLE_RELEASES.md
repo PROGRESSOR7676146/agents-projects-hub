@@ -170,7 +170,7 @@ merge the rollback switches into the install target. See [ADR 0128](../decisions
    with real source digests, an unused version between the two install versions,
    and a specific justification for **every** new table. The example values are
    fictional. Do not classify document-bearing state as a setting. If new
-   inventory logic, cleanup behavior, data changes or Python migration code are
+   inventory logic (even a separate reader change), cleanup, data changes or Python migrations are
    needed, stop and prepare a separately reviewed rollback instead.
 
 ```json
@@ -217,7 +217,8 @@ python -I "$TOOL" package --repo "$REPO" --review "$REVIEW" \
 ```
 
 `pair.json` names both sealed asset directories, tags, revisions, workflow
-attempts, catalog and wheel digests. An interrupted directory without the
+attempts, catalog and wheel digests, and hashes of the migration and the
+committed classification record. An interrupted directory without the
 receipt is unusable; start with a new destination. No live state is read. Use
 the two recorded tags for [attended planning](HUB_DEPLOY.md); compare plan
 identities and digests with the receipt. The planner independently verifies its

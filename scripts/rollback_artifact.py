@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -20,7 +21,7 @@ from hermes_codex_router.deployment_manifest import inspect_wheel  # noqa: E402
 from hermes_codex_router.nightly_publisher import Publisher  # noqa: E402
 from hermes_codex_router.release_dry_run import run_release_dry_run  # noqa: E402
 from scripts import rollback_source as source  # noqa: E402
-from scripts.hub_deploy import run_command  # noqa: E402
+from scripts.hub_deploy import _atomic_file, _sync_dir, _sync_output, run_command  # noqa: E402
 from scripts.hub_nightly_select import verified_assets  # noqa: E402
 from scripts.rollback_source import require  # noqa: E402
 
@@ -96,11 +97,14 @@ def package(plan, rollback, repo, output):
             and report.schema_after_rollout == report.schema_after_rollback == plan.target,
             "pair rehearsal failed",
         )
+        review = plan.after[f"tests/rollback_reviews/schema{plan.target}.json"].encode()
         receipt = {
             "format": 1,
             "attended_only": True,
             "base": plan.base,
             "schema_max": plan.target,
+            "review_sha256": hashlib.sha256(review).hexdigest(),
+            "migration_sha256": hashlib.sha256(plan.after[plan.module].encode()).hexdigest(),
             "releases": evidence,
             "synthetic_rehearsal": True,
         }
@@ -108,10 +112,17 @@ def package(plan, rollback, repo, output):
         output.mkdir(mode=0o700)
         for role in roles:
             folder = wheels[role].parent
+            for asset in folder.iterdir():
+                require(asset.is_file() and not asset.is_symlink(), "unsafe package member")
+                _sync_output(asset)
             folder.rename(output / folder.name)
-        marker = scratch / "pair.json"
-        marker.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
-        marker.rename(output / "pair.json")
+        _sync_dir(output)
+        _sync_dir(output.parent)
+        _atomic_file(
+            output / "pair.json",
+            (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode(),
+            0o600,
+        )
     return receipt
 
 

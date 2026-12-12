@@ -15,7 +15,8 @@ Use the existing pre-push and tag workflows rather than a second publisher.
 Admit one new literal SQL module and its exact import and tuple entry. Accept
 only new tables and simple immutable-row triggers on them. A reviewed record
 binds the base, migration digest, explicit off switches and a reason why each
-new table holds no external documents. Enumerate actual SQLite tables on an
+new table holds no external documents. Refuse candidate inventory edits except
+the schema bound and its immediately preceding comment lines. Enumerate actual SQLite tables on an
 empty in-memory database; never derive their meaning from SQL. A generated test
 also checks the delta against the populated schema structure and reopens it.
 Reviewers must still check the application's write obligations, including

@@ -278,6 +278,12 @@ class RollbackSourceTests(unittest.TestCase):
             receipt = tool.package(plan, rollback, "example/repo", output)
             self.assertEqual(json.loads((output / "pair.json").read_text()), receipt)
             self.assertIs(receipt["attended_only"], True)
+            self.assertEqual(receipt["migration_sha256"], self.review["migration_sha256"])
+            record = self.root / f"tests/rollback_reviews/schema{self.new}.json"
+            self.assertEqual(
+                receipt["review_sha256"], hashlib.sha256(record.read_bytes()).hexdigest()
+            )
+            self.assertEqual((output / "pair.json").stat().st_mode & 0o777, 0o600)
             for role, sha in [("candidate", self.candidate), ("rollback", rollback)]:
                 evidence = receipt["releases"][role]
                 self.assertEqual(evidence["git_sha"], sha)
@@ -298,3 +304,44 @@ class RollbackSourceTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "pinned source"),
         ):
             tool.verify_wheel(plan, rollback, plan.release, wheel, False)
+
+    def test_rejects_changed_inventory_logic_despite_matching_bound_and_classification(self):
+        self.change(
+            source.INVENTORY,
+            "def _valid_sha(",
+            'def _new_document_reader():\n    return "example_settings"\n\n\ndef _valid_sha(',
+        )
+        self.candidate = self.commit()
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            self.make()
+
+    def test_allows_only_bound_annotation_not_other_inventory_edits(self):
+        self.change(
+            source.INVENTORY,
+            f"_MAX_SCHEMA = {self.new}",
+            f"# Numeric settings only.\n_MAX_SCHEMA = {self.new}",
+        )
+        self.candidate = self.commit()
+        self.assertNotIn("Numeric settings only.", self.make().after[source.INVENTORY])
+        self.change(
+            source.INVENTORY, "# Numeric settings only.", "extra = 1\n# Numeric settings only."
+        )
+        self.candidate = self.commit()
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            self.make()
+
+    def test_generated_gate_detects_collision_even_with_if_not_exists(self):
+        import runpy
+
+        from hermes_codex_router import migrations
+
+        path = self.root / "generated.py"
+        path.write_text(source.migration_test(62, 63, {"topics"}))
+        case = runpy.run_path(str(path))["Schema63RollbackTests"]("test_backup_and_reopen")
+        with patch.object(
+            migrations, "MIGRATION_63", "CREATE TABLE IF NOT EXISTS topics (id INTEGER);\n"
+        ):
+            result = case.run()
+        self.assertEqual(result.errors, [])
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("before.isdisjoint(TABLES)", result.failures[0][1])

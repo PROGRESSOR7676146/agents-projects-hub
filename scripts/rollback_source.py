@@ -175,6 +175,19 @@ def classify(module, symbol):
     return tables
 
 
+def inventory_without_bound_note(text, bound):
+    # Only full-line review comments immediately above this assignment may differ.
+    # No normalization elsewhere: a reader change needs a hand-written rollback.
+    require("\r" not in text, "unexpected inventory line ending")
+    lines = text.split("\n")
+    anchor = f"_MAX_SCHEMA = {bound}"
+    require(lines.count(anchor) == 1, "candidate inventory bound")
+    end = start = lines.index(anchor)
+    while start and lines[start - 1].startswith("#"):
+        start -= 1
+    return lines[:start], lines[end + 1 :]
+
+
 def registration(before, after, old):
     new = old + 1
     pattern = rf"^from \.(schema_[a-z0-9_]+) import ([A-Z][A-Z0-9_]*) as MIGRATION_{new}\n"
@@ -361,8 +374,9 @@ def generate(root, candidate, review):
         files[COMPAT] == read(root, candidate, COMPAT), "unexpected schema compatibility change"
     )
     require(
-        re.findall(r"^_MAX_SCHEMA = (\d+)$", read(root, candidate, INVENTORY), re.M) == [str(new)],
-        "candidate inventory bound",
+        inventory_without_bound_note(read(root, candidate, INVENTORY), new)
+        == inventory_without_bound_note(before[INVENTORY], old),
+        "candidate inventory changed beyond the schema bound and its note",
     )
     require(
         all(
