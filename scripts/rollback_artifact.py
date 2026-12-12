@@ -45,7 +45,7 @@ def verify_wheel(plan, revision, release, wheel, active):
             plan.module,
             source.REGISTRY,
             source.COMPAT,
-            source.CAPABILITIES,
+            *source.INVENTORY_DEPS,
             source.INVENTORY,
         ):
             member = name.removeprefix("src/")

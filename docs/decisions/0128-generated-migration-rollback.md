@@ -16,7 +16,10 @@ Admit one new literal SQL module and its exact import and tuple entry. Accept
 only new tables and simple immutable-row triggers on them. A reviewed record
 binds the base, migration digest, explicit off switches and a reason why each
 new table holds no external documents. Refuse candidate inventory edits except
-the schema bound and its immediately preceding comment lines. Enumerate actual SQLite tables on an
+the schema bound and its immediately preceding comment lines. Pin the loss
+schema, ledger, receipt and capability helpers byte for byte between the base
+and candidate and check both wheels against their own sources. Enumerate
+actual SQLite tables on an
 empty in-memory database; never derive their meaning from SQL. A generated test
 also checks the delta against the populated schema structure and reopens it.
 Reviewers must still check the application's write obligations, including

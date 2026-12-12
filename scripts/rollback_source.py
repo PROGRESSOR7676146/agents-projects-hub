@@ -20,6 +20,14 @@ REGISTRY = PKG + "migrations.py"
 COMPAT = PKG + "schema_compatibility.py"
 CAPABILITIES = PKG + "artifact_capabilities.py"
 INVENTORY = PKG + "artifact_recovery_inventory.py"
+# Closed set of local imports used by the inventory, including its helpers' imports.
+# No candidate reader edits, including a change to the ledger schema or its predicates.
+INVENTORY_DEPS = (
+    PKG + "schema_artifact_losses.py",
+    PKG + "artifact_loss_state.py",
+    PKG + "delivery_receipts.py",
+    CAPABILITIES,
+)
 RECOVERY = "recovery/agents-projects-hub/"
 MANIFEST = RECOVERY + "manifest.json"
 FLAGS = ("EXPLICIT_ARTIFACT_LOSS_DECLARATION", "RECEIPT_BOUND_ARTIFACT_CLEANUP")
@@ -27,7 +35,7 @@ FIXTURES = ("tests/test_execution_journal.py", "tests/test_session_adoption_migr
 INPUTS = (
     REGISTRY,
     COMPAT,
-    CAPABILITIES,
+    *INVENTORY_DEPS,
     INVENTORY,
     MANIFEST,
     *FIXTURES,
@@ -384,6 +392,10 @@ def generate(root, candidate, review):
             for p in (REGISTRY, COMPAT, INVENTORY, CAPABILITIES)
         ),
         "unsafe candidate inputs",
+    )
+    require(
+        all(previous[p] == incoming.get(p) for p in INVENTORY_DEPS),
+        "candidate inventory dependency changed",
     )
     files[REGISTRY] = read(root, candidate, REGISTRY)
     module, symbol = registration(before[REGISTRY], files[REGISTRY], old)

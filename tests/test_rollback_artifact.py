@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import subprocess
@@ -241,7 +242,7 @@ class RollbackSourceTests(unittest.TestCase):
             )
             for name in (
                 self.module,
-                source.CAPABILITIES,
+                *source.INVENTORY_DEPS,
                 source.COMPAT,
                 source.REGISTRY,
                 source.INVENTORY,
@@ -345,3 +346,55 @@ class RollbackSourceTests(unittest.TestCase):
         self.assertEqual(result.errors, [])
         self.assertEqual(len(result.failures), 1)
         self.assertIn("before.isdisjoint(TABLES)", result.failures[0][1])
+
+    def test_rejects_inventory_helper_changes_even_with_valid_table_review(self):
+        original = self.candidate
+        for module in (
+            "schema_artifact_losses",
+            "artifact_loss_state",
+            "delivery_receipts",
+            "artifact_capabilities",
+        ):
+            with self.subTest(module=module):
+                self.git("checkout", "--detach", original)
+                file = source.PKG + module + ".py"
+                self.write(
+                    file, 'ARTIFACT_LOSS_TABLES = ("artifact_loss_items", "example_settings")\n'
+                )
+                self.candidate = self.commit()
+                with self.assertRaisesRegex(ValueError, "inventory dependency"):
+                    self.make()
+
+    def test_inventory_imports_stay_in_the_reviewed_set(self):
+        local = set()
+        for name in (source.INVENTORY, *source.INVENTORY_DEPS):
+            for node in ast.walk(ast.parse((ROOT / name).read_bytes())):
+                if isinstance(node, ast.ImportFrom) and node.level:
+                    self.assertEqual(node.level, 1)
+                    local.update([node.module] if node.module else [a.name for a in node.names])
+                elif isinstance(node, (ast.ImportFrom, ast.Import)):
+                    modules = (
+                        [node.module or ""]
+                        if isinstance(node, ast.ImportFrom)
+                        else [a.name for a in node.names]
+                    )
+                    self.assertFalse(any(m.split(".")[0] == "hermes_codex_router" for m in modules))
+        self.assertEqual(
+            {source.PKG + module + ".py" for module in local}, set(source.INVENTORY_DEPS)
+        )
+
+    def test_wheel_must_match_inventory_helper_blobs(self):
+        plan, rollback = self.published_pair()
+        _, wheel = self.assets({"ops_dir": self.root}, {"tag": "v1.2.3", "git_sha": rollback}, None)
+        original = source.read
+        for helper in source.INVENTORY_DEPS:
+
+            def read(root, revision, name):
+                return "changed" if name == helper else original(root, revision, name)
+
+            with (
+                self.subTest(helper=helper),
+                patch.object(source, "read", side_effect=read),
+                self.assertRaisesRegex(ValueError, "pinned source"),
+            ):
+                tool.verify_wheel(plan, rollback, plan.release, wheel, False)
