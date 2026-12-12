@@ -157,3 +157,70 @@ The report states `temporary_state_only: true`, `service_actions: false`, and
 `network_actions: false`. The temporary root is removed on exit. Passing this
 gate is synthetic fault/release evidence, not permission or evidence for a live
 rollout.
+
+## Prepare a migration rollback
+
+For one additive schema step, use `scripts/rollback_artifact.py` from a trusted
+tooling checkout. Run it in the source repository with full Git history and
+release tags. The pinned predecessor must be the verified source commit of the
+previous sealed install release. Use a separate branch for rollback; never
+merge the rollback switches into the install target. See [ADR 0128](../decisions/0128-generated-migration-rollback.md).
+
+1. Review the new migration and its writers. Supply a JSON file like this one
+   with real source digests, an unused version between the two install versions,
+   and a specific justification for **every** new table. The example values are
+   fictional. Do not classify document-bearing state as a setting. If new
+   inventory logic (even a separate reader change), cleanup, data changes or Python migrations are
+   needed, stop and prepare a separately reviewed rollback instead.
+
+```json
+{
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "rollback_version": "1.2.3",
+  "date": "2026-12-12",
+  "migration_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "no_document_references": {"example_settings": "Only a numeric preference and its timestamp."},
+  "capabilities": {
+    "EXPLICIT_ARTIFACT_LOSS_DECLARATION": false,
+    "RECEIPT_BOUND_ARTIFACT_CLEANUP": false
+  }
+}
+```
+
+2. Generate from a full candidate commit SHA. The digest covers the raw new
+   `schema_*.py` blob. The patch includes the review record, identity changes,
+   migration module and registration, inventory bound, switches and tests. On a
+   clean, untagged branch tip with the **same tree** as the base release (normally
+   its merge commit), apply the patch with `git apply --index`. Run the normal
+   gates, commit and check the exact resulting SHA. The tool ignores working-tree
+   edits. Keep the generator path pinned to the tooling checkout throughout.
+
+```bash
+python -I "$TOOL" generate --review "$REVIEW" --candidate "$CANDIDATE" > "$PATCH"
+git apply --index "$PATCH"
+# After the normal reviewed commit:
+python -I "$TOOL" check --review "$REVIEW" --candidate "$CANDIDATE" --rollback "$ROLLBACK"
+```
+
+3. Use the [release sequence](RELEASE_METADATA.md#release-sequence) for each
+   exact revision: independent review, full pre-push validation, hosted checks,
+   immutable tag push, automated publication and sealing. Publish rollback first.
+   If either run is missing, failed or uncertain, inspect it; do not move tags or
+   retry blindly. Recheck against the final install SHA if it changed.
+4. With the trusted GitHub repository name and both final SHAs, assemble one
+   new private directory. This step downloads the exact successful workflows'
+   catalogs and releases and **executes both trusted wheels** on synthetic state.
+
+```bash
+python -I "$TOOL" package --repo "$REPO" --review "$REVIEW" \
+  --candidate "$CANDIDATE" --rollback "$ROLLBACK" --output "$PAIR"
+```
+
+`pair.json` names both sealed asset directories, tags, revisions, workflow
+attempts, catalog and wheel digests, and hashes of the migration and the
+committed classification record. An interrupted directory without the
+receipt is unusable; start with a new destination. No live state is read. Use
+the two recorded tags for [attended planning](HUB_DEPLOY.md); compare plan
+identities and digests with the receipt. The planner independently verifies its
+inputs. The package is not an activation ticket, a populated-state rehearsal,
+a backup or evidence that any service changed.
