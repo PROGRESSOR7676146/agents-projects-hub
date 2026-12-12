@@ -2149,6 +2149,66 @@ class WindowTests(WindowFixture):
         )
         self.assertEqual(hub_deploy._live_schema(self.install), 7)
 
+    def test_store_rollback_checks_migrated_target_before_stopping(self):
+        store = hub_deploy.claude_store
+        root = self.base / "store"
+        root.mkdir(mode=0o700)
+        store.open_store(root)
+        stable = str(store.stable_path(root))
+        del self.install["native_claude"], self.install["native_sha256"]
+        self.install.update(claude_store=str(root), claude_window="02:00-04:00")
+        self.install["releases_dir"] = str(self.base / "store-releases")
+        Path(self.install["releases_dir"]).mkdir()
+        config = self.configs / f"claude-{self.old_sha[:7]}.json"
+        data = json.loads(config.read_text())
+        data["claude_file_permissions"] = {"profile": "host", "provider_home": str(self.base)}
+        data["agents"][0]["executable"] = stable
+        config.write_text(json.dumps(data))
+        self.hub.write_text(json.dumps(data))
+        old = self.prepare_forward()
+        with patch.object(hub_deploy, "prepare_claude_store", return_value=stable):
+            new = hub_deploy.prepare_stage(
+                self.install, old, "v2.0.0", self.runner, rollback_release="v3.0.0"
+            )
+        self.plan = hub_deploy.create_plan(self.install, old, new, self.runner)
+        original = self.manager.start
+
+        def migrate(unit):
+            if unit == "worker.service":
+                with closing(sqlite3.connect(self.db)) as db:
+                    db.execute("PRAGMA user_version=8")
+            original(unit)
+
+        self.manager.start = migrate
+        with patch.object(store, "ensure_pair") as check:
+            result = self.execute()
+        self.manager.start = original
+        self.assertEqual(result["outcome"], "ACCEPTED", result)
+        self.assertCountEqual(
+            [c.args[2] for c in check.call_args_list], [self.old_sha, self.new_sha, "d" * 40]
+        )
+        # A CLI promotion after acceptance can invalidate the return pair.
+        calls = list(self.manager.calls)
+        with (
+            patch.object(
+                store, "ensure_pair", side_effect=store.StoreRefused("pair refused")
+            ) as deny,
+            self.assertRaisesRegex(hub_deploy.Refused, "pair refused"),
+        ):
+            hub_deploy.rollback_window(
+                self.install, result["id"], self.manager, self.window_runner, self.sleeps.append
+            )
+        self.assertEqual(deny.call_args.args[2], "d" * 40)
+        self.assertEqual(self.manager.calls, calls)
+        self.assertEqual(self.require_window()["state"], "ACCEPTED")
+        with patch.object(store, "ensure_pair") as check:
+            reverted = hub_deploy.rollback_window(
+                self.install, result["id"], self.manager, self.window_runner, self.sleeps.append
+            )
+        self.assertEqual(reverted["outcome"], "ROLLED_BACK", reverted)
+        self.assertEqual({c.args[2] for c in check.call_args_list}, {"d" * 40})
+        self.assertIn("d" * 40, (self.units / "worker.service.d/override.conf").read_text())
+
     def test_explicit_forward_rollback_selects_target_after_migration(self):
         old = self.prepare_forward()
         new = hub_deploy.prepare_stage(

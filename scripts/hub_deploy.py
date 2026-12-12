@@ -2607,6 +2607,14 @@ def _create_manifest(
     _sync_output(manifest)
 
 
+def _rollback_target(plan: dict[str, Any], live: int) -> tuple[str, str, str]:
+    if live == plan.get("state_schema_before", plan["state_schema"]):
+        return "old_runtime", "before", "old"
+    if live == plan["state_schema"] and "rollback_runtime" in plan:
+        return "rollback_runtime", "rollback", "rollback"
+    raise Refused("unexpected database schema; owner decision required; no backup restored")
+
+
 def _recover(
     window: Path,
     metadata: dict[str, Any],
@@ -2635,13 +2643,7 @@ def _recover(
             maintenance.stop(window, plan)
         _check_recovery_inventory(plan, amended)
         live = _live_schema(plan["installation"])
-        before = plan.get("state_schema_before", plan["state_schema"])
-        if live == before:
-            role, file_role, artifact = "old_runtime", "before", "old"
-        elif live == plan["state_schema"] and "rollback_runtime" in plan:
-            role, file_role, artifact = "rollback_runtime", "rollback", "rollback"
-        else:
-            raise Refused("unexpected database schema; owner decision required; no backup restored")
+        role, file_role, artifact = _rollback_target(plan, live)
         _journal(window, "rollback_target", schema=live, target=role, git_sha=plan[role]["git_sha"])
         need(
             hashlib.sha256(Path(plan[artifact + "_wheel"]).read_bytes()).hexdigest()
@@ -2650,6 +2652,8 @@ def _recover(
         )
         runtime = plan[role]
         _check_runtime(runner, runtime, "rollback runtime identity changed")
+        # The quiesced schema is authoritative, even if it changed since preflight.
+        _check_store_pairs(plan["installation"], plan_dir, plan, (role,))
         _install_files(window, plan_dir, plan, file_role, fault, amended)
         baseline = metadata["untouched"]
         if untouched is not None:
@@ -2705,9 +2709,6 @@ def apply_window(
             nightly is not None or "service_inputs" not in plan,
             "nightly plan requires hub_deploy_nightly.py execute",
         )
-        _check_store_pairs(
-            installation, plan_dir, plan, ("new_runtime", "old_runtime", "rollback_runtime")
-        )
         missing_rollback = "schema-59 plan requires a bound rollback artifact"
         same_schema = plan.get("state_schema_before", plan["state_schema"]) == plan["state_schema"]
         if same_schema:
@@ -2762,6 +2763,9 @@ def apply_window(
                 )
             if runtime["tree_sha256"] is not None:
                 _runtime_command(Path(runtime["root"]), "verify", runner, runtime["tree_sha256"])
+        _check_store_pairs(
+            installation, plan_dir, plan, ("new_runtime", "old_runtime", "rollback_runtime")
+        )
         _validate_plan_configs(plan_dir, plan, "new_runtime", "after", "candidate_config", runner)
         if "rollback_runtime" in plan:
             _validate_plan_configs(
@@ -2923,30 +2927,57 @@ def _check_store_pairs(
         return
     store = Path(installation["claude_store"])
     stable = str(claude_store.stable_path(store))
-    executables: dict[str, set[object]] = {}
-    for entry in plan["files"]:
-        if entry["kind"] != "claude_config":
-            continue
-        for label, role in (("before", "old_runtime"), ("after", "new_runtime")):
-            if entry.get(label) is not None:
-                config = json.loads(_private_bytes(plan_dir / entry[label]["copy"]))
-                executables.setdefault(role, set()).update(
-                    agent.get("executable")
-                    for agent in config.get("agents", [])
-                    if isinstance(agent, dict) and agent.get("runtime") == "claude"
-                )
-    executables.setdefault("rollback_runtime", executables.get("new_runtime", set()))
+    # A revision-specific filename leaves the running worker in source_config.
+    # The destination's before image can be absent or belong to an older attempt.
+    sources = [e for e in plan["files"] if e["kind"] == "source_config"]
+    snapshots = {
+        "old_runtime": ("before", "candidate_config"),
+        "new_runtime": ("after", "candidate_config"),
+        "rollback_runtime": ("rollback", "rollback_config"),
+    }
     try:
-        claude_store.check_store(store)
         for role in roles:
-            if role in plan and stable in executables.get(role, set()):
-                runtime = plan[role]
-                claude_store.ensure_pair(
-                    store,
-                    claude_store.release_gate(Path(runtime["root"])),
-                    runtime["git_sha"],
-                    now=time.time(),
+            if role not in plan:
+                continue
+            label, key = snapshots[role]
+            if role == "old_runtime" and sources:
+                entries = sources
+            else:
+                entries = [
+                    e
+                    for e in plan["files"]
+                    if e["kind"] == "claude_config" and e["path"] == plan[key]
+                ]
+            need(
+                len(entries) == 1 and entries[0].get(label) is not None,
+                "missing Claude worker snapshot for " + role,
+            )
+            config = json.loads(_private_bytes(plan_dir / entries[0][label]["copy"]))
+            paths = {
+                a.get("executable")
+                for a in config.get("agents", [])
+                if isinstance(a, dict) and a.get("runtime") == "claude"
+            }
+            runtime = plan[role]
+            if role == "old_runtime" and paths != {stable}:
+                # Match discovery: a legacy worker may use a custom release-local path.
+                path = next(iter(paths), None)
+                need(
+                    len(paths) == 1
+                    and isinstance(path, str)
+                    and path.startswith(runtime["root"] + "/")
+                    and ".." not in Path(path).parts,
+                    "unexpected embedded Claude executable",
                 )
+                continue
+            need(paths == {stable}, "unexpected Claude executable for " + role)
+            claude_store.check_store(store)
+            claude_store.ensure_pair(
+                store,
+                claude_store.release_gate(Path(runtime["root"])),
+                runtime["git_sha"],
+                now=time.time(),
+            )
     except claude_store.StoreRefused as exc:
         raise Refused(str(exc)) from None
     except claude_store.NeedsInspection as exc:
@@ -2976,7 +3007,6 @@ def rollback_window(
             "nightly" not in metadata or previous["state"] in WINDOW_DONE,
             "interrupted nightly window requires hub_deploy_nightly.py recover",
         )
-        _check_store_pairs(installation, Path(metadata["plan_dir"]), plan, ("old_runtime",))
         # Owner decision 2026-11-23: a release rollback restores the pre-deploy
         # Hub config; amendments made after the window are dropped and listed,
         # and the caller acknowledges that with --drop-amendments. A rolled-back
@@ -3003,6 +3033,16 @@ def rollback_window(
         )
         need(not drop_amendments or dropped, "no Hub config amendments to drop")
         _check_recovery_inventory(plan, amended)
+        if store_mode(installation):
+            plan_dir = Path(metadata["plan_dir"])
+            need(
+                json.loads(_private_bytes(plan_dir / "plan.json"))["sha256"]
+                == metadata["plan_sha256"],
+                "window plan changed",
+            )
+            role, _, _ = _rollback_target(plan, _live_schema(installation))
+            _check_runtime(runner, plan[role], "rollback runtime identity changed")
+            _check_store_pairs(installation, plan_dir, plan, (role,))
         # An explicit recovery may follow a reboot: untouched units then have new
         # identities, and this recovery must only leave them as it finds them.
         baseline = _untouched_snapshot(plan, manager)

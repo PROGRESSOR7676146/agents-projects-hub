@@ -179,7 +179,9 @@ accounts; the owner accepts what depends on intent, such as the widget's look
 
 - Claude CLI store (ADR 0113, v0.11.32): pending the migration deploy, the host update
   tool's nightly `claude-promote` call and the first promotion and rollback in
-  the installed system. Offline tests and a real-CLI gate run cover the source.
+  the installed system. Before cutover, verify offline restoration of the current
+  and return selections, objects and pair evidence with the archive consumer.
+  Offline tests and a real-CLI gate run cover the source.
 - Local no-tlive mode (ADR 0116, v0.11.33): pending the switch of an installation in the
   order of the [deploy runbook](HUB_DEPLOY.md#switching-tlive-off): the doctor
   reports tlive switched off before the service stops, a monitor run raises no
