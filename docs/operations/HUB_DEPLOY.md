@@ -165,7 +165,10 @@ release tags are resolved from the discovered revision; missing or ambiguous
 release evidence is refused. The installed runtime's `release-info` does not
 supply `schema_max`, so the gate uses verified published metadata for both
 releases. Installed planning, a same-schema deployment and an explicit rollback
-have been exercised; a forward migration has not yet completed as `ACCEPTED`.
+have been exercised, and attended forward migrations have completed as
+`ACCEPTED`. A window rollback to a migration's rollback release has been
+rehearsed on copies of the database but has not yet been needed on a live
+installation, so treat it as less proven than the forward path.
 
 ```text
 python3.12 -I scripts/hub_deploy.py plan --installation /home/example/private/installation.json --release v1.2.3 --rollback-release v1.2.2
