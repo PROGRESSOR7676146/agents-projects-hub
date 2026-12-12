@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from scripts import rollback_artifact as tool
+from scripts import rollback_source as source
+
+ROOT = Path(__file__).resolve().parents[1]
+SQL = "CREATE TABLE IF NOT EXISTS example_settings (id INTEGER PRIMARY KEY);"
+MODULE = '"""Independent setting."""\n\nEXAMPLE_SCHEMA = """\n' + SQL + '\n"""\n'
+
+
+class RollbackSourceTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.git("init", "-q")
+        for file in source.INPUTS:
+            self.write(file, (ROOT / file).read_text())
+        # The generator ships on both sides of the next pair. The fixture is always an install base.
+        for name in source.FLAGS:
+            path = self.root / source.CAPABILITIES
+            path.write_text(path.read_text().replace(f"{name} = False", f"{name} = True"))
+            path = self.root / "tests/test_release_identity.py"
+            check = f'self.assertIs(rendered["{name.lower()}"], False)'
+            path.write_text(path.read_text().replace(check, check.replace("False", "True")))
+        self.base = self.commit()
+        self.version = source.version(self.root, self.base)
+        self.git("tag", "v" + self.version)
+        self.old = source.schema(self.root, self.base)
+        self.new = self.old + 1
+        self.module = source.PKG + "schema_example.py"
+        self.write(self.module, MODULE)
+        self.change(
+            source.REGISTRY,
+            "from .schema_ingress_assessments",
+            f"from .schema_example import EXAMPLE_SCHEMA as MIGRATION_{self.new}\nfrom .schema_ingress_assessments",
+        )
+        self.change(
+            source.REGISTRY,
+            f"        MIGRATION_{self.old},\n",
+            f"        MIGRATION_{self.old},\n        MIGRATION_{self.new},\n",
+        )
+        for file, key in (
+            (source.COMPAT, "MAX_SUPPORTED_SCHEMA_VERSION"),
+            (source.INVENTORY, "_MAX_SCHEMA"),
+        ):
+            self.change(file, f"{key} = {self.old}", f"{key} = {self.new}")
+        self.write("feature.py", 'raise AssertionError("never import the feature")\n')
+        self.candidate = self.commit()
+        self.review = dict(
+            base=self.base,
+            rollback_version="1.2.3",
+            date="2026-12-12",
+            migration_sha256=hashlib.sha256(MODULE.encode()).hexdigest(),
+            no_document_references={"example_settings": "Only a numeric setting."},
+            capabilities=dict.fromkeys(source.FLAGS, False),
+        )
+
+    def git(self, *args, data=None):
+        return subprocess.run(
+            ["git", *args], cwd=self.root, input=data, text=True, check=True, capture_output=True
+        ).stdout.strip()
+
+    def commit(self):
+        self.git("add", ".")
+        self.git(
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "fixture",
+        )
+        return self.git("rev-parse", "HEAD")
+
+    def write(self, file, text):
+        path = self.root / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def change(self, file, old, new):
+        before = (self.root / file).read_text()
+        self.assertIn(old, before)
+        self.write(file, before.replace(old, new, 1))
+
+    def make(self):
+        return source.generate(self.root, self.candidate, self.review)
+
+    def apply(self):
+        plan = self.make()
+        self.git("checkout", "--detach", self.base)
+        self.git("apply", "--index", "-", data=plan.patch())
+        revision = self.commit()
+        plan.check(revision)
+        return plan, revision
+
+    def test_exact_reproducible_tree_without_candidate_features(self):
+        plan, rollback = self.apply()
+        self.assertEqual(self.make().patch(), plan.patch())
+        self.assertFalse((self.root / "feature.py").exists())
+        self.assertEqual((self.root / self.module).read_text(), MODULE)
+        self.assertEqual(source.schema(self.root, rollback), self.new)
+        self.assertEqual(source.version(self.root, rollback), "1.2.3")
+        flags = (self.root / source.CAPABILITIES).read_text()
+        for flag in source.FLAGS:
+            self.assertIn(flag + " = False", flags)
+        self.assertIn("AGENT_MAIL = True", flags)
+        self.assertIn("Only a numeric setting.", plan.patch())
+        self.assertEqual(
+            json.loads((self.root / source.MANIFEST).read_text())["state_schema"], self.new
+        )
+
+    def test_rejects_extra_file_tampered_allowed_file_and_mode_change(self):
+        plan, rollback = self.apply()
+        for action in (
+            lambda: self.write("feature.py", "extra"),
+            lambda: self.change(source.CAPABILITIES, " = False", " = True"),
+            lambda: (self.root / self.module).chmod(0o755),
+            lambda: (self.root / "README.md").unlink(),
+        ):
+            with self.subTest(action=action):
+                action()
+                with self.assertRaisesRegex(ValueError, "tree"):
+                    plan.check(self.commit())
+                self.git("checkout", "--detach", rollback)
+
+    def test_no_implicit_classification_or_capability(self):
+        for key, value in [
+            ("no_document_references", {}),
+            ("no_document_references", {"other": "x"}),
+            ("no_document_references", {"example_settings": " "}),
+            ("capabilities", dict.fromkeys(source.FLAGS, 0)),
+            ("capabilities", {}),
+            ("capabilities", dict.fromkeys(source.FLAGS, True)),
+            ("migration_sha256", "0" * 64),
+            ("rollback_version", self.version),
+            ("base", "HEAD"),
+            ("unexpected", 0),
+        ]:
+            with (
+                self.subTest(key=key, value=value),
+                patch.dict(self.review, {key: value}),
+                self.assertRaises(ValueError),
+            ):
+                self.make()
+
+    def test_rejects_new_unclassified_table_even_with_fresh_digest(self):
+        module = MODULE.replace(SQL, SQL + "\nCREATE TABLE second(id);")
+        self.write(self.module, module)
+        self.review["migration_sha256"] = hashlib.sha256(module.encode()).hexdigest()
+        self.candidate = self.commit()
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            self.make()
+
+    def test_registration_and_inventory_bound_must_match(self):
+        for file in (source.REGISTRY, source.COMPAT, source.INVENTORY):
+            with self.subTest(file=file):
+                self.git("checkout", self.base, "--", file)
+                self.candidate = self.commit()
+                with self.assertRaises(ValueError):
+                    self.make()
+
+    def test_registry_may_not_carry_extra_code(self):
+        self.change(source.REGISTRY, "import fcntl", "import fcntl\nprint(1)")
+        self.candidate = self.commit()
+        with self.assertRaises(ValueError):
+            self.make()
+
+    def test_exact_base_tag_required(self):
+        self.git("tag", "-d", "v" + self.version)
+        with self.assertRaises(ValueError):
+            self.make()
+
+    def test_no_python_payload_or_non_additive_sql(self):
+        for module in (
+            MODULE + "print(1)\n",
+            MODULE.replace("EXAMPLE_SCHEMA", "OTHER"),
+            *(
+                MODULE.replace(SQL, SQL + "\n" + extra)
+                for extra in (
+                    'ATTACH DATABASE ":memory:" AS extra;',
+                    "DROP TABLE example_settings;",
+                    "INSERT INTO example_settings VALUES(1);",
+                    "CREATE TEMP TABLE t(n);",
+                    "CREATE TRIGGER tr AFTER INSERT ON example_settings BEGIN DELETE FROM topics; END;",
+                    "CREATE TABLE other AS SELECT * FROM example_settings;",
+                    "PRAGMA user_version=5;",
+                )
+            ),
+        ):
+            with self.subTest(module=module), self.assertRaises(ValueError):
+                source.classify(module.encode(), "EXAMPLE_SCHEMA")
+
+    def test_packaging_refuses_source_drift_before_network(self):
+        plan, _ = self.apply()
+        self.write("extra", "unreviewed")
+        with patch.object(tool, "Publisher") as publisher, self.assertRaises(ValueError):
+            tool.package(plan, self.commit(), "example/repo", self.root / "pair")
+        publisher.assert_not_called()
+        self.assertFalse((self.root / "pair").exists())
+
+    def test_immutable_trigger_over_new_table_and_duplicate_review_fields(self):
+        trigger = "CREATE TRIGGER IF NOT EXISTS immutable BEFORE DELETE ON example_settings\nBEGIN SELECT RAISE(ABORT, 'immutable'); END;"
+        self.assertEqual(
+            source.classify(MODULE.replace(SQL, SQL + "\n" + trigger).encode(), "EXAMPLE_SCHEMA"),
+            {"example_settings"},
+        )
+        with self.assertRaises(ValueError):
+            json.loads('{"key": false, "key": true}', object_pairs_hook=tool.unique)
+
+    def published_pair(self):
+        self.change("pyproject.toml", f'version = "{self.version}"', 'version = "1.2.4"')
+        self.candidate = self.commit()
+        self.git("tag", "v1.2.4")
+        plan, rollback = self.apply()
+        self.git("tag", "v1.2.3")
+        return plan, rollback
+
+    def assets(self, installation, provenance, run):
+        revision = provenance["git_sha"]
+        release = provenance["tag"][1:]
+        folder = Path(installation["ops_dir"]) / release
+        folder.mkdir()
+        wheel = folder / "example.whl"
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("example.dist-info/METADATA", f"Version: {release}\n")
+            archive.writestr(
+                "hermes_codex_router/_build_info.py",
+                f'PACKAGE_VERSION = "{release}"\nGIT_SHA = "{revision}"\nBUILT_AT = "2026-12-12T01:00:00+00:00"\nCLEAN_TREE = True\n',
+            )
+            for name in (
+                self.module,
+                source.CAPABILITIES,
+                source.COMPAT,
+                source.REGISTRY,
+                source.INVENTORY,
+            ):
+                archive.writestr(name.removeprefix("src/"), source.read(self.root, revision, name))
+        return {
+            "schema_max": self.new,
+            "explicit_artifact_loss_declaration": revision == self.candidate,
+        }, wheel
+
+    def test_package_binds_two_verified_wheels_and_publishes_receipt_last(self):
+        plan, rollback = self.published_pair()
+        output = self.root / "pair"
+        with (
+            patch.object(tool, "Publisher") as publisher,
+            patch.object(tool, "verified_assets", side_effect=self.assets),
+            patch.object(tool, "run_release_dry_run") as dry,
+        ):
+            publisher.return_value.catalog.side_effect = lambda tag, rev, scratch: {
+                "tag": tag,
+                "git_sha": rev,
+            }
+            dry.return_value = SimpleNamespace(
+                durable_work_preserved=True,
+                rollback_pointer_restored=True,
+                manifest_verified=True,
+                schema_after_rollout=self.new,
+                schema_after_rollback=self.old,
+            )
+            with self.assertRaisesRegex(ValueError, "rehearsal"):
+                tool.package(plan, rollback, "example/repo", output)
+            self.assertFalse(output.exists())
+            dry.return_value.schema_after_rollback = self.new
+            receipt = tool.package(plan, rollback, "example/repo", output)
+            self.assertEqual(json.loads((output / "pair.json").read_text()), receipt)
+            self.assertIs(receipt["attended_only"], True)
+            for role, sha in [("candidate", self.candidate), ("rollback", rollback)]:
+                evidence = receipt["releases"][role]
+                self.assertEqual(evidence["git_sha"], sha)
+                wheel = output / evidence["directory"] / "example.whl"
+                self.assertEqual(
+                    hashlib.sha256(wheel.read_bytes()).hexdigest(), evidence["wheel_sha256"]
+                )
+            with self.assertRaisesRegex(ValueError, "exists"):
+                tool.package(plan, rollback, "example/repo", output)
+
+    def test_wrong_capability_or_source_refuses_before_rehearsal(self):
+        plan, rollback = self.published_pair()
+        _, wheel = self.assets({"ops_dir": self.root}, {"tag": "v1.2.3", "git_sha": rollback}, None)
+        with self.assertRaisesRegex(ValueError, "role mismatch"):
+            tool.verify_wheel(plan, rollback, plan.release, wheel, True)
+        with (
+            patch.object(source, "read", return_value="unexpected"),
+            self.assertRaisesRegex(ValueError, "pinned source"),
+        ):
+            tool.verify_wheel(plan, rollback, plan.release, wheel, False)

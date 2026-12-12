@@ -83,6 +83,11 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
   artifacts, configuration, consistent backup and target schema; both executables MUST support
   retained state and use the candidate's hash-locked dependencies. Manifest preparation/checking
   MUST remain read-only, without migration, services or provider calls.
+  - Generated migration rollback releases MUST reproduce the exact reviewed compatibility
+    patch on the previous sealed release source, including explicit classification of every new
+    table and refusal of new document-loss declarations and receipt-bound cleanup. A prepared
+    pair MUST bind two separately validated and published revisions with the same target schema
+    and a successful temporary rollback. It MUST NOT authorize activation (ADR 0128).
   - A native versioned installed backup description MUST bind supported configured consumers to
     accepted artifact provenance and verified installed bytes, distinguishing installed files,
     observed process identities and schema compatibility from runtime acceptance. Unknown inputs
