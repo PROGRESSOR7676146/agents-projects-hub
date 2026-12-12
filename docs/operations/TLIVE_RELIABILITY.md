@@ -18,7 +18,8 @@ Focused Python selectors are `tests.test_tlive_extension`,
 `tests.test_approval_surface`, `tests.test_approval_surface_state`,
 `tests.test_approval_surface_monitor`, `tests.test_approval_surface_ipc` and
 `tests.test_codex_server_service`, `tests.test_unix_listener_custody` and
-`tests.test_maintenance_window`, plus `tests.test_unix_socket_diag`.
+`tests.test_maintenance_window`, plus `tests.test_unix_socket_diag`,
+`tests.test_codex_restart_context` and `tests.test_codex_listener_observation`.
 The published npm archive lacks tsconfig and plugin-lock tooling, so this is not
 a full upstream typecheck/test claim. Dependency resolution is separate from
 source-byte verification; CI installs dependencies with lifecycle scripts disabled.
@@ -51,10 +52,16 @@ mean native clients or the current agent turn are absent. Record any mismatch in
 the private handoff; never copy deployment identities into this repository.
 
 For an already identified same-UID listener descriptor holder, the passive
-diagnostic below resolves the supplied local alias, checks the kernel listener
-and exact process incarnation, then inspects the current process's ancestry. It
-does not prove that the holder is unique, and it neither connects nor invokes a
-provider:
+diagnostic below accepts a canonical socket or one direct leaf alias. It checks
+kernel listener ownership and process incarnation around the ancestry read.
+On Linux it holds a process descriptor (`pidfd`) and watches the socket, alias
+and their ancestor directories for moves or loss with inotify. A temporary
+rename followed by restoration invalidates the result even if both endpoint
+checks agree. Unavailable evidence, a linked parent or a chain of aliases
+returns `unknown`. A Python build without `os.pidfd_open` can use libc's same
+operation; a denied call is not retried. This short observation does not prove
+exclusive ownership, detect mount changes or every descriptor transfer, or
+remain valid after it ends. It neither connects nor invokes a provider:
 
 ```sh
 python -m hermes_codex_router.codex_restart_context /home/example/.codex/app-server-control/app-server-control.sock 12345
