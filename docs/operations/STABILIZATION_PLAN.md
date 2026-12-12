@@ -230,7 +230,10 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   access and `never`, and for resuming that thread.
 - Reply choice buttons (ADR 0097): an answer ending with `[[choices: …]]` shows
   Hub-bot buttons in a project topic; one press arrives as the owner's reply,
-  a second press and old-session buttons are refused. Not yet installed.
+  a second press and old-session buttons are refused. For «Свой вариант» on both
+  reply and handoff cards, check in Telegram that the press asks for text without a
+  provider turn. Confirm the next text reaches the current session for a reply and
+  opens exactly one successor for a handoff (ADR 0114). Live checks pending.
 - Early understanding and Claude progress (ADR 0099): on a genuine owner request
   after installation, Claude's first interim message arrives in the topic within
   a minute or two and states its understanding; later progress arrives during the
