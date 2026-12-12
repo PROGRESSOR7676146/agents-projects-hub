@@ -83,6 +83,10 @@ Hub inputs by SHA-256 and refuses on any difference, even an approved one:
 - the set of Hub services and their argv;
 - the schema, the database inventory and the registry path.
 
+For a manual deploy with a described consumer, the
+[archive consumer gate](HUB_DEPLOY.md#archive-consumer-gate) replaces the hand-run
+hand-off steps; a hold it leaves is reported.
+
 The private handoff names the owner's read-only check command. That command
 takes no backup lock, copies nothing and contacts no remote storage, so a
 session may run it.

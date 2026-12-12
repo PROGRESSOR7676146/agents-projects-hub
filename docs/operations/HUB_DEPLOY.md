@@ -357,3 +357,50 @@ the object it names; status lists both.
 
 Covered by offline fixture tests and a real-CLI gate test run on request
 (`HUB_NATIVE_CLAUDE`, `HUB_NATIVE_CLAUDE_VERSION`); not yet by installed use.
+
+## Archive consumer gate
+
+[ADR 0127](../decisions/0127-archive-consumer-gate-for-manual-deploys.md): an
+installation with an external archive consumer describes it once in a private
+file (owner-only mode, outside Git, never the installation file):
+
+```json
+{
+  "schema_version": 1,
+  "migration_support": ["/home/example/bin/archive-tool", "migration-support"],
+  "adopt": ["/home/example/bin/archive-tool", "adopt"],
+  "check": ["/home/example/bin/archive-tool", "check"]
+}
+```
+
+The gate appends the arguments (`FROM TO`, or `--observed-release SHA MANIFEST
+SHA256`) and reads the exit code together with one strict JSON object. It is
+for attended, owner-requested deploys, never for the nightly selection.
+
+```text
+python3.12 -I scripts/hub_archive_gate.py preflight --installation /home/example/private/installation.json --consumer /home/example/private/consumer.json --plan /home/example/private/ops/plan-example
+python3.12 -I scripts/hub_archive_gate.py adopt --installation ... --consumer ... --observed-release GIT_SHA --manifest /path/release-manifest.json --manifest-sha256 SHA256
+python3.12 -I scripts/hub_archive_gate.py verify --installation ... --consumer ... --observed-release GIT_SHA --manifest /path/release-manifest.json --manifest-sha256 SHA256
+python3.12 -I scripts/hub_archive_gate.py supersede --installation ... --owner-authorized --note "reason"
+```
+
+1. Before a migrating plan is applied, run `preflight`. Exit 0 admits (or the
+   plan needs none); it speaks only for the consumer's current pin, so it is
+   advice, not authorization.
+2. After the window is `ACCEPTED`, the observer has confirmed it and the deploy
+   lock is free, run `adopt` with the observer's revision, manifest path and
+   digest. The gate refuses values that differ from Hub's record. Exit 0:
+   confirmed and the hold is gone. Exit 1: the consumer refused or the gate
+   refused before acting. Exit 2: unknown; the hold stays.
+3. With a hold, `deploy`, `apply`, `reconfigure`, Claude store changes and the
+   nightly selection refuse; `rollback --window` does not. Never run `adopt`
+   again (a record of the hand-off, kept after confirmation, refuses it). Run `verify` with the same values; it clears the hold only when the
+   consumer's check matches them and Hub's window record is unchanged. If the
+   consumer is not ready, repair it with its owner, then `verify`. A changed
+   identity (a rollback, a new amendment manifest) needs a new observation;
+   `supersede` removes an obsolete hold with an audited note and is the owner's
+   decision.
+
+Receipts, with the consumer's own bounded reason, stay private in the
+`archive-gate` directory of the ops directory; reports quote only the stable
+`reason_code`.
