@@ -5,6 +5,18 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.51] - 2026-12-12
+
+- Pressing «Свой вариант» on a reply or handoff card asks for text without starting a model.
+  For a handoff, the next plain-text reply opens the new session with the saved answer,
+  numbered options and the owner's text (ADRs 0097 and 0114).
+- Manual deployments can check an external archive consumer and hold further changes until
+  the consumer confirms the observed release (ADR 0127).
+- A new offline tool generates and verifies the rollback source for an attended schema migration
+  and checks the separately published pair (ADR 0128). This release stays on schema 63.
+- Start a new nightly compatibility class. An attended baseline and a newly qualified toolchain
+  are required; this release does not enable unattended migrations.
+
 ## [0.11.50] - 2026-12-11
 
 - A per-topic standing policy (schema 63, ADR 0126), off by default and set only with the local
