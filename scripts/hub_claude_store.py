@@ -623,12 +623,10 @@ def has_pair(store: Path, hub_git_sha: str, digest: str) -> bool:
     return pair(store, hub_git_sha, digest) is not None
 
 
-def quarantined(store: Path, hub_git_sha: str, digest: str, *, after: str | None = None) -> bool:
-    """Whether this release refuses the CLI when it would follow ``after``.
-
-    A gate verdict binds only the predecessor it was measured against (ADR 0129);
-    every other record, including ADR 0113 verdicts, refuses for the release.
-    """
+def _quarantine_verdict(
+    store: Path, hub_git_sha: str, digest: str, *, after: str | None
+) -> bool | None:
+    """True or False for a readable verdict; None for a damaged record."""
     path = store / "quarantine" / _pair_name(hub_git_sha, digest)
     try:
         path.lstat()
@@ -637,8 +635,23 @@ def quarantined(store: Path, hub_git_sha: str, digest: str, *, after: str | None
     try:
         record = _read_json(path)
     except (OSError, ValueError, StoreRefused):
-        return True  # a broken record is not evidence that the refusal is absent
-    return not (record.get("scope") == "predecessor" and record.get("previous_sha256") != after)
+        return None
+    if record.get("scope") != "predecessor":
+        return True
+    previous = record.get("previous_sha256")
+    if not isinstance(previous, str) or _HEX.fullmatch(previous) is None:
+        return None
+    return previous == after
+
+
+def quarantined(store: Path, hub_git_sha: str, digest: str, *, after: str | None = None) -> bool:
+    """Whether this release refuses the CLI when it would follow ``after``.
+
+    A gate verdict binds only the predecessor it was measured against (ADR 0129);
+    every other record, including ADR 0113 verdicts, refuses for the release.
+    A damaged record is not evidence that the refusal is absent, so it refuses.
+    """
+    return _quarantine_verdict(store, hub_git_sha, digest, after=after) is not False
 
 
 def _record(store: Path, kind: str, hub_git_sha: str, digest: str, value: dict[str, Any]) -> None:
@@ -738,7 +751,8 @@ def _rollback_verified(
     return (
         record is not None
         and record.get("previous_sha256") == target["sha256"]
-        and "resume_reverse" in (record.get("checks") or [])
+        and isinstance(record.get("checks"), list)
+        and "resume_reverse" in record["checks"]
         and has_pair(store, hub_git_sha, target["sha256"])
     )
 
@@ -1062,13 +1076,14 @@ def prune(store: Path, *, now: float) -> list[str]:
     for path in (store / "quarantine").glob("*.json"):
         release, _, digest = path.name.removesuffix(".json").partition("-")
         try:
-            # A verdict against another predecessor leaves the candidate to the active one.
-            if quarantined(
+            # A verdict against another predecessor leaves the candidate to the active
+            # one, and a damaged record is no verdict to delete a build on.
+            if _quarantine_verdict(
                 store, release, digest, after=None if active is None else active["sha256"]
             ):
                 revoked.add(digest)
         except StoreRefused:
-            revoked.add(digest)
+            continue  # an unparsable name is no verdict either
     for record in candidates(store):
         newer = active is not None and version_key(record["version"]) > version_key(
             active["version"]
