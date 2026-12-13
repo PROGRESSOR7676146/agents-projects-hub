@@ -374,8 +374,39 @@ or `skipped`; 1 `gate_failed` (nothing switched) or `failed_rolled_back`
 (previous selection restored and verified); 2 `needs_inspection` (an
 unfinished switch could not be decided; nothing more is changed); 3 `refused`.
 The commands take the deploy lock and refuse while a deploy window is
-unfinished. A backup needs the selection record that `current` points to and
-the object it names; status lists both.
+unfinished. The deploy lock is the barrier of every store write, the run
+receipt and store preparation in `plan` and `deploy` included
+([ADR 0130](../decisions/0130-claude-store-archive-capture.md)). A busy lock
+refuses with `deploy lock is busy` after at most 30 s for `claude-promote` and
+store preparation, 10 s for `claude-rollback`, and at once for
+`claude-status`.
+
+### Archive capture
+
+The archive owner captures the store with:
+
+```text
+python3.12 -I scripts/hub_deploy.py claude-capture --installation /home/example/private/installation.json --into /home/example/.local/share/example/capture-1 [--wait 60]
+```
+
+`--into` names `DIR`, an existing empty directory owned by the user, mode
+0700, outside the store, on its filesystem and under ancestors that others
+cannot write. Under the deploy lock (waiting up to `--wait` seconds, default
+60, at most 600) Hub refuses an unfinished switch or Hub window, then
+hard-links the current selection, its rollback target unless rollback's static
+rules refuse it, their objects, admission receipts and pair records, and every
+quarantine record into `DIR/store`. The result names the target's disposition:
+`included`, `none`, `missing` (pruned after successive rollbacks), `same_cli`
+or `quarantined`. An archive consumer hold does
+not stop it. After releasing the lock Hub hashes the slice and writes
+`DIR/capture.json` last. Exit 0 prints `captured` with the capture ID, the
+inventory digest, the rollback disposition and the measured lock time
+(`hold_ms`); exit 3 is `refused`, and Hub has removed `DIR/store` and
+`DIR/capture.json` if it created them. The archive owner uploads `DIR`, verifies a restore independently
+against the inventory, then removes `DIR`; until then the hard links keep up
+to two objects on disk. Restoring is a separate, owner-reserved step that is
+not implemented yet; do not activate the store on an installation before it
+and a joint cold restore exist.
 
 Covered by offline fixture tests and a real-CLI gate test run on request
 (`HUB_NATIVE_CLAUDE`, `HUB_NATIVE_CLAUDE_VERSION`); not yet by installed use.
@@ -415,7 +446,7 @@ python3.12 -I scripts/hub_archive_gate.py supersede --installation ... --owner-a
    confirmed and the hold is gone. Exit 1: the consumer refused or the gate
    refused before acting. Exit 2: unknown; the hold stays.
 3. With a hold, `deploy`, `apply`, `reconfigure`, Claude store changes and the
-   nightly selection refuse; `rollback --window` does not. Never run `adopt`
+   nightly selection refuse; `rollback --window` and `claude-capture` do not. Never run `adopt`
    again (a record of the hand-off, kept after confirmation, refuses it). Run `verify` with the same values; it clears the hold only when the
    consumer's check matches them and Hub's window record is unchanged. If the
    consumer is not ready, repair it with its owner, then `verify`. A changed
