@@ -40,6 +40,12 @@ def _no_run(*args: Any, **kwargs: Any) -> Any:
     raise AssertionError("no command runs in these tests")
 
 
+def _current(store: Path) -> dict[str, Any]:
+    active = store_mod.current(store)
+    assert active is not None
+    return active
+
+
 class RestoreFixture(CaptureFixture):
     def setUp(self) -> None:
         super().setUp()
@@ -99,14 +105,14 @@ class RestoreFixture(CaptureFixture):
 class BoundaryTests(RestoreFixture):
     def test_new_store_has_an_empty_boundary_and_a_missing_one_is_damage(self) -> None:
         self.assertEqual(store_mod.boundary(self.store), store_mod.EMPTY_BOUNDARY)
-        self.promoted()
+        active, _ = self.promoted()
         (self.store / "boundary.json").unlink()
         for action in (
             lambda: self.rollback(),
             lambda: self.capture_of(self.store),
             lambda: store_mod.write_selection(
                 self.store,
-                store_mod.current(self.store),
+                active,
                 previous=None,
                 reason="test",
                 hub_git_sha=HUB,
@@ -481,7 +487,7 @@ class RestoreTests(RestoreFixture):
             result = self.restore(source, self.target)
         self.assertEqual((result["outcome"], result["published"]), ("needs_inspection", True))
         self.assertIn("in place", result["reason"])
-        self.assertEqual(store_mod.current(self.target)["id"], result["current"])
+        self.assertEqual(_current(self.target)["id"], result["current"])
 
     def test_abandoned_staging_is_named_never_removed(self) -> None:
         self.promoted()
@@ -506,7 +512,7 @@ class NonWideningTests(RestoreFixture):
         back = self.roll(first, self.now + 100)  # to the restored target
         self.assertEqual(back["outcome"], "rolled_back")
         self.assertEqual(back["active"]["sha256"], y["sha256"])
-        copied = store_mod.current(first)
+        copied = _current(first)
         self.assertEqual(copied["previous"], x["id"])  # rollback copies the target's previous
         with self.assertRaisesRegex(store_mod.StoreRefused, "beyond the restore boundary"):
             self.roll(first, self.now + 200)
@@ -538,7 +544,7 @@ class NonWideningTests(RestoreFixture):
             window_open=lambda: True,
         )
         self.assertEqual(promoted["outcome"], "promoted")
-        d = store_mod.current(restored)
+        d = _current(restored)
         self.assertEqual(d["previous"], z["id"])
         c = self.capture_of(restored)
         record = self.record(c)
