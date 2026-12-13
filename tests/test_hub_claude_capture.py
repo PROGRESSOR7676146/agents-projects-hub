@@ -227,6 +227,10 @@ class SliceTests(CaptureFixture):
                     disposition == "quarantined",
                 )
                 self.assertEqual(self.capture()["rollback"]["disposition"], disposition)
+                self.assertIn(f"quarantine/{HUB}-{seeded['sha256']}.json", self.files())
+                self.assertEqual(
+                    "objects/" + seeded["sha256"] in self.files(), disposition == "included"
+                )
                 if disposition == "quarantined":
                     with self.assertRaisesRegex(store_mod.StoreRefused, "quarantined"):
                         self.rollback(at=self.now + 60)

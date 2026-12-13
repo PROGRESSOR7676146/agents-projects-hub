@@ -456,6 +456,49 @@ class ReviewRegressionTests(StoreFixture):
             store_mod.quarantined(self.store, HUB, bad["sha256"], after=first["sha256"])
         )
 
+    def test_damaged_quarantine_evidence_never_deletes_a_candidate(self) -> None:
+        # A damaged record refuses the build but is no verdict to delete it on,
+        # for any release (second-opinion review, 2026-12-13).
+        for name in ("damaged digest", "unreadable"):
+            with self.subTest(name):
+                self.setUp()
+                first = self.seed()
+                newer = self.admit("2.1.330", self.now - 5 * DAY)
+                path = self.store / "quarantine" / f"{OTHER_HUB}-{newer['sha256']}.json"
+                if name == "unreadable":
+                    path.write_bytes(b"{")
+                else:
+                    store_mod._record(
+                        self.store,
+                        "quarantine",
+                        OTHER_HUB,
+                        newer["sha256"],
+                        {"scope": "predecessor", "previous_sha256": None, "failure": "x"},
+                    )
+                store_mod.prune(self.store, now=self.now)
+                self.assertTrue(store_mod.object_path(self.store, newer["sha256"]).exists())
+                self.assertTrue(
+                    store_mod.quarantined(
+                        self.store, OTHER_HUB, newer["sha256"], after=first["sha256"]
+                    )
+                )
+
+    def test_reverse_legs_need_an_exact_check_entry(self) -> None:
+        self.seed()
+        store_mod.ensure_pair(self.store, self.gate, HUB, now=self.now)
+        self.admit("2.1.330", self.now - 2 * DAY)
+        self.promote()
+        active = store_mod.current(self.store)
+        assert active is not None
+        target = store_mod.selection(self.store, active["previous"])
+        self.assertTrue(store_mod._rollback_verified(self.store, HUB, target, active))
+        record = store_mod.pair(self.store, HUB, active["sha256"])
+        assert record is not None
+        store_mod._record(
+            self.store, "pairs", HUB, active["sha256"], dict(record, checks="no_resume_reverse")
+        )
+        self.assertFalse(store_mod._rollback_verified(self.store, HUB, target, active))
+
     def test_status_never_initializes_a_directory(self) -> None:
         empty = self.base / "empty"
         empty.mkdir(mode=0o700)
