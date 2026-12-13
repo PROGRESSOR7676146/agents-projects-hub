@@ -25,9 +25,12 @@ from hermes_codex_router.agent_mail import (
 from hermes_codex_router.agent_mail_config import AgentMailConfigError, parse_agent_mail
 from hermes_codex_router.artifacts import ValidatedArtifact
 from hermes_codex_router.external_runtime import ExternalTurnResult
+from hermes_codex_router.incoming_materials import PreparedIncomingMaterials
+from hermes_codex_router.reply_choices import split_choice_suffix
 from hermes_codex_router.state import HubState
 from hermes_codex_router.telegram import TelegramError, parse_topic_callback, parse_topic_message
 from hermes_codex_router.telegram_interaction import telegram_user_turn_prompt
+from hermes_codex_router.worker_execution import prepare_external_worker_result
 from tests.fault_matrix_support import CHAT_ID, OWNER_ID, FaultMatrixHarness, RecordingBot
 
 SOURCE_CHAT = -1001111111111
@@ -302,6 +305,28 @@ class PreparationTests(MailStateTestCase):
             with self.state._connection:
                 self.state._connection.execute("UPDATE agent_letters SET body='changed'")
 
+    def test_choices_above_the_letter_line_keep_their_buttons(self) -> None:
+        job = self.leased_job()
+        address = letter_address(job.job_id, ROUTE)
+        text = f"Answer.\n[[choices: Yes | No]]\n[[letter: {address} | TASK.md]]"
+        outcome = self.store.prepare(job, text, (self.artifact("TASK.md", b"text"),))
+        self.assertIsNotNone(outcome.draft)
+        self.assertEqual(outcome.text, "Answer.\n[[choices: Yes | No]]")
+        prepared = prepare_external_worker_result(
+            ExternalTurnResult("claude", outcome.text, "session", "example"),
+            PreparedIncomingMaterials("", (), (), None, ()),
+            agent_name="Claude",
+            runtime="claude",
+            model="example",
+            effort="high",
+            session_label="Example",
+            artifact_notice=outcome.notice,
+        )
+        visible, labels = split_choice_suffix(prepared.telegram_html)
+        self.assertEqual(labels, ("1. Yes", "2. No", "Свой вариант"))
+        self.assertIn("поставлено в очередь", visible)
+        self.assertNotIn("[[choices", visible)
+
     def test_refusals_keep_the_answer_and_explain(self) -> None:
         job = self.leased_job()
         good = self.artifact("TASK.md", b"text")
@@ -323,11 +348,11 @@ class PreparationTests(MailStateTestCase):
                 (self.artifact("TASK.md", b"a" * (MAX_LETTER_BYTES + 1)),),
                 "UTF-8",
             ),
-            "with choices": (
-                "Answer.\n[[choices: A | B]]\n"
-                f"[[letter: {letter_address(job.job_id, ROUTE)} | TASK.md]]",
+            "letter above choices": (
+                f"Answer.\n[[letter: {letter_address(job.job_id, ROUTE)} | TASK.md]]\n"
+                "[[choices: A | B]]",
                 (good,),
-                "кнопки",
+                "последней",
             ),
             "malformed": ("Answer.\n[[letter: oops]]", (good,), "не распознана"),
         }

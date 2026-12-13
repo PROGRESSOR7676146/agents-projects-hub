@@ -104,8 +104,10 @@ def extract_letter(text: str) -> ExtractedLetter:
     )
 
 
-def ends_with_choices(text: str) -> bool:
-    return bool(extract_reply_choices(text)[1])
+def letter_above_choices(text: str) -> bool:
+    """A letter line placed above a trailing choices line: the letter must be last."""
+    body, labels = extract_reply_choices(text)
+    return bool(labels) and _DIRECTIVE_START.match(body.rsplit("\n", 1)[-1].strip()) is not None
 
 
 def _safe_file_name(name: str) -> bool:
@@ -148,6 +150,8 @@ def contacts_prompt(job_id: str, contacts: tuple[tuple[MailRoute, str], ...]) ->
             "To send, write the letter as one UTF-8 .md or .txt file (at most 64 KB) in the "
             "artifact directory above, then end your final answer with this exact last line:",
             "[[letter: <address> | <file name>]]",
+            "To also offer choice buttons, put the [[choices: ...]] line directly above the "
+            "letter line; the letter line stays last. "
             "The owner sees the letter in both topics. The recipient reads it only after the "
             "owner presses «Обработать»; nothing runs automatically and no reply is required. "
             "Send a letter only when the work needs the other project; do not use one for "
@@ -263,9 +267,9 @@ __all__ = [
     "contacts_prompt",
     "decode_letter_body",
     "done_keyboard",
-    "ends_with_choices",
     "extract_letter",
     "failure_notice_html",
+    "letter_above_choices",
     "letter_address",
     "letter_caption",
     "letter_file_allowed",
