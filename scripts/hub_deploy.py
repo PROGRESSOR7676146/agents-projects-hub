@@ -1241,6 +1241,9 @@ def prepare_claude_store(
             claude_store.recover(
                 store, claude_store.release_post_check(Path(old["root"])), now=now()
             )
+        elif claude_store.first_switch_pending(store):
+            # An interrupted seed: no release uses the store yet, so the new one settles it.
+            claude_store.recover(store, check, now=now())
         if claude_store.current_id(store) is None:
             executable = Path(old["claude_executable"])
             need(

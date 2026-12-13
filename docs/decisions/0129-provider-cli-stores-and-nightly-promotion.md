@@ -376,9 +376,10 @@ it requires:
 2. A new session completes with the expected message, identities and usage.
 3. A session written by the predecessor resumes under the candidate, and the
    resumed request carries the earlier exchange.
-4. **Reverse resume:** the session the candidate wrote resumes under the
-   predecessor, so a rollback can continue sessions started after a
-   promotion. This is new for Claude.
+4. **Reverse resume:** the predecessor continues both the session carried
+   across the switch and a session the candidate created, so a rollback can
+   continue sessions started after a promotion. This is new for Claude. The
+   reverse legs run last; a rollback needs only the forward scenarios.
 5. An overload the fictional server actually returned ends as Hub's provider
    failure, not success.
 
@@ -390,13 +391,21 @@ interrupted stalled stream that ends as interrupted, and a stdio fallback turn
 through the production fallback path, where an adopted thread resumes exactly
 or refuses.
 
-The predecessor first runs the same scenarios as a baseline. A pair is
-quarantined only when the predecessor passes a scenario that the candidate
-fails. A gate that could not run, a broken fixture, a missing prerequisite or
-a predecessor that fails too records an inconclusive run without a verdict: no
-promotion, a later run tries again. This replaces ADR 0113's quarantine on any
-failure. Evidence names the predecessor and the gate revision and is reused
-only for them. A failed post-switch check also quarantines the pair, so a
+The candidate also continues a session it created itself, so evidence for a
+transition covers everything that evidence for the candidate alone does.
+When the candidate fails, the predecessor runs the same scenarios against
+itself as a baseline, and the candidate runs once more. A pair is quarantined
+only when the baseline passes and the candidate fails the same way twice, and
+that verdict binds only that predecessor: from another one the candidate gets
+its own verdict. A gate that timed out or could not run, a predecessor that
+could not write its session, a broken fixture, a missing prerequisite, a
+failure that does not repeat, a candidate that is its own predecessor (a first
+seed or a new Hub release's check of the active object) or a predecessor that
+fails too records an inconclusive run without a verdict: no promotion, a later
+run tries again. This replaces ADR 0113's quarantine on any failure; its
+existing quarantine records keep refusing for their release. Evidence names
+the predecessor and is keyed by the Hub release whose gate ran it; it is
+reused only for them. A failed post-switch check also quarantines the pair, so a
 candidate that cannot start with the real configuration costs one switch, not
 a retry every night. Gating an allowlisted copy of the real configuration, as
 the first consultation suggested, is deferred because that projection would
