@@ -50,6 +50,7 @@ PostCheck = Callable[[Path, str], bool]
 Fetch = Callable[[str], bytes]
 
 EXIT = {
+    "restored": 0,
     "promoted": 0,
     "rolled_back": 0,
     "current": 0,
@@ -173,6 +174,8 @@ def open_store(store: Path) -> Path:
             path.mkdir(mode=0o700)
         _private_dir(path, name)
     if not (store / "store.json").exists():
+        # The boundary comes first: a marked store without one is damaged (ADR 0130).
+        _write_json(store / BOUNDARY, EMPTY_BOUNDARY)
         _write_json(store / "store.json", MARKER)
     return store
 
@@ -404,6 +407,64 @@ def current(store: Path) -> dict[str, Any] | None:
     return None if identifier is None else selection(store, identifier)
 
 
+# ---------------------------------------------------------------------------
+# Restore boundary (ADR 0130)
+
+BOUNDARY = "boundary.json"
+EMPTY_BOUNDARY = {"schema": 1, "captures": [], "unproven": []}
+MAX_BOUNDARY = 1000
+_CAPTURE_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def check_boundary(value: object) -> dict[str, Any]:
+    """Exactly ``{schema, captures, unproven}``: restores oldest first, sorted unique IDs."""
+    need(
+        isinstance(value, dict)
+        and set(value) == {"schema", "captures", "unproven"}
+        and value["schema"] == 1,
+        "invalid restore boundary",
+    )
+    assert isinstance(value, dict)
+    captures, unproven = value["captures"], value["unproven"]
+    need(
+        isinstance(captures, list)
+        and len(captures) <= MAX_BOUNDARY
+        and all(isinstance(c, str) and _CAPTURE_ID.fullmatch(c) for c in captures)
+        and len(set(captures)) == len(captures)
+        and isinstance(unproven, list)
+        and len(unproven) <= MAX_BOUNDARY
+        and all(isinstance(i, str) and _SELECTION.fullmatch(i) for i in unproven)
+        and unproven == sorted(set(unproven)),
+        "invalid restore boundary",
+    )
+    return value
+
+
+def boundary(store: Path) -> dict[str, Any]:
+    """Every initialized store has one; a missing record is damage, not an empty boundary."""
+    try:
+        return check_boundary(_read_json(store / BOUNDARY))
+    except (OSError, ValueError):
+        raise StoreRefused("restore boundary is missing or unreadable") from None
+
+
+def restore_boundary(
+    inherited: dict[str, Any], capture_id: str, selections: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The boundary a restore of these captured selections writes; it never narrows."""
+    ids = {record["id"] for record in selections}
+    own = {
+        record["previous"]
+        for record in selections
+        if record.get("previous") is not None and record["previous"] not in ids
+    }
+    unproven = sorted(set(inherited["unproven"]) | own)
+    need(not ids & set(unproven), "a captured selection is beyond the restore boundary")
+    return check_boundary(
+        {"schema": 1, "captures": [*inherited["captures"], capture_id], "unproven": unproven}
+    )
+
+
 def write_selection(
     store: Path,
     candidate: dict[str, Any],
@@ -416,10 +477,13 @@ def write_selection(
     """``previous`` is the rollback target, not merely the last switch."""
     digest = candidate["sha256"]
     verify_object(store, digest)
+    # An ID beyond the restore boundary is never reused: a `previous` naming it
+    # must not come to mean another selection.
+    banned = set(boundary(store)["unproven"])
     base = _stamp(now) + "-" + digest[:12]
     identifier = base
     for index in range(1, 1000):
-        if not (store / "selections" / identifier).exists():
+        if identifier not in banned and not (store / "selections" / identifier).exists():
             break
         identifier = base + "-" + str(index)
     directory = store / "selections" / identifier
@@ -652,6 +716,23 @@ def quarantined(store: Path, hub_git_sha: str, digest: str, *, after: str | None
     A damaged record is not evidence that the refusal is absent, so it refuses.
     """
     return _quarantine_verdict(store, hub_git_sha, digest, after=after) is not False
+
+
+MAX_LISTED_DAMAGE = 20
+
+
+def damaged_quarantine(store: Path) -> dict[str, Any]:
+    """Records that refuse a release without a readable verdict; repair is an owner decision."""
+    names = []
+    for path in sorted((store / "quarantine").glob("*.json")):
+        release, _, digest = path.name.removesuffix(".json").partition("-")
+        try:
+            damaged = _quarantine_verdict(store, release, digest, after=None) is None
+        except StoreRefused:
+            damaged = True  # an unparsable name
+        if damaged:
+            names.append(path.name)
+    return {"count": len(names), "names": names[:MAX_LISTED_DAMAGE]}
 
 
 def _record(store: Path, kind: str, hub_git_sha: str, digest: str, value: dict[str, Any]) -> None:
@@ -923,6 +1004,11 @@ def rollback(
     need(active is not None, "Claude CLI store has no active selection")
     assert active is not None
     need(active.get("previous") is not None, "no previous selection")
+    # Before any lookup: a selection of that name proves nothing (ADR 0130).
+    need(
+        active["previous"] not in boundary(store)["unproven"],
+        "previous selection is beyond the restore boundary",
+    )
     target = selection(store, active["previous"])
     need(target["sha256"] != active["sha256"], "previous selection has the same CLI")
     need(
@@ -990,7 +1076,22 @@ def status(store: Path, *, hub_git_sha: str | None, now: float) -> dict[str, Any
     if not (store / "store.json").exists():
         return _result("refused", store=str(store), reason="store is not initialized")
     active = current(store)
-    previous = selection(store, active["previous"]) if active and active.get("previous") else None
+    try:
+        limit: dict[str, Any] | str = boundary(store)
+    except StoreRefused:
+        limit = "damaged"  # status stays diagnostic; writers refuse
+    target = None if active is None else active.get("previous")
+    if target is None:
+        reach = "none"
+    elif isinstance(limit, str):
+        reach = "unknown"
+    elif target in limit["unproven"]:
+        reach = "boundary"
+    elif _absent(store / "selections" / target):
+        reach = "missing"
+    else:
+        reach = "present"
+    previous = selection(store, target) if reach == "present" else None
     listed = []
     for record in candidates(store):
         refused = hub_git_sha is not None and quarantined(
@@ -1028,6 +1129,10 @@ def status(store: Path, *, hub_git_sha: str | None, now: float) -> dict[str, Any
         selection=None if active is None else str(store / "selections" / active["id"]),
         active=_brief(active),
         previous=_brief(previous),
+        # `present` names a selection, not a rollback that will succeed.
+        rollback={"previous": target, "state": reach},
+        boundary=limit,
+        damaged_quarantine=damaged_quarantine(store),
         pending=pending,
         pair_verified=(
             None
@@ -1236,10 +1341,14 @@ def capture_slice(
     need(active is not None, "Claude CLI store has no active selection")
     assert active is not None
     safe_object(store, active["sha256"])
+    inherited = boundary(store)
     chosen = [active]
     previous = active.get("previous")
     rollback: dict[str, Any] = {"previous": previous, "disposition": "none", "target": None}
-    if previous is not None and _absent(store / "selections" / previous):
+    if previous is not None and previous in inherited["unproven"]:
+        # Rollback refuses it whether or not a selection of that name exists.
+        rollback["disposition"] = "boundary"
+    elif previous is not None and _absent(store / "selections" / previous):
         # Retention can remove it after successive rollbacks; rollback refuses too.
         rollback["disposition"] = "missing"
     elif previous is not None:
@@ -1258,8 +1367,10 @@ def capture_slice(
             chosen.append(target)
     digests = sorted({record["sha256"] for record in chosen})
     # Bounds the work under the lock: every listed record and every linked file.
-    budget = [MAX_CAPTURE_RECORDS - 1 - 2 * len(digests) - len(chosen)]
-    files = ["store.json"]
+    budget = [MAX_CAPTURE_RECORDS - 2 - 2 * len(digests) - len(chosen)]
+    capture_id = secrets.token_hex(16)
+    limit = restore_boundary(inherited, capture_id, chosen)
+    files = ["store.json", BOUNDARY]
     pairs = _record_names(store / "pairs", ".json", step, budget)
     for digest in digests:
         files.append("candidates/" + digest + ".json")
@@ -1317,7 +1428,7 @@ def capture_slice(
     return {
         "kind": CAPTURE_KIND,
         "schema": CAPTURE_SCHEMA,
-        "capture_id": secrets.token_hex(16),
+        "capture_id": capture_id,
         "captured_at": int(now),
         "store": str(store),
         "marker": MARKER,
@@ -1325,8 +1436,8 @@ def capture_slice(
         "rules": dict(RULES),
         "current": _brief(active),
         "rollback": rollback,
-        # Set by a restore activation; none exists before ADR 0130's restore step.
-        "boundary": None,
+        # What a restore of this slice writes; the slice's own file is the inherited part.
+        "boundary": limit,
         "entries": entries,
     }
 
@@ -1339,6 +1450,74 @@ def _check_admission(root: Path, record: dict[str, Any]) -> None:
         and receipt.get("version") == record["version"]
         and receipt.get("size") == size,
         "captured admission receipt does not match its selection",
+    )
+
+
+SLICE_TOP = frozenset({"store.json", BOUNDARY, "current", *_DIRS} - {"results"})
+
+
+def check_slice(root: Path, record: dict[str, Any]) -> None:
+    """The semantic contract of a slice against its capture record (ADR 0130).
+
+    Shared by capture (phase 2) and restore, so a capture never publishes a
+    record that its restore refuses. Contents are hashed by the callers.
+    """
+    mismatch = "capture slice does not match its record"
+    need(set(os.listdir(root)) == SLICE_TOP, mismatch)
+    need(_read_json(root / "store.json") == MARKER, "slice is not a Claude CLI store")
+    rollback = record["rollback"]
+    active = selection(root, record["current"]["id"])
+    previous = active.get("previous")
+    need(
+        current_id(root) == active["id"]
+        and _brief(active) == record["current"]
+        and previous == rollback["previous"],
+        mismatch,
+    )
+    inherited = check_boundary(_read_json(root / BOUNDARY))
+    chosen = [active]
+    disposition = rollback["disposition"]
+    if previous is None or previous in inherited["unproven"]:
+        need(
+            disposition == ("none" if previous is None else "boundary")
+            and rollback["target"] is None,
+            mismatch,
+        )
+    elif disposition == "included":
+        target = selection(root, previous)
+        need(_brief(target) == rollback["target"], mismatch)
+        # rollback()'s static rules: the capture includes only what they allow.
+        need(
+            target["sha256"] != active["sha256"]
+            and target.get("previous") != active["id"]
+            and not quarantined(
+                root, record["hub_git_sha"], target["sha256"], after=active["sha256"]
+            ),
+            "captured rollback target breaks the rollback rules",
+        )
+        chosen.append(target)
+    else:
+        need(
+            disposition in {"missing", "same_cli", "quarantined"} and rollback["target"] is None,
+            mismatch,
+        )
+    digests = {item["sha256"] for item in chosen}
+    need(
+        set(os.listdir(root / "selections")) == {item["id"] for item in chosen}
+        and set(os.listdir(root / "objects")) == digests
+        and set(os.listdir(root / "candidates")) == {d + ".json" for d in digests}
+        and all(
+            name.removesuffix(".json").rpartition("-")[2] in digests
+            for name in os.listdir(root / "pairs")
+        ),
+        "slice holds records outside the capture",
+    )
+    for item in chosen:
+        safe_object(root, item["sha256"])
+        _check_admission(root, item)
+    need(
+        restore_boundary(inherited, record["capture_id"], chosen) == record["boundary"],
+        "capture boundary does not match its slice",
     )
 
 
@@ -1387,18 +1566,7 @@ def complete_capture(into: Path, frozen: dict[str, Any], *, hold_ms: int) -> dic
             if parts[0] == "objects":
                 need(digest == parts[1], "captured Claude CLI does not match its digest")
         inventory.append(item)
-    rollback = frozen["rollback"]
-    active = selection(root, frozen["current"]["id"])
-    need(
-        _brief(active) == frozen["current"] and active.get("previous") == rollback["previous"],
-        "capture slice changed",
-    )
-    _check_admission(root, active)
-    if rollback["target"] is not None:
-        need(rollback["target"]["id"] == rollback["previous"], "capture slice changed")
-        target = selection(root, rollback["target"]["id"])
-        need(_brief(target) == rollback["target"], "capture slice changed")
-        _check_admission(root, target)
+    check_slice(root, frozen)
     record = {key: value for key, value in frozen.items() if key != "entries"}
     record.update(
         hold_ms=int(hold_ms),

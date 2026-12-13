@@ -25,17 +25,21 @@ from pathlib import Path
 from typing import Any, Callable
 
 try:
+    from scripts import hub_claude_restore as store_restore
     from scripts import hub_claude_store as claude_store
 except ImportError:  # run as `python3.12 -I scripts/hub_deploy.py`: no script dir on sys.path
     import importlib.util
 
-    _spec = importlib.util.spec_from_file_location(
-        "hub_claude_store", Path(__file__).with_name("hub_claude_store.py")
-    )
-    assert _spec is not None and _spec.loader is not None
-    claude_store = importlib.util.module_from_spec(_spec)
-    sys.modules["hub_claude_store"] = claude_store
-    _spec.loader.exec_module(claude_store)
+    def _sibling(name: str) -> Any:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    claude_store = _sibling("hub_claude_store")  # first: the restore module imports it
+    store_restore = _sibling("hub_claude_restore")
 
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -528,8 +532,11 @@ def store_mode(installation: dict[str, Any]) -> bool:
     return "claude_store" in installation
 
 
-def load_installation(path: Path) -> dict[str, Any]:
-    """Load an exclusively owned private input; reject unsupported or unsafe values."""
+def load_installation(path: Path, *, store_may_be_absent: bool = False) -> dict[str, Any]:
+    """Load an exclusively owned private input; reject unsupported or unsafe values.
+
+    Only a store restore accepts an absent store path; it checks the path itself.
+    """
     path = Path(path)
     need(
         path.is_absolute() and str(path.resolve()) == str(path),
@@ -616,7 +623,8 @@ def load_installation(path: Path) -> dict[str, Any]:
             "invalid path: claude_store",
         )
         try:
-            claude_store.check_store(Path(value))
+            if not (store_may_be_absent and claude_store._absent(Path(value))):
+                claude_store.check_store(Path(value))
             claude_store.in_window(data["claude_window"], time.time())
         except (claude_store.StoreRefused, OSError, TypeError) as exc:
             raise Refused(str(exc)) from None
@@ -3825,6 +3833,63 @@ def claude_capture_main(
     return 0 if result["outcome"] == "captured" else 3
 
 
+def claude_restore(
+    installation: dict[str, Any],
+    source: Path,
+    *,
+    discover: Callable[[], dict[str, Any]],
+    input_path: str | None = None,
+) -> dict[str, Any]:
+    """Owner-reserved restore of the Claude CLI store from a capture (ADR 0130).
+
+    Like every store writer it holds the deploy lock, here without waiting, and
+    refuses an archive consumer hold or an unfinished window.
+    """
+    store = Path(installation["claude_store"])
+    with _lock(installation):
+        _unfinished(installation, input_path)
+        active = discover()
+        need(
+            active["claude_executable"] == str(claude_store.stable_path(store)),
+            "active release does not run the Claude CLI store",
+        )
+        return store_restore.restore(
+            store,
+            Path(source),
+            hub_git_sha=active["git_sha"],
+            post_check=claude_store.release_post_check(Path(active["root"])),
+            now=time.time(),
+        )
+
+
+def claude_restore_main(
+    args: argparse.Namespace,
+    runner: Callable[..., Any],
+    inspect_process: Callable[[str, str], bool] | None,
+    runtime_owner: Callable[[Path], int],
+    manager: Any,
+) -> int:
+    """Exit codes: 0 restored, 2 published but needs inspection, 3 refused (nothing changed)."""
+    try:
+        installation = load_installation(Path(args.installation), store_may_be_absent=True)
+        need(store_mode(installation), "installation does not use the Claude CLI store")
+        service = manager or ServiceManager(runner)
+        inspector = inspect_process or (lambda unit, root: inspect_unit(unit, root, runner))
+        result = claude_restore(
+            installation,
+            Path(args.source),
+            discover=lambda: discover_installation(
+                installation, runner, inspector, runtime_owner, manager=service
+            ),
+            input_path=args.installation,
+        )
+    except _CLAUDE_ERRORS as exc:
+        result = _claude_failure(exc)
+        result["outcome"] = "refused"  # nothing was published
+    print(json.dumps(result, sort_keys=True))
+    return claude_store.EXIT[result["outcome"]]
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -3848,6 +3913,7 @@ def main(
             "reconfigure",
             *CLAUDE_ACTIONS,
             "claude-capture",
+            "claude-restore",
         ),
     )
     parser.add_argument("--installation", required=True)
@@ -3864,9 +3930,12 @@ def main(
     parser.add_argument("--candidate-version")
     parser.add_argument("--into")
     parser.add_argument("--wait")
+    parser.add_argument("--from", dest="source")
     args = parser.parse_args(argv)
     if args.action != "claude-capture" and (args.into is not None or args.wait is not None):
         parser.error("--into and --wait belong to claude-capture")
+    if (args.action == "claude-restore") != (args.source is not None):
+        parser.error("claude-restore requires --from, which belongs to it alone")
     if args.nightly and (args.action != "plan" or args.rollback_release is not None):
         parser.error("--nightly requires plan without --rollback-release")
     if args.action == "claude-capture":
@@ -3876,6 +3945,13 @@ def main(
         if args.candidate or args.candidate_version:
             parser.error("--candidate and --candidate-version belong to claude-promote")
         return claude_capture_main(args, runner, inspect_process, runtime_owner, manager)
+    if args.action == "claude-restore":
+        options = (args.release, args.rollback_release, args.window, args.plan, args.config)
+        if any(options) or args.nightly or args.adopt or args.recover or args.drop_amendments:
+            parser.error("unsupported option for claude-restore")
+        if args.candidate or args.candidate_version:
+            parser.error("--candidate and --candidate-version belong to claude-promote")
+        return claude_restore_main(args, runner, inspect_process, runtime_owner, manager)
     if args.action in CLAUDE_ACTIONS:
         return claude_main(args, runner, inspect_process, runtime_owner, manager)
     try:

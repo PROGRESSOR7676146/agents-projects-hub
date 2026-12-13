@@ -394,19 +394,72 @@ python3.12 -I scripts/hub_deploy.py claude-capture --installation /home/example/
 cannot write. Under the deploy lock (waiting up to `--wait` seconds, default
 60, at most 600) Hub refuses an unfinished switch or Hub window, then
 hard-links the current selection, its rollback target unless rollback's static
-rules refuse it, their objects, admission receipts and pair records, and every
-quarantine record into `DIR/store`. The result names the target's disposition:
-`included`, `none`, `missing` (pruned after successive rollbacks), `same_cli`
-or `quarantined`. An archive consumer hold does
+rules refuse it, their objects, admission receipts and pair records, every
+quarantine record and the store's `boundary.json` into `DIR/store`. The result
+names the target's disposition: `included`, `none`, `boundary` (beyond a
+restore boundary), `missing` (pruned after successive rollbacks), `same_cli` or
+`quarantined`. An archive consumer hold does
 not stop it. After releasing the lock Hub hashes the slice and writes
-`DIR/capture.json` last. Exit 0 prints `captured` with the capture ID, the
+`DIR/capture.json` last; its `boundary` is the boundary a restore of this slice
+writes. Exit 0 prints `captured` with the capture ID, the
 inventory digest, the rollback disposition and the measured lock time
 (`hold_ms`); exit 3 is `refused`, and Hub has removed `DIR/store` and
 `DIR/capture.json` if it created them. The archive owner uploads `DIR`, verifies a restore independently
 against the inventory, then removes `DIR`; until then the hard links keep up
-to two objects on disk. Restoring is a separate, owner-reserved step that is
-not implemented yet; do not activate the store on an installation before it
-and a joint cold restore exist.
+to two objects on disk. Do not activate the store on an installation before a
+joint cold restore with the archive owner has passed.
+
+### Store restore
+
+Restoring is reserved for the owner: the agent runs it only on the owner's
+decision, with `DIR` restored by the archive owner from the same capture pair
+as the Hub tree:
+
+```text
+python3.12 -I scripts/hub_deploy.py claude-restore --installation /home/example/private/installation.json --from /home/example/restore/capture-1
+```
+
+The installation's store path must be absent or an empty private directory,
+and the active release must be the capture's `hub_git_sha` and run the store.
+The command takes the deploy lock without waiting and refuses a busy lock, an
+archive consumer hold or an unfinished window. It checks `DIR` against the
+capture contract of
+[ADR 0130](../decisions/0130-claude-store-archive-capture.md#restore), copies
+it beside the store path while hashing the copy, checks the copy with the
+store's rules and the active release's post-check, writes `boundary.json` and
+renames it into place. Exit 0 prints `restored` with the capture ID, the
+current selection, the rollback disposition, the boundary and
+`abandoned_staging`; exit 3 `refused` changed nothing; exit 2
+`needs_inspection` with `published: true` means the store is in place but its
+parent directory could not be synced: check the disk before anything else. A
+directory named in `abandoned_staging` (`.<store name>.restore-<random>` beside
+the store) was left by an interrupted restore; remove it after a look. `DIR` is
+never changed; the archive owner removes it.
+
+After a restore, `claude-rollback` reaches the restored rollback target at
+most and refuses with `beyond the restore boundary` after that; new
+promotions extend the history again. `claude-status` reports `boundary` and
+`rollback.state` (`none`, `boundary`, `missing`, `present` or `unknown`).
+
+### Damaged quarantine record
+
+`claude-status` lists quarantine records without a readable verdict in
+`damaged_quarantine`. Such a record refuses its release for that CLI, so for
+the active CLI every deploy of that release refuses. Lifting it is the owner's
+decision for the exact release and digest. On that decision the agent:
+
+1. runs `claude-status` and `status` and confirms no unfinished window, hold or
+   switch;
+2. creates a private evidence directory outside the store, on its filesystem
+   (`mkdir -m 0700`);
+3. under the deploy lock, moves without overwriting first that pair's gate
+   evidence `pairs/<release>-<digest>.json`, if present, then the damaged
+   `quarantine/<release>-<digest>.json` into it, for example
+   `flock -n <ops_dir>/deploy.lock mv -n <store>/pairs/<name> <store>/quarantine/<name> <evidence>/`;
+4. runs `claude-status` again: the record is gone, and the next deploy gates
+   the pair again because no evidence is left for it.
+
+Nothing is deleted, and a capture taken earlier still holds the record.
 
 Covered by offline fixture tests and a real-CLI gate test run on request
 (`HUB_NATIVE_CLAUDE`, `HUB_NATIVE_CLAUDE_VERSION`); not yet by installed use.

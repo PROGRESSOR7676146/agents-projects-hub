@@ -1,10 +1,10 @@
 # ADR 0130: Archive capture of the Claude CLI store
 
 Status: accepted direction, 2026-12-13 (owner decision on restore proof,
-agreement with the archive owner, GPT Astra consultation). The capture barrier
-and the capture command are implemented in source; restore activation and the
-rollback boundary are specified here and not yet implemented. Nothing is
-released or installed.
+agreement with the archive owner, two GPT Astra consultations). The capture
+barrier, the capture command, restore and the rollback boundary are
+implemented in source. Nothing is released or installed, and activation still
+waits for a joint cold restore.
 Date: 2026-12-13.
 Amends: [ADR 0113](0113-claude-cli-store-and-nightly-promotion.md) (its backup
 consequence) and [ADR 0127](0127-archive-consumer-gate-for-manual-deploys.md)
@@ -62,7 +62,8 @@ with the distinct reason `deploy lock is busy`:
 
 `hub_deploy.py claude-capture --installation FILE --into DIR [--wait S]`
 refuses before linking anything when the store has an unfinished switch, is
-not initialized or has no current selection, when the active release does not
+not initialized, has no current selection or no valid boundary, when the
+active release does not
 run the store, or when a Hub deploy window or configuration amendment is
 unfinished. An archive consumer hold does not refuse a capture, which changes
 nothing in Hub and may be what the consumer needs to clear the hold. The
@@ -75,7 +76,8 @@ unless sticky). The caller uses it
 exclusively until the command ends. Under the lock Hub discovers the active
 release, freezes the capture and builds `DIR/store/`:
 
-- `store.json`, a new `current` link and the five fixed directories;
+- `store.json`, `boundary.json`, a new `current` link and the five fixed
+  directories;
 - the current selection and, when the rule below includes it, the rollback
   target: the selection directory, its record, a new `claude` link and the
   object it names;
@@ -88,11 +90,12 @@ never followed; directory modes are copied. Results, other candidates and other
 objects are left out.
 
 The rollback target is the current selection's `previous`. It is included
-(`included`) unless one of rollback's static refusals applies: same CLI as
-current (`same_cli`) or quarantined for the active release after the current
-CLI (`quarantined`). A rollback may still run its gate and refuse an included
-target. Without `previous` the disposition is `none`. After successive
-rollbacks retention can remove the selection that `previous` names; rollback
+(`included`) unless one of rollback's static refusals applies: listed in the
+store's restore boundary (`boundary`, whether or not a selection of that name
+exists), same CLI as current (`same_cli`) or quarantined for the active release
+after the current CLI (`quarantined`). A rollback may still run its gate and
+refuse an included target. Without `previous` the disposition is `none`. After
+successive rollbacks retention can remove the selection that `previous` names; rollback
 then refuses, and the capture records `missing` and proves the current
 selection only. A target that exists but is invalid, a missing admission
 receipt or an unsafe record refuses the capture instead of producing a smaller
@@ -102,7 +105,7 @@ check included.
 The frozen capture holds a random capture ID, the time, the store path and
 marker, the active Hub revision, the policy versions (store schema 1,
 quarantine scope rule 2 of ADR 0129), the current selection, the rollback
-target with its disposition, the rollback boundary and every path with its
+target with its disposition, the boundary its restore writes and every path with its
 type, mode and link text. Nothing after the lock reads the live store again.
 
 The work under the lock checks a 10-second monotonic deadline between steps,
@@ -138,7 +141,9 @@ uploading it.
 `capture.json` holds `kind` (`hub-claude-store-capture`), `schema` 1,
 `capture_id`, `captured_at`, `store`, `marker`, `hub_git_sha`, `rules`,
 `current`, `rollback` (`previous`, `disposition`, `target`), `boundary`,
-`hold_ms`, `inventory` and `inventory_sha256`. The inventory lists every path
+`hold_ms`, `inventory` and `inventory_sha256`. `boundary` is the boundary that
+a restore of this slice writes, in the format below; the slice's own
+`boundary.json` is the inherited part. The inventory lists every path
 under `DIR/store` once, sorted, as relative POSIX paths: directories with
 `mode`, files with `mode`, `size` and `sha256`, links with `target`.
 `capture.json` itself is outside it. `inventory_sha256` is the SHA-256 of the
@@ -157,7 +162,10 @@ An independent verifier accepts a capture only when:
   present as listed;
 - the rollback target is present exactly when the disposition is `included`,
   and it is the current selection's `previous`; with `none` the current
-  selection has no `previous`;
+  selection has no `previous`; with `boundary` the slice's `boundary.json`
+  lists it;
+- `boundary` equals the merge below of the slice's `boundary.json`, the capture
+  ID and the captured selections;
 - `hub_git_sha` equals the release of the independently restored Hub tree.
 
 Directory sizes, inode numbers, link counts and change times are not part of
@@ -174,32 +182,107 @@ pair, and keeps the previous accepted pair when that fails. Hub's own status is
 not the acceptance oracle. The archive owner removes `DIR`, including one left
 by an interrupted capture.
 
-### Restore and the rollback boundary (next step)
+### The rollback boundary
 
-Restoring data is reserved for the owner; the agent runs it on the owner's
-decision. `claude-restore --from DIR` will take the deploy lock, require an
-absent or empty store path, verify the slice against the contract above,
-build the store beside its final path, write `boundary.json` and move it into
-place, so that no unverified store is ever usable.
+Every store has `boundary.json`, created empty before the marker when the
+store is initialized: `{"schema": 1, "captures": [], "unproven": []}`, exactly
+these keys. `captures` lists the capture IDs of the restores behind this store,
+oldest first, without repeats; `unproven` lists selection IDs, sorted and
+unique; each list holds at most 1,000 entries. A missing or invalid record is
+damage, never an empty boundary: rollback, selection writing (promotion) and
+capture refuse, and status reports `damaged`. A restore writes the record once;
+nothing changes it afterwards. Stores initialized by earlier releases have no
+record and refuse until they are initialized again; none was activated.
 
-The boundary records the capture ID and the unproven predecessors: each
-restored selection's `previous` that was not restored. A rollback refuses a
-target listed there, whichever selection names it; this survives rollback,
-which writes a new selection copying the target's `previous`. Local promotions
-after the restore stay eligible, and a rollback to the restored current
-selection is allowed. A new selection never takes a listed ID. Every later
-capture includes the boundary, and a later restore keeps the inherited
-predecessors and adds its own, so a proof limit never widens. Status reports
-the boundary and distinguishes it from a lost selection. Before restore is
-implemented, this contract fixes the exact boundary format in the capture
-record and in `boundary.json` and how a later capture carries an inherited
-boundary, and a test shows that restore, rollback, capture and restore again
-never widen the allowed rollback targets. A rollback disposition `included`
+A capture freezes the store's boundary as inherited and records the boundary
+its restore will write. With `S` the captured selections:
+
+```text
+captures = inherited.captures + [capture_id]
+unproven = sorted(inherited.unproven ∪ {s.previous | s in S, s.previous not null, s.previous not in S})
+```
+
+A captured selection whose ID is listed refuses the capture. The restore
+recomputes the merge from the slice and refuses unless it equals the record,
+so the archive owner knows the restored proof limit before restoring.
+
+A rollback refuses a listed `previous` before any lookup or gate, whichever
+selection names it; this survives rollback, which writes a new selection
+copying the target's `previous`. Local promotions after a restore stay
+eligible, and a rollback to the restored current selection is allowed.
+Selection writing skips listed IDs, suffixes included, so a `previous` never
+comes to mean another selection. The boundary binds IDs, not digests: it denies
+an identity, and an unproven predecessor's digest may be unknown.
+
+`claude-status` reports `boundary` and `rollback` with `previous` and a state:
+`none`, `boundary`, `missing` (pruned), `present` (a selection exists, not a
+promise that rollback succeeds) or `unknown` (damaged boundary). It no longer
+refuses when `previous` was pruned. A rollback disposition `included` likewise
 says that the target was captured, not that a rollback to it will succeed.
 
-Activating the Claude store on an installation stays prohibited until restore
-activation is implemented and a joint cold restore with the archive owner has
-passed.
+### Restore
+
+Restoring data is reserved for the owner; the agent runs it on the owner's
+decision. `hub_deploy.py claude-restore --installation FILE --from DIR` takes
+the deploy lock without waiting and refuses, like other store writers, an
+unfinished window or amendment and an archive consumer hold. It requires that
+the active release runs the store and that the capture's `hub_git_sha` equals
+the active release; a cold restore restores the Hub tree of the same capture
+pair first. The store path is absent or an empty private directory; this is the
+only command whose installation may name an absent store path. Restoring to a
+path other than the captured one is allowed: links are relative.
+
+Before anything is created, Hub checks `DIR` (canonical, owned, not writable by
+others, safe ancestors, exactly `capture.json` and `store/`, not overlapping
+the store path), the record (at most 16 MiB, exactly the schema 1 fields, this
+kind, marker and these rules, a valid boundary and the inventory digest), the
+inventory (sorted and unique; only the store's own layout of fixed names,
+digests, selection IDs and record files; parents listed; links only
+`current -> selections/<id>` and `../../objects/<sha256>/claude`; modes
+without group or other write or special bits; objects and their directories
+`0555` and named by their content digest) and the tree, which must hold exactly
+the inventory with its types, modes, sizes and link texts, read without
+following links.
+
+Hub then builds the store in a new private sibling `.<name>.restore-<random>`:
+it opens every source file through its directory chain without following links,
+copies it and hashes the copy, so a source that changes after checking cannot
+enter; it recreates the links and applies the modes. The store's own rules then
+check the copy: the semantic slice check that capture phase 2 also runs (only
+the captured selections, objects, receipts and pair records; records matching
+the capture; a captured target obeying rollback's static rules and not naming
+the current selection as its `previous`; the boundary merge), the current
+link resolving to its object, and the active release's model-free post-check of
+the staged `current/claude`. Hub writes the merged `boundary.json`, an empty
+`results/` with the run receipt, syncs everything and renames the sibling onto
+the store path: the commit point. A failure before it removes only that
+sibling and changes nothing else; `DIR` is never modified. After it, a failure
+to sync the parent reports `needs_inspection` with `published: true`, never
+`refused`. A sibling left by an interrupted restore is named in
+`abandoned_staging`, never removed automatically. Exit 0 `restored`,
+2 `needs_inspection`, 3 `refused`.
+
+A test chain shows that the proof limit never widens: after a restore,
+rollback reaches the restored target and stops at the boundary; a capture of
+that store records `boundary`, and its restore keeps the inherited IDs. A local
+promotion after a restore, captured with the restored current selection as
+target, keeps an inherited ID that neither captured selection names, and the
+restored store allows the rollback to the old current selection and refuses
+the next one.
+
+### Damaged quarantine record of the active CLI
+
+A quarantine record without a readable verdict refuses its release for that
+CLI and so every deploy of that release. Status lists such records
+(`damaged_quarantine`, at most 20 names and a count). There is no repair
+command: lifting a refusal is a trust decision of the owner for the exact
+release and digest. The agent then sets the record aside, never deletes it, as
+the [runbook](../operations/HUB_DEPLOY.md#damaged-quarantine-record) describes,
+together with that pair's gate evidence so that the next deploy gates the pair
+again. A restored store carries such records unchanged.
+
+Activating the Claude store on an installation stays prohibited until a joint
+cold restore with the archive owner has passed.
 
 ## Consequences
 
@@ -216,6 +299,11 @@ passed.
 - The no-in-place-modification rule becomes a tested contract: a store change
   that writes, truncates or chmods a published file would alter every
   outstanding slice.
+- A restore copies up to two objects (about 0.7 GB) and hashes them while it
+  holds the deploy lock; it is a rare, owner-decided action.
+- Rollback after a restore stops at the boundary even when an older selection
+  would still be on disk elsewhere; only local history after the restore
+  widens it.
 
 ## Rejected alternatives
 
@@ -238,3 +326,16 @@ passed.
   commitment.
 - **Every deploy action waiting for the lock:** an emergency rollback during a
   deploy would wait for nothing.
+- **Only the inherited boundary in the capture record:** the archive owner
+  would need its own implementation of the merge to know the restored limit.
+- **A missing `boundary.json` meaning an empty boundary:** one deleted file
+  would silently lose every inherited restriction at the next capture.
+- **Binding the boundary to digests:** would allow a reused ID with another
+  digest, and an unproven predecessor's digest may be unknown.
+- **Hard-linking the restored files to the archive directory:** a later change
+  to the archive copy would change the store; a copy hashed as written cannot.
+- **A fixed staging name removed at the next restore:** a directory of that
+  name is not proven to be Hub's; a unique sibling is removed only by the call
+  that created it.
+- **A repair command for damaged quarantine records:** rare, owner-decided and
+  needs no new code path; the runbook keeps the evidence.

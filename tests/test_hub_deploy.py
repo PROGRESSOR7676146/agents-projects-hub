@@ -512,6 +512,19 @@ class StageTests(StageFixture):
         with self.assertRaises(hub_deploy.Refused):
             hub_deploy.load_installation(self.input)
 
+    def test_only_a_restore_loads_an_absent_store_path(self):
+        absent = self.base / "absent-store"
+        del self.install["native_claude"], self.install["native_sha256"]
+        self.install.update(claude_store=str(absent), claude_window="02:00-04:00")
+        self.write_input()
+        with self.assertRaises(hub_deploy.Refused):
+            hub_deploy.load_installation(self.input)
+        loaded = hub_deploy.load_installation(self.input, store_may_be_absent=True)
+        self.assertEqual(loaded["claude_store"], str(absent))
+        absent.write_text("not a store")
+        with self.assertRaises(hub_deploy.Refused):
+            hub_deploy.load_installation(self.input, store_may_be_absent=True)
+
     def host_config(self, extra=None):
         config = self.configs / f"claude-{self.old_sha[:7]}.json"
         data = json.loads(config.read_text())

@@ -303,7 +303,7 @@ class SliceTests(CaptureFixture):
         (directory / "selection.json").write_text(json.dumps(dict(record, previous=None)))
         (directory / "selection.json").chmod(0o444)
         os.chmod(directory, 0o555)
-        with self.assertRaisesRegex(store_mod.StoreRefused, "slice changed"):
+        with self.assertRaisesRegex(store_mod.StoreRefused, "does not match its record"):
             store_mod.complete_capture(self.into, frozen, hold_ms=1)
 
     def test_unfinished_switch_refuses_before_linking(self) -> None:
