@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Sequence, cast
 
-GATE_VERSION = 1
+GATE_VERSION = 2
 BWRAP = Path("/usr/bin/bwrap")
 CANDIDATE = "/tmp/hub-claude-gate/candidate/claude"
 PREVIOUS = "/tmp/hub-claude-gate/previous/claude"
@@ -565,6 +565,24 @@ def _actor(version: str, with_previous: bool) -> dict[str, Any]:
         return fail("resume_history_missing")
     checks.append("resume_previous" if with_previous else "resume")
     if with_previous:
+        # Reverse resume (ADR 0129): a rollback must continue what the candidate wrote.
+        with server.lock:
+            before = len(server.history)
+        third_nonce = nonce()
+        try:
+            reverse = turn(PREVIOUS, third_nonce, session_id=session)
+        except Exception:
+            return fail("reverse_resume_failed")
+        if not successful(reverse, session, third_nonce):
+            return fail("reverse_resume_invalid")
+        with server.lock:
+            sent = server.history[before:]
+        if not any(
+            {second_nonce, third_nonce} <= asked and "ack " + second_nonce in answered
+            for asked, answered in sent
+        ):
+            return fail("reverse_resume_history_missing")
+        checks.append("resume_reverse")
         fresh_session, fresh_nonce = str(uuid.uuid4()), nonce()
         try:
             fresh = turn(CANDIDATE, fresh_nonce, new_session_id=fresh_session)

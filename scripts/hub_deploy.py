@@ -1253,7 +1253,10 @@ def prepare_claude_store(
             gated = claude_store.run_pair_gate(
                 store, gate, new["git_sha"], receipt, None, now=now()
             )
-            need(gated["passed"], "release failed the gate for the seeded Claude CLI")
+            need(
+                gated["passed"],
+                "release failed the gate for the seeded Claude CLI: " + str(gated["failure"])[:64],
+            )
             claude_store.first_selection(
                 store, receipt, hub_git_sha=new["git_sha"], post_check=check, now=now()
             )

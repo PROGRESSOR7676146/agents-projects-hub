@@ -41,6 +41,7 @@ class StoreFixture(unittest.TestCase):
         self.now = 1_800_000_000.0
         self.gate_calls: list[tuple[str, str | None]] = []
         self.gate_failures: set[str] = set()
+        self.gate_failure_code = "x"
         self.post_failures: set[str] = set()
 
     def _cleanup(self) -> None:
@@ -72,7 +73,7 @@ class StoreFixture(unittest.TestCase):
             "gate_version": 1,
             "passed": passed,
             "checks": [],
-            "failure": None if passed else "x",
+            "failure": None if passed else self.gate_failure_code,
         }
 
     def post_check(self, path: Path, version: str) -> bool:
@@ -586,6 +587,137 @@ class PairAndPruneTests(StoreFixture):
         )
 
 
+class BaselineTests(StoreFixture):
+    """ADR 0129: a pair is quarantined only when the predecessor passes the baseline."""
+
+    def test_candidate_failure_is_quarantined_after_a_passing_baseline(self) -> None:
+        active = self.seed()
+        bad = self.admit("2.1.330", self.now - 2 * DAY)
+        self.gate_failures.add("2.1.330")
+        result = self.promote()
+        self.assertEqual(result["outcome"], "gate_failed")
+        writer = active["sha256"]
+        # The candidate resumes the predecessor; then the predecessor runs against itself.
+        self.assertEqual(self.gate_calls, [("2.1.330", writer), ("2.1.316", writer)])
+        record = json.loads((self.store / "quarantine" / f"{HUB}-{bad['sha256']}.json").read_text())
+        self.assertEqual(record["previous_sha256"], writer)
+        self.assertIs(record["baseline"]["passed"], True)
+        self.assertFalse(store_mod.has_pair(self.store, HUB, bad["sha256"]))
+
+    def test_predecessor_failing_too_is_inconclusive_and_retried(self) -> None:
+        active = self.seed()
+        self.admit("2.1.329", self.now - 3 * DAY)
+        newest = self.admit("2.1.330", self.now - 2 * DAY)
+        self.gate_failures.update({"2.1.330", "2.1.316"})
+        result = self.promote()
+        self.assertEqual((result["outcome"], result["reason"]), ("skipped", "gate_inconclusive"))
+        self.assertEqual(result["inconclusive"], [{"version": "2.1.330", "failure": "x"}])
+        self.assertEqual(store_mod.EXIT[result["outcome"]], 0)
+        # No verdict and no switch: an older candidate is not promoted instead.
+        self.assertEqual(store_mod.current_id(self.store), active["id"])
+        self.assertFalse(store_mod.quarantined(self.store, HUB, newest["sha256"]))
+        self.assertFalse(store_mod.has_pair(self.store, HUB, newest["sha256"]))
+        self.gate_failures.clear()
+        retried = self.promote()
+        self.assertEqual(retried["outcome"], "promoted")
+        self.assertEqual(retried["active"]["version"], "2.1.330")
+
+    def test_run_without_a_scenario_verdict_skips_the_baseline(self) -> None:
+        self.seed()
+        candidate = self.admit("2.1.330", self.now - 2 * DAY)
+        self.gate_failures.add("2.1.330")
+        for code in ("gate_timeout", "previous_session_failed", "previous_session_invalid"):
+            with self.subTest(code=code):
+                self.gate_calls.clear()
+                self.gate_failure_code = code
+                result = self.promote()
+                self.assertEqual(result["reason"], "gate_inconclusive")
+                self.assertEqual(len(self.gate_calls), 1)
+                self.assertFalse(store_mod.quarantined(self.store, HUB, candidate["sha256"]))
+
+    def test_self_pair_failure_refuses_without_quarantine(self) -> None:
+        active = self.seed()
+        self.gate_failures.add("2.1.316")
+        with self.assertRaisesRegex(store_mod.StoreRefused, "failed the gate"):
+            store_mod.ensure_pair(self.store, self.gate, OTHER_HUB, now=self.now)
+        self.assertFalse(store_mod.quarantined(self.store, OTHER_HUB, active["sha256"]))
+        self.gate_failures.clear()
+        store_mod.ensure_pair(self.store, self.gate, OTHER_HUB, now=self.now)
+        self.assertTrue(store_mod.has_pair(self.store, OTHER_HUB, active["sha256"]))
+        self.assertEqual(len(self.gate_calls), 2)
+
+    def test_failed_seed_gate_is_retried_without_quarantine(self) -> None:
+        old_root = self.base / "old"
+        (old_root / "bin").mkdir(parents=True)
+        embedded = old_root / "bin/claude"
+        embedded.write_bytes(binary("2.1.316"))
+        digest = hashlib.sha256(embedded.read_bytes()).hexdigest()
+        installation = {"claude_store": str(self.store)}
+        old = {"root": str(old_root), "git_sha": "c" * 40, "claude_executable": str(embedded)}
+        new = {"root": str(self.base / "new"), "git_sha": HUB}
+        with (
+            patch.object(hub_deploy, "claude_cli_version", return_value="2.1.316"),
+            patch.object(store_mod, "release_gate", return_value=self.gate),
+            patch.object(store_mod, "release_post_check", return_value=self.post_check),
+        ):
+            self.gate_failures.add("2.1.316")
+            self.gate_failure_code = "gate_timeout"
+            with self.assertRaisesRegex(hub_deploy.Refused, "failed the gate"):
+                hub_deploy.prepare_claude_store(installation, old, new)
+            self.assertFalse(store_mod.quarantined(self.store, HUB, digest))
+            self.assertIsNone(store_mod.current_id(self.store))
+            self.assertFalse((self.store / "pending.json").exists())
+            self.gate_failures.clear()
+            hub_deploy.prepare_claude_store(installation, old, new)
+        self.assertEqual(self.gate_calls, [("2.1.316", None), ("2.1.316", None)])
+        self.assertTrue(store_mod.has_pair(self.store, HUB, digest))
+
+    def test_legacy_quarantine_of_the_seed_pair_is_not_regated(self) -> None:
+        old_root = self.base / "old"
+        (old_root / "bin").mkdir(parents=True)
+        embedded = old_root / "bin/claude"
+        embedded.write_bytes(binary("2.1.316"))
+        digest = hashlib.sha256(embedded.read_bytes()).hexdigest()
+        # ADR 0113 quarantined a seed pair on any failure; that refusal stays.
+        hub_deploy._write_private(
+            self.store / "quarantine" / f"{HUB}-{digest}.json", b'{"failure": "x"}'
+        )
+        installation = {"claude_store": str(self.store)}
+        old = {"root": str(old_root), "git_sha": "c" * 40, "claude_executable": str(embedded)}
+        new = {"root": str(self.base / "new"), "git_sha": HUB}
+        with (
+            patch.object(hub_deploy, "claude_cli_version", return_value="2.1.316"),
+            patch.object(store_mod, "release_gate", return_value=self.gate),
+            patch.object(store_mod, "release_post_check", return_value=self.post_check),
+            self.assertRaisesRegex(hub_deploy.Refused, "quarantined"),
+        ):
+            hub_deploy.prepare_claude_store(installation, old, new)
+        self.assertEqual(self.gate_calls, [])
+        self.assertIsNone(store_mod.current_id(self.store))
+        self.assertFalse(store_mod.has_pair(self.store, HUB, digest))
+
+    def test_quarantine_overrides_prior_evidence_without_erasing_it(self) -> None:
+        active = self.seed()
+        digest = active["sha256"]
+        store_mod.ensure_pair(self.store, self.gate, HUB, now=self.now)
+        evidence = store_mod.pair(self.store, HUB, digest)
+        self.assertIsNotNone(evidence)
+        marker = self.store / "quarantine" / f"{HUB}-{digest}.json"
+        for broken_link in (False, True):
+            with self.subTest(broken_link=broken_link):
+                marker.unlink(missing_ok=True)
+                if broken_link:
+                    marker.symlink_to("missing")
+                else:
+                    marker.write_text("{}")
+                status = store_mod.status(self.store, hub_git_sha=HUB, now=self.now)
+                self.assertIs(status["pair_verified"], False)
+                with self.assertRaises(store_mod.StoreRefused):
+                    store_mod.ensure_pair(self.store, self.gate, HUB, now=self.now)
+                self.assertEqual(store_mod.pair(self.store, HUB, digest), evidence)
+                self.assertEqual(len(self.gate_calls), 1)
+
+
 class WindowTests(unittest.TestCase):
     def test_windows_including_midnight(self) -> None:
         def at(hour: int, minute: int) -> float:
@@ -760,7 +892,8 @@ class DeployIntegrationTests(StoreFixture):
                 with self.subTest(before=before), self.assertRaises(hub_deploy.Refused):
                     hub_deploy._check_store_pairs(installation, plan_dir, plan, ("old_runtime",))
         self.assertEqual(store_mod.current_id(self.store), active["id"])
-        self.assertTrue(store_mod.quarantined(self.store, OTHER_HUB, active["sha256"]))
+        # The active CLI is its own predecessor: a failure there has no verdict (ADR 0129).
+        self.assertFalse(store_mod.quarantined(self.store, OTHER_HUB, active["sha256"]))
 
     def test_embedded_source_ignores_stale_store_destination(self) -> None:
         self.seed()
@@ -865,6 +998,14 @@ class NativeGateTests(unittest.TestCase):
             Path(os.environ["HUB_NATIVE_CLAUDE"]), os.environ["HUB_NATIVE_CLAUDE_VERSION"]
         )
         self.assertTrue(report["passed"], copy.deepcopy(report))
+
+    def test_real_cli_resumes_a_predecessor_session_in_both_directions(self) -> None:
+        executable = Path(os.environ["HUB_NATIVE_CLAUDE"])
+        report = claude_cli_gate.run_gate(
+            executable, os.environ["HUB_NATIVE_CLAUDE_VERSION"], previous=executable
+        )
+        self.assertTrue(report["passed"], copy.deepcopy(report))
+        self.assertIn("resume_reverse", report["checks"])
 
 
 if __name__ == "__main__":

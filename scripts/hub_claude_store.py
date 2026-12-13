@@ -611,11 +611,21 @@ def has_pair(store: Path, hub_git_sha: str, digest: str) -> bool:
 
 
 def quarantined(store: Path, hub_git_sha: str, digest: str) -> bool:
-    return (store / "quarantine" / _pair_name(hub_git_sha, digest)).exists()
+    # A broken link is not evidence that a previous refusal is absent.
+    try:
+        (store / "quarantine" / _pair_name(hub_git_sha, digest)).lstat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _record(store: Path, kind: str, hub_git_sha: str, digest: str, value: dict[str, Any]) -> None:
     _write_json(store / kind / _pair_name(hub_git_sha, digest), value)
+
+
+# Failures that say nothing about the candidate: the run did not finish, or the
+# predecessor could not write the session the candidate was to resume.
+_NO_VERDICT = frozenset({"gate_timeout", "previous_session_failed", "previous_session_invalid"})
 
 
 def run_pair_gate(
@@ -627,11 +637,17 @@ def run_pair_gate(
     *,
     now: float,
 ) -> dict[str, Any]:
-    """Run the release gate once and record its verdict for the pair.
+    """Run the release gate once and record its verdict for the pair (ADR 0129).
 
-    ``previous`` wrote the session the candidate must resume. A gate that could
-    not run raises ``StoreRefused`` and records nothing.
+    ``previous`` wrote the session the candidate must resume. A failing pair is
+    quarantined only when the predecessor passes the same scenarios against
+    itself; otherwise the run is inconclusive and records nothing, so a later
+    run tries again. A gate that could not run raises ``StoreRefused``.
     """
+    need(
+        not quarantined(store, hub_git_sha, candidate["sha256"]),
+        "Claude CLI pair is quarantined for this release",
+    )
     path = verify_object(store, candidate["sha256"])
     writer = (
         previous if previous is not None and previous["sha256"] != candidate["sha256"] else None
@@ -651,7 +667,21 @@ def run_pair_gate(
         "passed": passed,
         "at": int(now),
     }
-    _record(store, "pairs" if passed else "quarantine", hub_git_sha, candidate["sha256"], summary)
+    if passed:
+        _record(store, "pairs", hub_git_sha, candidate["sha256"], summary)
+        return summary
+    # A candidate that is its own predecessor has no baseline to differ from.
+    if writer is not None and writer_path is not None and summary["failure"] not in _NO_VERDICT:
+        baseline = gate(writer_path, writer["version"], writer_path)
+        summary["baseline"] = {
+            "passed": baseline.get("passed") is True,
+            "failure": baseline.get("failure"),
+            "checks": baseline.get("checks"),
+        }
+        if summary["baseline"]["passed"]:
+            _record(store, "quarantine", hub_git_sha, candidate["sha256"], summary)
+            return summary
+    summary["inconclusive"] = True
     return summary
 
 
@@ -682,7 +712,10 @@ def ensure_pair(store: Path, gate: Gate, hub_git_sha: str, *, now: float) -> dic
     if has_pair(store, hub_git_sha, active["sha256"]):
         return active
     result = run_pair_gate(store, gate, hub_git_sha, active, None, now=now)
-    need(result["passed"], "release failed the gate for the active Claude CLI")
+    need(
+        result["passed"],
+        "release failed the gate for the active Claude CLI: " + str(result["failure"])[:64],
+    )
     return active
 
 
@@ -743,8 +776,19 @@ def promote(
     for candidate in ready:
         if not _transition_verified(store, hub_git_sha, candidate, active):
             gated = run_pair_gate(store, gate, hub_git_sha, candidate, active, now=now())
+            failed = {"version": candidate["version"], "failure": gated["failure"]}
+            if gated.get("inconclusive"):
+                # No verdict and no switch; a later run tries this candidate again.
+                return _result(
+                    "skipped",
+                    active=_brief(active),
+                    reason="gate_inconclusive",
+                    inconclusive=[failed],
+                    rejected=rejected,
+                    recovered=note,
+                )
             if not gated["passed"]:
-                rejected.append({"version": candidate["version"], "failure": gated["failure"]})
+                rejected.append(failed)
                 continue
         identifier = write_selection(
             store,
@@ -823,7 +867,11 @@ def rollback(
     # Sessions written by the abandoned CLI must resume under the target.
     if not _transition_verified(store, hub_git_sha, target, active):
         gated = run_pair_gate(store, gate, hub_git_sha, target, active, now=now)
-        need(gated["passed"], "previous Claude CLI fails the gate for the active release")
+        need(
+            gated["passed"],
+            "previous Claude CLI fails the gate for the active release"
+            + (" (inconclusive)" if gated.get("inconclusive") else ""),
+        )
     identifier = write_selection(
         store,
         target,
@@ -909,7 +957,8 @@ def status(store: Path, *, hub_git_sha: str | None, now: float) -> dict[str, Any
         pair_verified=(
             None
             if active is None or hub_git_sha is None
-            else has_pair(store, hub_git_sha, active["sha256"])
+            else not quarantined(store, hub_git_sha, active["sha256"])
+            and has_pair(store, hub_git_sha, active["sha256"])
         ),
         candidates=listed,
     )
