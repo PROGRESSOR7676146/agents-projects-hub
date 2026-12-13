@@ -182,8 +182,10 @@ its state starts through the same rule:
   lock through recovery, the final checks, the switch, the post-check and any
   restoration, until the commit.
 - The next `cli-promote` or `cli-rollback`, at any time, recovers an
-  unfinished switch before anything else: it restores the old selection, or
-  needs inspection when the pointer matches neither recorded identity.
+  unfinished switch before anything else. A pointer switch is restored to the
+  old selection; a Codex switch follows its own commit rule below, so one
+  whose window amendment is durable is completed. A pointer or manifest that
+  matches neither recorded identity needs inspection.
 
 A same-UID inventory under the exclusive lock remains the backstop for
 processes started some other way: a switch of a CLI with versioned shared
@@ -227,14 +229,18 @@ new manifest identities, written durably before any unit stops:
 
 The manifest is replaced by a durable atomic write with directory
 synchronization. Only a verified commit makes a promotion successful.
-Recovery compares the manifest with both recorded identities: an uncommitted
+The commit point is the durable amendment of the active Hub window that binds
+the old and new manifest digests (see
+[Hub releases and the stores](#hub-releases-and-the-stores)); the pending
+record is removed only after it. Recovery compares the manifest with both
+recorded identities: a switch whose amendment exists is completed, any other
 switch is restored to the old identity, and a manifest that matches neither
 refuses automatic repair. Every manifest writer, including `hub_deploy`,
 resolves pending work first.
 
 The pending record is the maintenance fence. While it exists `hub_deploy`
-refuses, and the boot start (ADR 0088) first restores the old manifest
-identity, so a crash or reboot during a switch is repaired at the next boot.
+refuses, and the boot start (ADR 0088) first resolves it by the same rule, so
+a crash or reboot during a switch is repaired at the next boot.
 No new fence in Hub state is needed: worker units stay stopped until the
 commit, so nothing leases Codex work during the switch; Telegram input only
 queues durably; and every other writer of the manifest or units passes
@@ -274,17 +280,21 @@ client and no process able to lease Codex jobs. Queued work stays queued
    and start the server through the switch start path.
 8. Post-check: listener ready; unit executable equals the new pin and digest;
    the production client's handshake, capability check and version over the
-   socket. Commit: remove the pending record and release the lock.
+   socket. Commit: write the window amendment durably, then remove the pending
+   record and release the lock.
 9. Start every worker unit and confirm its exact revision and socket
    transport. Write the run receipt: promoted. A worker that fails now is an
    ordinary worker failure on a committed switch and exits 2 without an
    automatic rollback, because healthy workers may already run work;
    `cli-rollback` stays available.
-10. On any failure in steps 4 to 8: restore the old manifest if it changed,
-    restart the server through the same path, verify it, start and verify
-    every worker, then remove the pending record. That exits 1, or 0 skipped
-    when only the real-state check was inconclusive. If the previous
-    configuration cannot be verified, leave the pending record, do not report
+10. On any failure in steps 4 to 8, before the commit: if a candidate server
+    may be running, stop its unit with a bounded wait and confirm its process
+    is gone; restore the old manifest if it changed; run the start inventory
+    immediately before restarting the server through the same path; verify
+    it; then remove the pending record. Only then start and verify every
+    worker, as in step 9. That exits 1, or 0 skipped when only the real-state
+    check was inconclusive. If the previous configuration cannot be verified,
+    leave the pending record and the workers stopped, do not report
     restoration, and exit 2; the existing monitor alerts on the missing
     listener.
 
@@ -367,10 +377,11 @@ active release and predecessor; the run executes the gate when that evidence
 is missing. No eligible candidate means current. Claude candidates still come
 from the host tool's download (`--candidate`); Hub fetches the others itself.
 
-Every action except `cli-status` first refuses while an archive consumer hold
-([ADR 0127](0127-archive-consumer-gate-for-manual-deploys.md)) or an unfinished Hub window
-exists. `cli-promote` takes a `--deadline`: it starts a switch only when the
-remaining time covers that switch's bounded steps and a restoration. Its JSON
+Every action except `cli-status` first refuses while an archive consumer
+hold ([ADR 0127](0127-archive-consumer-gate-for-manual-deploys.md)) or an
+unfinished Hub window exists. `cli-promote` takes a `--deadline`: it starts a
+switch only when the remaining time covers that switch's bounded steps and a
+restoration. Its JSON
 result carries, per CLI, an `outcome` (`promoted`, `current`, `skipped`,
 `restored`, `inspection_required` or `refused`) and a `reason`, besides the
 exit code, so exit 0 never by itself means that a version changed.
@@ -395,12 +406,12 @@ activated store before switching and refuses on failure. A CLI without an
 activated store never blocks a Hub release.
 
 After activation the server manifest's `codex_binary` belongs to the Codex
-store, while its other fields stay with Hub's deploy window. A committed Codex
-switch records, under the deploy lock, an amendment of the active window that
-binds the exact old and new manifest digests. Window recovery and rollback
-accept a manifest only in the window's own states or at the end of such a
-chain of committed transitions; any other edit still refuses as an unrelated
-edit, and a pending switch must be recovered first.
+store, while its other fields stay with Hub's deploy window. A Codex switch
+commits, under the deploy lock, by durably recording an amendment of the
+active window that binds the exact old and new manifest digests. Window
+recovery and rollback accept a manifest only in the window's own states or at
+the end of such a chain of committed transitions; any other edit still
+refuses as an unrelated edit, and a pending switch must be recovered first.
 
 A Hub rollback never restores an old `codex_binary` from the window snapshot.
 It writes the previous release's own fields and chooses the Codex object
@@ -438,6 +449,8 @@ An interactive CLI updated ahead of Hub would migrate shared state before any
 check and could break Hub's rollback, so the host tool does not install one.
 Pointing the interactive command at the launcher once replaces the host
 tool's version alignment for these CLIs, downward after a rollback included.
+The archive owner proposed aligning interactive CLIs only upward; the owner
+chose exact following on 2026-12-13.
 Claude, which keeps no versioned shared state, keeps ADR 0113's order: the
 host first, Hub after the soak.
 
