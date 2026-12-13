@@ -483,6 +483,61 @@ class ReviewRegressionTests(StoreFixture):
                     )
                 )
 
+    def test_a_record_of_unknown_shape_is_damaged_not_a_release_verdict(self) -> None:
+        # Only a record without a scope that names its failure is an ADR 0113
+        # verdict; prune once deleted a candidate, its receipt and another
+        # release's evidence on any other shape (external backup consumer,
+        # 2026-12-14).
+        shapes: dict[str, Any] = {
+            "empty": {},
+            "null scope": {"scope": None, "failure": "x"},
+            "misspelt scope": {"scope": "predecesor", "previous_sha256": "f" * 64},
+            "list scope": {"scope": ["predecessor"], "failure": "x"},
+            "null failure": {"failure": None},
+            "empty failure": {"failure": ""},
+            "numeric failure": {"failure": 7},
+        }
+        for name, shape in shapes.items():
+            with self.subTest(name):
+                self.setUp()
+                first = self.seed()
+                newer = self.admit("2.1.330", self.now - 5 * DAY)
+                digest = newer["sha256"]
+                evidence = {"hub_git_sha": HUB, "sha256": digest, "passed": True}
+                store_mod._record(self.store, "pairs", HUB, digest, evidence)
+                store_mod._record(self.store, "quarantine", OTHER_HUB, digest, shape)
+                store_mod.prune(self.store, now=self.now)
+                self.assertTrue(store_mod.object_path(self.store, digest).exists())
+                self.assertTrue((self.store / "candidates" / f"{digest}.json").exists())
+                self.assertTrue(store_mod.has_pair(self.store, HUB, digest))
+                self.assertIsNone(
+                    store_mod._quarantine_verdict(
+                        self.store, OTHER_HUB, digest, after=first["sha256"]
+                    )
+                )
+                self.assertTrue(
+                    store_mod.quarantined(self.store, OTHER_HUB, digest, after=first["sha256"])
+                )
+                self.assertEqual(
+                    store_mod.damaged_quarantine(self.store)["names"],
+                    [f"{OTHER_HUB}-{digest}.json"],
+                )
+
+    def test_release_wide_verdicts_still_delete_their_candidate(self) -> None:
+        shapes = {
+            "gate verdict": {"failure": "resume_failed", "passed": False},
+            "abandoned switch": {"failure": "abandoned_by_switch", "outcome": "revert"},
+        }
+        for name, shape in shapes.items():
+            with self.subTest(name):
+                self.setUp()
+                self.seed()
+                newer = self.admit("2.1.330", self.now - 5 * DAY)
+                store_mod._record(self.store, "quarantine", OTHER_HUB, newer["sha256"], shape)
+                store_mod.prune(self.store, now=self.now)
+                self.assertFalse(store_mod.object_path(self.store, newer["sha256"]).exists())
+                self.assertEqual(store_mod.damaged_quarantine(self.store)["count"], 0)
+
     def test_reverse_legs_need_an_exact_check_entry(self) -> None:
         self.seed()
         store_mod.ensure_pair(self.store, self.gate, HUB, now=self.now)

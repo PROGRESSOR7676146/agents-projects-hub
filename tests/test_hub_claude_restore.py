@@ -191,13 +191,20 @@ class BoundaryTests(RestoreFixture):
         store_mod._record(self.store, "quarantine", HUB, active["sha256"], {"failure": "x"})
         damaged = {"scope": "predecessor", "previous_sha256": None}
         store_mod._record(self.store, "quarantine", OTHER_HUB, active["sha256"], damaged)
+        store_mod._record(self.store, "quarantine", OTHER_HUB, seeded["sha256"], {})
         (self.store / "quarantine" / "not-a-pair.json").write_text("{}")
         status = store_mod.status(self.store, hub_git_sha=HUB, now=self.now)
         self.assertEqual(
             status["damaged_quarantine"],
             {
-                "count": 2,
-                "names": sorted([OTHER_HUB + "-" + active["sha256"] + ".json", "not-a-pair.json"]),
+                "count": 3,
+                "names": sorted(
+                    [
+                        OTHER_HUB + "-" + active["sha256"] + ".json",
+                        OTHER_HUB + "-" + seeded["sha256"] + ".json",
+                        "not-a-pair.json",
+                    ]
+                ),
             },
         )
 

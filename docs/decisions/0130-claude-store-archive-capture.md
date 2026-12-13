@@ -286,8 +286,10 @@ the next one.
 
 ### Damaged quarantine record of the active CLI
 
-A quarantine record without a readable verdict refuses its release for that
-CLI and so every deploy of that release. Status lists such records
+A quarantine record without a readable verdict (unreadable, or of a shape
+that [ADR 0129](0129-provider-cli-stores-and-nightly-promotion.md) does not
+define) refuses its release for that CLI and so every deploy of that release,
+but pruning keeps the build it names. Status lists such records
 (`damaged_quarantine`, at most 20 names and a count). There is no repair
 command: lifting a refusal is a trust decision of the owner for the exact
 release and digest. The agent then sets the record aside, never deletes it, as

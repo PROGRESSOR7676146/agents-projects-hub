@@ -401,7 +401,10 @@ that verdict binds only that predecessor: from another one the candidate gets
 its own verdict. Only a well-formed SHA-256 digest of the predecessor narrows
 a record this way; a record whose predecessor is missing or damaged refuses
 for the release, like an unreadable one, but is no verdict for pruning, which
-keeps the build (2026-12-13). A gate that timed out or could not run, a predecessor that
+keeps the build (2026-12-13). A record without `scope` refuses for the release
+as an ADR 0113 verdict only when it names its failure as a non-empty string;
+an empty record, any other `scope` value or a missing failure is damaged in the
+same way (2026-12-14). A gate that timed out or could not run, a predecessor that
 could not write its session, a broken fixture, a missing prerequisite, a
 failure that does not repeat, a candidate that is its own predecessor (a first
 seed or a new Hub release's check of the active object) or a predecessor that

@@ -717,8 +717,12 @@ def _quarantine_verdict(
         record = _read_json(path)
     except (OSError, ValueError, StoreRefused):
         return None
-    if record.get("scope") != "predecessor":
-        return True
+    if "scope" not in record:
+        # ADR 0113 gate verdicts and abandoned switches always name their failure.
+        failure = record.get("failure")
+        return True if isinstance(failure, str) and failure else None
+    if record["scope"] != "predecessor":
+        return None
     previous = record.get("previous_sha256")
     if not isinstance(previous, str) or _HEX.fullmatch(previous) is None:
         return None
@@ -729,8 +733,9 @@ def quarantined(store: Path, hub_git_sha: str, digest: str, *, after: str | None
     """Whether this release refuses the CLI when it would follow ``after``.
 
     A gate verdict binds only the predecessor it was measured against (ADR 0129);
-    every other record, including ADR 0113 verdicts, refuses for the release.
-    A damaged record is not evidence that the refusal is absent, so it refuses.
+    a record without a scope that names its failure (ADR 0113) refuses for the
+    release. Any other shape is damaged: it is not evidence that the refusal is
+    absent, so it refuses, but it is no verdict for ``prune`` to delete a build on.
     """
     return _quarantine_verdict(store, hub_git_sha, digest, after=after) is not False
 
