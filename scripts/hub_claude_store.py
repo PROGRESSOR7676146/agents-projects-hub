@@ -638,7 +638,13 @@ def quarantined(store: Path, hub_git_sha: str, digest: str, *, after: str | None
         record = _read_json(path)
     except (OSError, ValueError, StoreRefused):
         return True  # a broken record is not evidence that the refusal is absent
-    return not (record.get("scope") == "predecessor" and record.get("previous_sha256") != after)
+    if record.get("scope") != "predecessor":
+        return True
+    previous = record.get("previous_sha256")
+    # Only a well-formed digest narrows the verdict: a damaged one refuses.
+    if not isinstance(previous, str) or _HEX.fullmatch(previous) is None:
+        return True
+    return previous == after
 
 
 def _record(store: Path, kind: str, hub_git_sha: str, digest: str, value: dict[str, Any]) -> None:

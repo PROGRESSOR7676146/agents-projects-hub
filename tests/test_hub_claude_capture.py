@@ -193,6 +193,49 @@ class SliceTests(CaptureFixture):
         self.assertNotIn("selections/" + seeded["id"], self.files())
         self.assertNotIn("objects/" + seeded["sha256"], self.files())
 
+    def test_damaged_predecessor_scope_never_lifts_the_quarantine(self) -> None:
+        # Only a well-formed digest narrows a verdict to one predecessor
+        # (reported by an external backup consumer, 2026-12-13).
+        missing = object()
+        cases = {
+            "active digest": ("active", "quarantined"),
+            "other valid digest": ("f" * 64, "included"),
+            "legacy record without scope": ("legacy", "quarantined"),
+            "missing": (missing, "quarantined"),
+            "null": (None, "quarantined"),
+            "number": (7, "quarantined"),
+            "short": ("abc", "quarantined"),
+            "upper case": ("F" * 64, "quarantined"),
+            "list": (["f" * 64], "quarantined"),
+        }
+        for name, (previous, disposition) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                active, seeded = self.promoted()
+                record: dict[str, Any] = {"scope": "predecessor", "failure": "x"}
+                if previous == "legacy":
+                    record = {"failure": "x"}
+                elif previous == "active":
+                    record["previous_sha256"] = active["sha256"]
+                elif previous is not missing:
+                    record["previous_sha256"] = previous
+                store_mod._record(self.store, "quarantine", HUB, seeded["sha256"], record)
+                self.assertEqual(
+                    store_mod.quarantined(
+                        self.store, HUB, seeded["sha256"], after=active["sha256"]
+                    ),
+                    disposition == "quarantined",
+                )
+                self.assertEqual(self.capture()["rollback"]["disposition"], disposition)
+                if disposition == "quarantined":
+                    with self.assertRaisesRegex(store_mod.StoreRefused, "quarantined"):
+                        self.rollback(at=self.now + 60)
+                    self.assertEqual(store_mod.current(self.store), active)
+                else:
+                    result = self.rollback(at=self.now + 60)
+                    self.assertEqual(result["outcome"], "rolled_back")
+                    self.assertEqual(result["active"]["sha256"], seeded["sha256"])
+
     def test_invalid_rollback_target_refuses_instead_of_a_smaller_capture(self) -> None:
         active, seeded = self.promoted()
         record = self.store / "selections" / seeded["id"] / "selection.json"

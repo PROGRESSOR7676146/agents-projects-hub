@@ -190,7 +190,12 @@ after the restore stay eligible, and a rollback to the restored current
 selection is allowed. A new selection never takes a listed ID. Every later
 capture includes the boundary, and a later restore keeps the inherited
 predecessors and adds its own, so a proof limit never widens. Status reports
-the boundary and distinguishes it from a lost selection.
+the boundary and distinguishes it from a lost selection. Before restore is
+implemented, this contract fixes the exact boundary format in the capture
+record and in `boundary.json` and how a later capture carries an inherited
+boundary, and a test shows that restore, rollback, capture and restore again
+never widen the allowed rollback targets. A rollback disposition `included`
+says that the target was captured, not that a rollback to it will succeed.
 
 Activating the Claude store on an installation stays prohibited until restore
 activation is implemented and a joint cold restore with the archive owner has

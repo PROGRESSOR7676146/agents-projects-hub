@@ -398,7 +398,9 @@ When the candidate fails, the predecessor runs the same scenarios against
 itself as a baseline, and the candidate runs once more. A pair is quarantined
 only when the baseline passes and the candidate fails the same way twice, and
 that verdict binds only that predecessor: from another one the candidate gets
-its own verdict. A gate that timed out or could not run, a predecessor that
+its own verdict. Only a well-formed SHA-256 digest of the predecessor narrows
+a record this way; a record whose predecessor is missing or damaged refuses
+for the release, like an unreadable one (2026-12-13). A gate that timed out or could not run, a predecessor that
 could not write its session, a broken fixture, a missing prerequisite, a
 failure that does not repeat, a candidate that is its own predecessor (a first
 seed or a new Hub release's check of the active object) or a predecessor that
