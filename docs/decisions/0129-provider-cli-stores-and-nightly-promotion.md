@@ -5,7 +5,7 @@ CLI, not only Codex. The standing authorizations below are owner decisions of
 2026-12-13. The design was revised after two GPT Astra consultations. For the
 Claude store, the baseline rule and the reverse resume of the
 [gate](#gate-without-a-model-call) are implemented in source, and so is the
-capture barrier of [ADR 0130](0130-claude-store-archive-capture.md); everything
+capture barrier and restore of [ADR 0130](0130-claude-store-archive-capture.md); everything
 else is not yet implemented, released or installed.
 Date: 2026-12-13.
 Supersedes: the update part of [ADR 0048](0048-out-of-band-update-and-incident-plane.md)
