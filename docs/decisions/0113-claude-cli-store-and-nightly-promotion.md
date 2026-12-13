@@ -125,6 +125,10 @@ argv, environment construction and stream parser. It requires:
 Evidence for a pair records the CLI that wrote the resumed session; a
 promotion reuses it only for the same predecessor. A gate that could not run
 records nothing. A failed gate quarantines the pair, which is not retried.
+[ADR 0129](0129-provider-cli-stores-and-nightly-promotion.md#gate-without-a-model-call)
+replaces this rule: a failing pair is quarantined only when its predecessor
+passes the same scenarios against itself, and the gate also requires the
+reverse resume. Quarantine records written under the earlier rule still hold.
 
 The byte-exact native corpus stays a characterization of one version, not a
 gate. Tool allow and deny effects, cancellation and background tasks are not

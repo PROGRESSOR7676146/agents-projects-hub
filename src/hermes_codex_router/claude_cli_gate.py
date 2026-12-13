@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Sequence, cast
 
-GATE_VERSION = 1
+GATE_VERSION = 2
 BWRAP = Path("/usr/bin/bwrap")
 CANDIDATE = "/tmp/hub-claude-gate/candidate/claude"
 PREVIOUS = "/tmp/hub-claude-gate/previous/claude"
@@ -535,44 +535,58 @@ def _actor(version: str, with_previous: bool) -> dict[str, Any]:
     def nonce() -> str:
         return "hub-gate-nonce-" + uuid.uuid4().hex[:16]
 
-    session = str(uuid.uuid4())
-    writer = PREVIOUS if with_previous else CANDIDATE
-    first_nonce = nonce()
-    try:
-        first = turn(writer, first_nonce, new_session_id=session)
-    except Exception:
-        return fail("previous_session_failed" if with_previous else "new_session_failed")
-    if not successful(first, session, first_nonce):
-        return fail("previous_session_invalid" if with_previous else "new_session_invalid")
-    if not with_previous:
-        checks.append("new_session")
-    with server.lock:
-        before = len(server.history)
-    second_nonce = nonce()
-    try:
-        resumed = turn(CANDIDATE, second_nonce, session_id=session)
-    except Exception:
-        return fail("resume_failed")
-    if not successful(resumed, session, second_nonce):
-        return fail("resume_invalid")
-    with server.lock:
-        sent = server.history[before:]
-    # The resumed request must carry the earlier exchange, not just reuse its identity.
-    if not any(
-        {first_nonce, second_nonce} <= asked and "ack " + first_nonce in answered
-        for asked, answered in sent
-    ):
-        return fail("resume_history_missing")
-    checks.append("resume_previous" if with_previous else "resume")
-    if with_previous:
-        fresh_session, fresh_nonce = str(uuid.uuid4()), nonce()
+    def start(executable: str, code: str) -> tuple[str | None, str, str]:
+        session, current = str(uuid.uuid4()), nonce()
         try:
-            fresh = turn(CANDIDATE, fresh_nonce, new_session_id=fresh_session)
+            result = turn(executable, current, new_session_id=session)
         except Exception:
-            return fail("new_session_failed")
-        if not successful(fresh, fresh_session, fresh_nonce):
-            return fail("new_session_invalid")
-        checks.append("new_session")
+            return code + "_failed", session, current
+        if not successful(result, session, current):
+            return code + "_invalid", session, current
+        return None, session, current
+
+    def resume(executable: str, session: str, earlier: str, code: str) -> tuple[str | None, str]:
+        with server.lock:
+            before = len(server.history)
+        current = nonce()
+        try:
+            result = turn(executable, current, session_id=session)
+        except Exception:
+            return code + "_failed", current
+        if not successful(result, session, current):
+            return code + "_invalid", current
+        with server.lock:
+            sent = server.history[before:]
+        # The resumed request must carry the earlier exchange, not just reuse its identity.
+        if not any(
+            {earlier, current} <= asked and "ack " + earlier in answered for asked, answered in sent
+        ):
+            return code + "_history_missing", current
+        return None, current
+
+    writer = PREVIOUS if with_previous else CANDIDATE
+    failure, carried, written = start(
+        writer, "previous_session" if with_previous else "new_session"
+    )
+    if failure is not None:
+        return fail(failure)
+    continued = written
+    own, created = carried, written
+    if with_previous:
+        failure, continued = resume(CANDIDATE, carried, written, "resume")
+        if failure is not None:
+            return fail(failure)
+        checks.append("resume_previous")
+        failure, own, created = start(CANDIDATE, "new_session")
+        if failure is not None:
+            return fail(failure)
+    checks.append("new_session")
+    # The candidate continues a session it created itself, so transition evidence
+    # covers everything that evidence for the candidate alone does.
+    failure, own_last = resume(CANDIDATE, own, created, "resume")
+    if failure is not None:
+        return fail(failure)
+    checks.append("resume")
     with server.lock:
         server.overloaded = True
         models = set(server.models)
@@ -597,6 +611,17 @@ def _actor(version: str, with_previous: bool) -> dict[str, Any]:
     if rejected < 1:
         return fail("overloaded_not_requested")
     checks.append("overloaded")
+    if with_previous:
+        # Reverse resume (ADR 0129) runs last: a rollback needs only the forward
+        # scenarios above, a promotion needs these too. The predecessor continues
+        # the session carried across the switch and one the candidate created.
+        with server.lock:
+            server.overloaded = False
+        for session, earlier in ((carried, continued), (own, own_last)):
+            failure, _ = resume(PREVIOUS, session, earlier, "reverse_resume")
+            if failure is not None:
+                return fail(failure)
+        checks.append("resume_reverse")
     report["passed"] = True
     return report
 

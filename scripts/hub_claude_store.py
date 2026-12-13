@@ -474,6 +474,12 @@ def _pending(store: Path) -> dict[str, Any] | None:
     return pending
 
 
+def first_switch_pending(store: Path) -> bool:
+    """An unfinished first switch: workers still run the release's own CLI."""
+    pending = _pending(store)
+    return pending is not None and pending["from"] is None
+
+
 def switch(
     store: Path,
     identifier: str,
@@ -610,12 +616,40 @@ def has_pair(store: Path, hub_git_sha: str, digest: str) -> bool:
     return pair(store, hub_git_sha, digest) is not None
 
 
-def quarantined(store: Path, hub_git_sha: str, digest: str) -> bool:
-    return (store / "quarantine" / _pair_name(hub_git_sha, digest)).exists()
+def quarantined(store: Path, hub_git_sha: str, digest: str, *, after: str | None = None) -> bool:
+    """Whether this release refuses the CLI when it would follow ``after``.
+
+    A gate verdict binds only the predecessor it was measured against (ADR 0129);
+    every other record, including ADR 0113 verdicts, refuses for the release.
+    """
+    path = store / "quarantine" / _pair_name(hub_git_sha, digest)
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    try:
+        record = _read_json(path)
+    except (OSError, ValueError, StoreRefused):
+        return True  # a broken record is not evidence that the refusal is absent
+    return not (record.get("scope") == "predecessor" and record.get("previous_sha256") != after)
 
 
 def _record(store: Path, kind: str, hub_git_sha: str, digest: str, value: dict[str, Any]) -> None:
     _write_json(store / kind / _pair_name(hub_git_sha, digest), value)
+
+
+# Failures that say nothing about the candidate: the run did not finish, or the
+# predecessor could not write the session the candidate was to resume.
+_NO_VERDICT = frozenset({"gate_timeout", "previous_session_failed", "previous_session_invalid"})
+_REVERSE = "reverse_resume_"
+
+
+def _outcome(report: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "passed": report.get("passed") is True,
+        "failure": report.get("failure"),
+        "checks": report.get("checks"),
+    }
 
 
 def run_pair_gate(
@@ -626,32 +660,57 @@ def run_pair_gate(
     previous: dict[str, Any] | None,
     *,
     now: float,
+    reverse: bool = True,
 ) -> dict[str, Any]:
-    """Run the release gate once and record its verdict for the pair.
+    """Run the release gate for the pair and record its verdict (ADR 0129).
 
-    ``previous`` wrote the session the candidate must resume. A gate that could
-    not run raises ``StoreRefused`` and records nothing.
+    ``previous`` wrote the session the candidate must resume. When the
+    candidate fails, the predecessor runs the same scenarios against itself and
+    the candidate runs once more: the pair is quarantined for that predecessor
+    only when the baseline passes and the candidate fails the same way twice.
+    Anything else is inconclusive and records nothing, so a later run tries
+    again. ``reverse=False`` (rollback) accepts a candidate that passed every
+    forward scenario; the predecessor need not reopen what the candidate writes.
+    A gate that could not run raises ``StoreRefused``.
     """
-    path = verify_object(store, candidate["sha256"])
     writer = (
         previous if previous is not None and previous["sha256"] != candidate["sha256"] else None
     )
+    after = None if writer is None else writer["sha256"]
+    need(
+        not quarantined(store, hub_git_sha, candidate["sha256"], after=after),
+        "Claude CLI pair is quarantined for this release",
+    )
+    path = verify_object(store, candidate["sha256"])
     writer_path = None if writer is None else verify_object(store, writer["sha256"])
     report = gate(path, candidate["version"], writer_path)
-    passed = report.get("passed") is True
     summary = {
         "schema": SCHEMA,
         "hub_git_sha": hub_git_sha,
         "sha256": candidate["sha256"],
         "version": candidate["version"],
-        "previous_sha256": None if writer is None else writer["sha256"],
+        "previous_sha256": after,
         "gate_version": report.get("gate_version"),
-        "checks": report.get("checks"),
-        "failure": report.get("failure"),
-        "passed": passed,
+        **_outcome(report),
         "at": int(now),
     }
-    _record(store, "pairs" if passed else "quarantine", hub_git_sha, candidate["sha256"], summary)
+    failure = summary["failure"]
+    if summary["passed"]:
+        _record(store, "pairs", hub_git_sha, candidate["sha256"], summary)
+        return summary
+    if not reverse and writer is not None and str(failure).startswith(_REVERSE):
+        # Not evidence for a promotion, so nothing is recorded.
+        return dict(summary, passed=True, forward_only=True)
+    if writer is not None and writer_path is not None and failure not in _NO_VERDICT:
+        summary["baseline"] = _outcome(gate(writer_path, writer["version"], writer_path))
+        if summary["baseline"]["passed"]:
+            summary["confirmation"] = _outcome(gate(path, candidate["version"], writer_path))
+            if summary["confirmation"]["failure"] == failure:
+                summary["scope"] = "predecessor"
+                _record(store, "quarantine", hub_git_sha, candidate["sha256"], summary)
+                return summary
+    # A self pair has no baseline to differ from; a flaky result is no verdict.
+    summary["inconclusive"] = True
     return summary
 
 
@@ -662,6 +721,19 @@ def _transition_verified(
     record = pair(store, hub_git_sha, candidate["sha256"])
     expected = None if writer["sha256"] == candidate["sha256"] else writer["sha256"]
     return record is not None and record.get("previous_sha256") == expected
+
+
+def _rollback_verified(
+    store: Path, hub_git_sha: str, target: dict[str, Any], active: dict[str, Any]
+) -> bool:
+    """This release promoted ``active`` from ``target`` with the reverse legs."""
+    record = pair(store, hub_git_sha, active["sha256"])
+    return (
+        record is not None
+        and record.get("previous_sha256") == target["sha256"]
+        and "resume_reverse" in (record.get("checks") or [])
+        and has_pair(store, hub_git_sha, target["sha256"])
+    )
 
 
 def ensure_pair(store: Path, gate: Gate, hub_git_sha: str, *, now: float) -> dict[str, Any]:
@@ -682,7 +754,10 @@ def ensure_pair(store: Path, gate: Gate, hub_git_sha: str, *, now: float) -> dic
     if has_pair(store, hub_git_sha, active["sha256"]):
         return active
     result = run_pair_gate(store, gate, hub_git_sha, active, None, now=now)
-    need(result["passed"], "release failed the gate for the active Claude CLI")
+    need(
+        result["passed"],
+        "release failed the gate for the active Claude CLI: " + str(result["failure"])[:64],
+    )
     return active
 
 
@@ -737,14 +812,27 @@ def promote(
     newer = [
         c for c in candidates(store) if version_key(c["version"]) > version_key(active["version"])
     ]
-    usable = [c for c in newer if not quarantined(store, hub_git_sha, c["sha256"])]
+    usable = [
+        c for c in newer if not quarantined(store, hub_git_sha, c["sha256"], after=active["sha256"])
+    ]
     ready = [c for c in usable if eligible_at(c) <= now()]
     rejected: list[dict[str, Any]] = []
     for candidate in ready:
         if not _transition_verified(store, hub_git_sha, candidate, active):
             gated = run_pair_gate(store, gate, hub_git_sha, candidate, active, now=now())
+            failed = {"version": candidate["version"], "failure": gated["failure"]}
+            if gated.get("inconclusive"):
+                # No verdict and no switch; a later run tries this candidate again.
+                return _result(
+                    "skipped",
+                    active=_brief(active),
+                    reason="gate_inconclusive",
+                    inconclusive=[failed],
+                    rejected=rejected,
+                    recovered=note,
+                )
             if not gated["passed"]:
-                rejected.append({"version": candidate["version"], "failure": gated["failure"]})
+                rejected.append(failed)
                 continue
         identifier = write_selection(
             store,
@@ -817,13 +905,20 @@ def rollback(
     target = selection(store, active["previous"])
     need(target["sha256"] != active["sha256"], "previous selection has the same CLI")
     need(
-        not quarantined(store, hub_git_sha, target["sha256"]),
+        not quarantined(store, hub_git_sha, target["sha256"], after=active["sha256"]),
         "previous Claude CLI is quarantined for the active release",
     )
-    # Sessions written by the abandoned CLI must resume under the target.
-    if not _transition_verified(store, hub_git_sha, target, active):
-        gated = run_pair_gate(store, gate, hub_git_sha, target, active, now=now)
-        need(gated["passed"], "previous Claude CLI fails the gate for the active release")
+    # Sessions written by the abandoned CLI must resume under the target. The
+    # promotion that left the target already proved that in its reverse legs.
+    if not _rollback_verified(store, hub_git_sha, target, active) and not _transition_verified(
+        store, hub_git_sha, target, active
+    ):
+        gated = run_pair_gate(store, gate, hub_git_sha, target, active, now=now, reverse=False)
+        need(
+            gated["passed"],
+            "previous Claude CLI fails the gate for the active release"
+            + (" (inconclusive)" if gated.get("inconclusive") else ""),
+        )
     identifier = write_selection(
         store,
         target,
@@ -877,13 +972,19 @@ def status(store: Path, *, hub_git_sha: str | None, now: float) -> dict[str, Any
     previous = selection(store, active["previous"]) if active and active.get("previous") else None
     listed = []
     for record in candidates(store):
+        refused = hub_git_sha is not None and quarantined(
+            store,
+            hub_git_sha,
+            record["sha256"],
+            after=None if active is None else active["sha256"],
+        )
         if active is not None and record["sha256"] == active["sha256"]:
             state = "active"
         elif active is not None and version_key(record["version"]) <= version_key(
             active["version"]
         ):
             state = "older"
-        elif hub_git_sha is not None and quarantined(store, hub_git_sha, record["sha256"]):
+        elif refused:
             state = "quarantined"
         else:
             state = "eligible" if eligible_at(record) <= now else "soaking"
@@ -895,9 +996,10 @@ def status(store: Path, *, hub_git_sha: str | None, now: float) -> dict[str, Any
                 "eligible_at": eligible_at(record),
                 "source": record.get("source"),
                 "state": state,
+                "quarantined": refused,
             }
         )
-    pending = (store / "pending.json").exists()
+    pending = (store / "pending.json").exists() or (store / "pending.json").is_symlink()
     return _result(
         "needs_inspection" if pending else ("current" if active else "refused"),
         store=str(store),
@@ -909,7 +1011,8 @@ def status(store: Path, *, hub_git_sha: str | None, now: float) -> dict[str, Any
         pair_verified=(
             None
             if active is None or hub_git_sha is None
-            else has_pair(store, hub_git_sha, active["sha256"])
+            else not quarantined(store, hub_git_sha, active["sha256"])
+            and has_pair(store, hub_git_sha, active["sha256"])
         ),
         candidates=listed,
     )
@@ -948,9 +1051,17 @@ def prune(store: Path, *, now: float) -> list[str]:
         except (OSError, ValueError, StoreRefused):
             ancestor = None
     kept = {r["sha256"] for r in records if r["id"] in kept_ids}
-    revoked = {
-        p.name.split("-", 1)[1].removesuffix(".json") for p in (store / "quarantine").glob("*.json")
-    }
+    revoked = set()
+    for path in (store / "quarantine").glob("*.json"):
+        release, _, digest = path.name.removesuffix(".json").partition("-")
+        try:
+            # A verdict against another predecessor leaves the candidate to the active one.
+            if quarantined(
+                store, release, digest, after=None if active is None else active["sha256"]
+            ):
+                revoked.add(digest)
+        except StoreRefused:
+            revoked.add(digest)
     for record in candidates(store):
         newer = active is not None and version_key(record["version"]) > version_key(
             active["version"]

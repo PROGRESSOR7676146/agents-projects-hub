@@ -354,6 +354,20 @@ failure. Outside the window `claude-promote` refuses; there is no bypass.
 `claude-rollback` runs at any time, walks back one selection per call and
 quarantines the build it leaves, so the next night does not promote it again.
 
+A failing candidate is quarantined for the active release and the active CLI
+only when the active CLI then passes the same gate against itself and the
+candidate fails the same way again. A gate that timed out inside, a
+predecessor that could not write its session, a failure that does not repeat
+or a predecessor that fails too gives no verdict: the run stops with
+`skipped`, reason `gate_inconclusive`, and the next night tries again without
+promoting an older candidate instead. The result names the failure; the host
+update tool should report a `gate_inconclusive` that repeats every night. A
+gate process that could not run or exceeded its outer limit refuses the run
+(exit 3). A first seed or a new release's gate for the active CLI refuses on
+failure without quarantine. A rollback ignores only the gate's reverse
+scenarios, which run last, and runs no gate when the active release promoted
+the active CLI from the rollback target.
+
 Each run prints one JSON object with `outcome` and saves it under
 `<claude_store>/results/`. Exit codes: 0 `promoted`, `rolled_back`, `current`
 or `skipped`; 1 `gate_failed` (nothing switched) or `failed_rolled_back`

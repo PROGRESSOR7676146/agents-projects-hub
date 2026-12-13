@@ -1241,6 +1241,9 @@ def prepare_claude_store(
             claude_store.recover(
                 store, claude_store.release_post_check(Path(old["root"])), now=now()
             )
+        elif claude_store.first_switch_pending(store):
+            # An interrupted seed: no release uses the store yet, so the new one settles it.
+            claude_store.recover(store, check, now=now())
         if claude_store.current_id(store) is None:
             executable = Path(old["claude_executable"])
             need(
@@ -1253,7 +1256,10 @@ def prepare_claude_store(
             gated = claude_store.run_pair_gate(
                 store, gate, new["git_sha"], receipt, None, now=now()
             )
-            need(gated["passed"], "release failed the gate for the seeded Claude CLI")
+            need(
+                gated["passed"],
+                "release failed the gate for the seeded Claude CLI: " + str(gated["failure"])[:64],
+            )
             claude_store.first_selection(
                 store, receipt, hub_git_sha=new["git_sha"], post_check=check, now=now()
             )
