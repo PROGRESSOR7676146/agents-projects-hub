@@ -235,7 +235,13 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   a second press and old-session buttons are refused. For «Свой вариант» on both
   reply and handoff cards, check in Telegram that the press asks for text without a
   provider turn. Confirm the next text reaches the current session for a reply and
-  opens exactly one successor for a handoff (ADR 0114). Live checks pending.
+  opens exactly one successor for a handoff (ADR 0114). «Свой вариант» passed a
+  technical deployment-local Telegram E2E check (ADR 0121) on 2026-12-13 at
+  0.11.51 `349ec24`, through a test account in a test project topic: on both
+  cards the press brought the text prompt and no provider job for 20 seconds;
+  the reply text became one ordinary job, and the handoff text opened one
+  successor whose single first input held the saved answer, the numbered
+  options and the text. The owner's own look at the wording and flow remains open.
 - Early understanding and Claude progress (ADR 0099): on a genuine owner request
   after installation, Claude's first interim message arrives in the topic within
   a minute or two and states its understanding; later progress arrives during the
