@@ -713,6 +713,8 @@ def _quarantine_verdict(
         path.lstat()
     except FileNotFoundError:
         return False
+    except OSError:
+        return None  # a lookup that failed is no evidence of absence
     try:
         record = _read_json(path)
     except (OSError, ValueError, StoreRefused):
@@ -730,10 +732,13 @@ def _quarantine_verdict(
 def _release_wide(record: dict[str, Any], hub_git_sha: str, digest: str) -> bool:
     """Only the two writers of unscoped records: an abandoned switch, an ADR 0113 gate."""
     if record.get("failure") == "abandoned_by_switch":
-        return record.get("outcome") in {"success", "revert"}
+        return record.get("outcome") in ("success", "revert")
     failure = record.get("failure")
+    # An ADR 0129 verdict that lost its scope still carries its baseline run.
     return (
-        record.get("passed") is False
+        "baseline" not in record
+        and "confirmation" not in record
+        and record.get("passed") is False
         and isinstance(failure, str)
         and bool(failure)
         and record.get("hub_git_sha") == hub_git_sha

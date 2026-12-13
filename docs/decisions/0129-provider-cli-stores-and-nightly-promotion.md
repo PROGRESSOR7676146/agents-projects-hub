@@ -401,12 +401,14 @@ that verdict binds only that predecessor: from another one the candidate gets
 its own verdict. Only a well-formed SHA-256 digest of the predecessor narrows
 a record this way; a record whose predecessor is missing or damaged refuses
 for the release, like an unreadable one, but is no verdict for pruning, which
-keeps the build (2026-12-13). A record without `scope` refuses for the release
-only in the shape of one of its two writers: an abandoned switch
+keeps the build (2026-12-13). Among records without `scope`, only the shape
+of one of their two writers is a verdict: an abandoned switch
 (`abandoned_by_switch` with outcome `success` or `revert`) or a failed ADR 0113
-gate of the same release and digest that names its failure; an empty record,
-any other `scope` value or any other shape is damaged in the same way
-(2026-12-14). Pruning follows a valid refusal of any Hub release, not only the
+gate of the same release and digest that names its failure and carries no
+baseline run. Any other record, an empty one or another `scope` value
+included, is damaged in the same way: it refuses the release but does not by
+itself revoke the build's retention (2026-12-14). Ordinary retention expiry
+still applies, and so does a valid refusal of any Hub release, not only the
 active one: a candidate that another release refused may be deleted and then
 needs a new admission and soak. A gate that timed out or could not run, a predecessor that
 could not write its session, a broken fixture, a missing prerequisite, a

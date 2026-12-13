@@ -500,6 +500,8 @@ class ReviewRegressionTests(StoreFixture):
             "passed gate": {"failure": "x", "passed": True, "hub_git_sha": OTHER_HUB},
             "other identity": {"failure": "x", "passed": False, "hub_git_sha": HUB},
             "switch without outcome": {"failure": "abandoned_by_switch"},
+            "list outcome": {"failure": "abandoned_by_switch", "outcome": []},
+            "object outcome": {"failure": "abandoned_by_switch", "outcome": {}},
         }
         for name, shape in shapes.items():
             with self.subTest(name):
@@ -526,6 +528,40 @@ class ReviewRegressionTests(StoreFixture):
                     store_mod.damaged_quarantine(self.store)["names"],
                     [f"{OTHER_HUB}-{digest}.json"],
                 )
+
+    def test_a_predecessor_verdict_without_its_scope_is_damaged(self) -> None:
+        # Its baseline run tells it from an ADR 0113 gate (review, 2026-12-14).
+        for name in ("scoped", "scope removed"):
+            with self.subTest(name):
+                self.setUp()
+                active = self.seed()
+                bad = self.admit("2.1.330", self.now - 5 * DAY)
+                self.gate_failures.add("2.1.330")
+                verdict = store_mod.run_pair_gate(
+                    self.store, self.gate, HUB, bad, active, now=self.now
+                )
+                self.assertEqual(verdict["scope"], "predecessor")
+                path = self.store / "quarantine" / f"{HUB}-{bad['sha256']}.json"
+                if name == "scope removed":
+                    record = json.loads(path.read_text())
+                    del record["scope"]
+                    store_mod._write_json(path, record)
+                store_mod.prune(self.store, now=self.now)
+                kept = store_mod.object_path(self.store, bad["sha256"]).exists()
+                self.assertEqual(kept, name == "scope removed")
+                self.assertEqual(store_mod.damaged_quarantine(self.store)["count"], int(kept))
+
+    def test_a_record_that_cannot_be_looked_up_is_damaged(self) -> None:
+        self.seed()
+        newer = self.admit("2.1.330", self.now - 5 * DAY)
+        store_mod._record(self.store, "quarantine", OTHER_HUB, newer["sha256"], {})
+        quarantine = self.store / "quarantine"
+        quarantine.chmod(0o600)  # names are listed, entries cannot be looked up
+        self.addCleanup(quarantine.chmod, 0o700)
+        self.assertEqual(store_mod.damaged_quarantine(self.store)["count"], 1)
+        self.assertTrue(store_mod.quarantined(self.store, OTHER_HUB, newer["sha256"]))
+        store_mod.prune(self.store, now=self.now)
+        self.assertTrue(store_mod.object_path(self.store, newer["sha256"]).exists())
 
     def test_release_wide_verdicts_of_any_release_delete_their_candidate(self) -> None:
         # Retention follows every release's valid refusal, not only the active

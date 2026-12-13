@@ -242,8 +242,9 @@ would execute the restored CLI at once, a pair that release may never have
 gated, and a check that ran only when a service manager answers would promise
 what it cannot keep in the cold case. Nothing else needs to run: no queue,
 Telegram, network or credentials; `release-info` and the post-check are
-offline and model-free. Deploy, promotion, rollback, prune and capture keep
-requiring that every managed unit runs the configured release.
+offline and model-free. Deploy, status, promotion with its pruning, rollback
+and capture keep the residency check: every unit of the restart order must
+run the configured release.
 
 The store path is absent or an empty private directory; this is the
 only command whose installation may name an absent store path. Restoring to a
@@ -305,7 +306,7 @@ the next one.
 A quarantine record without a readable verdict (unreadable, or of a shape
 that [ADR 0129](0129-provider-cli-stores-and-nightly-promotion.md) does not
 define) refuses its release for that CLI and so every deploy of that release,
-but pruning keeps the build it names. Status lists such records
+but does not by itself let pruning delete the build it names. Status lists such records
 (`damaged_quarantine`, at most 20 names and a count). There is no repair
 command: lifting a refusal is a trust decision of the owner for the exact
 release and digest. The agent then sets the record aside, never deletes it, as
