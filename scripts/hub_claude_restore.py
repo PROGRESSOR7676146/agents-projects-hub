@@ -11,7 +11,6 @@ the directory this call created; the store path stays as it was.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import stat
@@ -111,21 +110,23 @@ def _brief(value: object, label: str) -> dict[str, Any]:
 
 def read_record(source: Path) -> dict[str, Any]:
     """The capture record, with exactly the fields of schema 1 and today's store rules."""
-    fd = os.open(source / RECORD, os.O_RDONLY | os.O_NOFOLLOW)
+    # Nonblocking: a FIFO in its place must not hang the restore under the lock.
+    fd = os.open(source / RECORD, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         need(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "invalid capture record")
         data = stream.read(MAX_RECORD_BYTES + 1)
     need(len(data) <= MAX_RECORD_BYTES, "capture record is too large")
     try:
-        record = json.loads(data)
+        record = claude_store.strict_json(data)
     except ValueError:
-        raise StoreRefused("capture record is not JSON") from None
+        raise StoreRefused("capture record is not valid JSON") from None
     need(isinstance(record, dict) and set(record) == _RECORD_KEYS, "invalid capture record")
+    canonical = claude_store._canonical  # exact types: JSON true is not 1
     need(
         record["kind"] == claude_store.CAPTURE_KIND
-        and record["schema"] == claude_store.CAPTURE_SCHEMA
-        and record["marker"] == claude_store.MARKER
-        and record["rules"] == claude_store.RULES,
+        and canonical(record["schema"]) == canonical(claude_store.CAPTURE_SCHEMA)
+        and canonical(record["marker"]) == canonical(claude_store.MARKER)
+        and canonical(record["rules"]) == canonical(claude_store.RULES),
         "capture uses another record kind or store rules",
     )
     need(
@@ -198,12 +199,10 @@ def _shape(path: str, kind: str, entry: dict[str, Any]) -> None:
         need(bool(expected) and set(entry) == {"path", "type", "target"}, "invalid link: " + path)
         return
     mode = entry.get("mode")
-    need(
-        type(mode) is int and mode & ~0o777 == 0 and mode & 0o022 == 0 and mode & 0o400,
-        "unsafe mode in inventory: " + path,
-    )
+    need(type(mode) is int, "invalid mode in inventory: " + path)
+    claude_store.check_mode(path, kind, mode)  # the policy capture applied
     if kind == "dir":
-        need(set(entry) == {"path", "type", "mode"} and mode & 0o100, "invalid dir: " + path)
+        need(set(entry) == {"path", "type", "mode"}, "invalid dir: " + path)
     else:
         need(
             set(entry) == {"path", "type", "mode", "size", "sha256"}
@@ -212,8 +211,7 @@ def _shape(path: str, kind: str, entry: dict[str, Any]) -> None:
             and _HEX.fullmatch(str(entry["sha256"])),
             "invalid file: " + path,
         )
-    if digest:  # safe_object's rule, and the object hashes to its name
-        need(mode == 0o555, "unsafe mode in inventory: " + path)
+    if digest:  # the object hashes to its name
         need(depth == 2 or entry["sha256"] == parts[1], "object does not match its digest")
 
 
@@ -239,7 +237,7 @@ def check_inventory(record: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def check_tree(root: Path, entries: dict[str, dict[str, Any]]) -> None:
     """The slice holds exactly the inventory; links are compared, never followed."""
     found = set()
-    for parent, directories, names in os.walk(root):
+    for parent, directories, names in os.walk(root, onerror=claude_store.walk_error):
         for name in directories + names:
             path = Path(parent) / name
             relative = str(path.relative_to(root))
@@ -291,22 +289,45 @@ def _copy(root_fd: int, entry: dict[str, Any], target: Path) -> None:
                 digest.update(block)
                 copy.write(block)
             copy.flush()
+            os.fchmod(copy.fileno(), entry["mode"])  # synced with the content
             os.fsync(copy.fileno())
     need(
         size == entry["size"] and digest.hexdigest() == entry["sha256"],
         "restored file does not match: " + entry["path"],
     )
-    os.chmod(target, entry["mode"])
 
 
-def _abandoned(store: Path, own: Path) -> list[str]:
-    """Staging left by an interrupted restore; named for removal, never removed here."""
+def _abandoned(store: Path, own: Path, source: Path) -> list[str]:
+    """Possibly staging left by an interrupted restore: named, never removed here."""
     prefix = "." + store.name + ".restore-"
     return sorted(
         item.name
         for item in store.parent.iterdir()
-        if item.name.startswith(prefix) and item.name != own.name
+        if item.name.startswith(prefix)
+        and item.name != own.name
+        and item.is_dir()
+        and not item.is_symlink()
+        and not os.path.samefile(item, source)
     )
+
+
+def _directory_identity(path: Path) -> tuple[int, int] | None:
+    info = path.lstat()
+    return (info.st_dev, info.st_ino) if stat.S_ISDIR(info.st_mode) else None
+
+
+def check_disjoint(source: Path, store: Path) -> None:
+    """By identity, not by name: a bind mount can alias the capture directory."""
+    inside = {
+        (info.st_dev, info.st_ino)
+        for info in (
+            Path(parent).lstat()
+            for parent, _, _ in os.walk(source, onerror=claude_store.walk_error)
+        )
+    }
+    for path in (store.parent, *store.parent.parents):
+        info = path.stat()
+        need((info.st_dev, info.st_ino) not in inside, "capture directory and store path overlap")
 
 
 def restore(
@@ -327,15 +348,19 @@ def restore(
     )
     entries = check_inventory(record)
     check_tree(source / SLICE, entries)
+    check_disjoint(source, store)
     staging = Path(tempfile.mkdtemp(prefix="." + store.name + ".restore-", dir=store.parent))
+    identity = _directory_identity(staging)
     try:
         result = _build(staging, store, source, record, entries, post_check=post_check, now=now)
-        result["abandoned_staging"] = _abandoned(store, staging)
+        result["abandoned_staging"] = _abandoned(store, staging, source)
         check_destination(store)  # nothing appeared meanwhile
+        need(_directory_identity(staging) == identity, "staging directory changed")
         os.rename(staging, store)  # the commit point
     except BaseException:
         try:
-            claude_store._remove_tree(staging)
+            if _directory_identity(staging) == identity:  # never a replacement
+                claude_store._remove_tree(staging)
         except OSError:
             pass  # a later restore names it in `abandoned_staging`
         raise

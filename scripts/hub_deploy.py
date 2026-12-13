@@ -3846,20 +3846,33 @@ def claude_restore(
     refuses an archive consumer hold or an unfinished window.
     """
     store = Path(installation["claude_store"])
-    with _lock(installation):
-        _unfinished(installation, input_path)
-        active = discover()
-        need(
-            active["claude_executable"] == str(claude_store.stable_path(store)),
-            "active release does not run the Claude CLI store",
+    published = None
+    try:
+        with _lock(installation):
+            _unfinished(installation, input_path)
+            active = discover()
+            need(
+                active["claude_executable"] == str(claude_store.stable_path(store)),
+                "active release does not run the Claude CLI store",
+            )
+            published = store_restore.restore(
+                store,
+                Path(source),
+                hub_git_sha=active["git_sha"],
+                post_check=claude_store.release_post_check(Path(active["root"])),
+                now=time.time(),
+            )
+    except OSError as exc:
+        if published is None:
+            raise
+        # The store is in place already; releasing the lock is not a refusal.
+        return dict(
+            published,
+            outcome="needs_inspection",
+            published=True,
+            reason="restored store is in place, but releasing the deploy lock failed: " + str(exc),
         )
-        return store_restore.restore(
-            store,
-            Path(source),
-            hub_git_sha=active["git_sha"],
-            post_check=claude_store.release_post_check(Path(active["root"])),
-            now=time.time(),
-        )
+    return published
 
 
 def claude_restore_main(

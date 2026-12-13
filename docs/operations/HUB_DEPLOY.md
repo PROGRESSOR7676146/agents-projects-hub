@@ -431,9 +431,10 @@ renames it into place. Exit 0 prints `restored` with the capture ID, the
 current selection, the rollback disposition, the boundary and
 `abandoned_staging`; exit 3 `refused` changed nothing; exit 2
 `needs_inspection` with `published: true` means the store is in place but its
-parent directory could not be synced: check the disk before anything else. A
-directory named in `abandoned_staging` (`.<store name>.restore-<random>` beside
-the store) was left by an interrupted restore; remove it after a look. `DIR` is
+parent directory or release the lock: check the disk before anything else.
+`abandoned_staging` names directories beside the store whose names start with
+`.<store name>.restore-`; an interrupted restore leaves such a directory, but
+the name alone does not prove it. Identify one before removing it. `DIR` is
 never changed; the archive owner removes it.
 
 After a restore, `claude-rollback` reaches the restored rollback target at
@@ -448,15 +449,19 @@ promotions extend the history again. `claude-status` reports `boundary` and
 the active CLI every deploy of that release refuses. Lifting it is the owner's
 decision for the exact release and digest. On that decision the agent:
 
-1. runs `claude-status` and `status` and confirms no unfinished window, hold or
-   switch;
-2. creates a private evidence directory outside the store, on its filesystem
-   (`mkdir -m 0700`);
-3. under the deploy lock, moves without overwriting first that pair's gate
-   evidence `pairs/<release>-<digest>.json`, if present, then the damaged
-   `quarantine/<release>-<digest>.json` into it, for example
-   `flock -n <ops_dir>/deploy.lock mv -n <store>/pairs/<name> <store>/quarantine/<name> <evidence>/`;
-4. runs `claude-status` again: the record is gone, and the next deploy gates
+1. creates a new private evidence directory outside the store, on its
+   filesystem, with two subdirectories `pairs` and `quarantine`
+   (`mkdir -m 0700`): both records have the same file name;
+2. takes the deploy lock once for the whole repair, for example with
+   `flock -n <ops_dir>/deploy.lock` around the next steps, and under it
+   confirms with `claude-status` and `status` that there is no unfinished
+   window, hold or switch and that the record is still listed;
+3. moves, without overwriting, that pair's gate evidence
+   `pairs/<release>-<digest>.json` into `<evidence>/pairs/` if it exists, and
+   checks that it is gone from the store; if that fails, stops;
+4. only then moves the damaged `quarantine/<release>-<digest>.json` into
+   `<evidence>/quarantine/` the same way;
+5. runs `claude-status` again: the record is gone, and the next deploy gates
    the pair again because no evidence is left for it.
 
 Nothing is deleted, and a capture taken earlier still holds the record.

@@ -444,7 +444,7 @@ class RestoreTests(RestoreFixture):
             self.rewrite(source, change)
             self.assert_refused(source, pattern)
         (source / "capture.json").write_bytes(b"{")
-        self.assert_refused(source, "not JSON")
+        self.assert_refused(source, "not valid JSON")
 
     def test_record_claims_are_checked_against_the_slice(self) -> None:
         x, y, z = self.chain()
@@ -669,3 +669,186 @@ class RestoreCommandTests(RestoreFixture):
             with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
                 with patch("sys.stderr", io.StringIO()):
                     hub_deploy.main(argv, runner=_no_run)
+
+
+class HardeningTests(RestoreFixture):
+    """Fail-closed cases from the independent review of the restore change."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.target = self.base / "restored"
+
+    def test_fifo_record_refuses_without_blocking(self) -> None:
+        source = self.base / "fifo-capture"
+        (source / "store").mkdir(parents=True, mode=0o700)
+        source.chmod(0o700)
+        os.mkfifo(source / "capture.json", 0o600)
+        with self.assertRaisesRegex(store_mod.StoreRefused, "invalid capture record"):
+            self.restore(source, self.target)
+
+    def test_unreadable_directory_refuses_restore_and_capture(self) -> None:
+        self.promoted()
+        source = self.capture_of(self.store)
+        extra = source / "store" / "quarantine" / "hidden.json"
+        extra.write_text("{}")
+        extra.chmod(0o600)
+        real = os.scandir
+
+        def scandir(path: Any = ".") -> Any:
+            if str(path).endswith("/quarantine"):
+                raise PermissionError(13, "denied", str(path))
+            return real(path)
+
+        frozen = self.phase_one()  # the live store stays readable
+        with patch.object(os, "scandir", side_effect=scandir):
+            with self.assertRaises(PermissionError):
+                self.restore(source, self.target)
+            with self.assertRaises(PermissionError):
+                store_mod.complete_capture(self.into, frozen, hold_ms=1)
+
+    def test_every_suffix_is_checked_and_exhaustion_refuses(self) -> None:
+        active, _ = self.promoted()
+        base = store_mod._stamp(self.now + 10) + "-" + active["sha256"][:12]
+        banned = sorted([base] + [base + "-" + str(i) for i in range(1, 1000)])
+        store_mod._write_json(
+            self.store / "boundary.json", dict(store_mod.EMPTY_BOUNDARY, unproven=banned)
+        )
+        with self.assertRaisesRegex(store_mod.StoreRefused, "no free selection ID"):
+            store_mod.write_selection(
+                self.store, active, previous=None, reason="test", hub_git_sha=HUB, now=self.now + 10
+            )
+
+    def test_boundary_needs_exact_types_and_unique_members(self) -> None:
+        with self.assertRaisesRegex(store_mod.StoreRefused, "invalid restore boundary"):
+            store_mod.check_boundary({"schema": True, "captures": [], "unproven": []})
+        _, seeded = self.promoted()
+        (self.store / "boundary.json").unlink()
+        (self.store / "boundary.json").write_text(
+            '{"schema": 1, "captures": [], "unproven": ["%s"], "unproven": []}' % seeded["id"]
+        )
+        (self.store / "boundary.json").chmod(0o600)
+        with self.assertRaisesRegex(store_mod.StoreRefused, "restore boundary"):
+            self.rollback()
+        status = store_mod.status(self.store, hub_git_sha=HUB, now=self.now)
+        self.assertEqual(status["boundary"], "damaged")
+        (self.store / "boundary.json").unlink()
+        (self.store / "boundary.json").write_text("[" * 100_000 + "]" * 100_000)
+        status = store_mod.status(self.store, hub_git_sha=HUB, now=self.now)
+        self.assertEqual(status["boundary"], "damaged")
+
+    def test_invalid_pair_evidence_refuses_the_capture(self) -> None:
+        active, _ = self.promoted()
+        store_mod._write_json(self.store / "pairs" / (HUB + "-" + active["sha256"] + ".json"), {})
+        with self.assertRaisesRegex(store_mod.StoreRefused, "invalid pair evidence"):
+            self.capture_of(self.store)
+
+    def rewrite_selection(self, identifier: str, **changes: Any) -> None:
+        directory = self.store / "selections" / identifier
+        directory.chmod(0o700)
+        record = json.loads((directory / "selection.json").read_text())
+        (directory / "selection.json").unlink()
+        (directory / "selection.json").write_text(json.dumps(dict(record, **changes)))
+        (directory / "selection.json").chmod(0o444)
+        directory.chmod(0o555)
+
+    def test_selection_and_receipt_times_are_integers(self) -> None:
+        active, _ = self.promoted()
+        self.rewrite_selection(active["id"], selected_at=None)
+        with self.assertRaisesRegex(store_mod.StoreRefused, "invalid selection record"):
+            self.capture_of(self.store)
+        self.rewrite_selection(active["id"], selected_at=1)
+        receipt = self.store / "candidates" / (active["sha256"] + ".json")
+        record = json.loads(receipt.read_text())
+        del record["admitted_at"]
+        store_mod._write_json(receipt, record)
+        with self.assertRaisesRegex(store_mod.StoreRefused, "admission receipt"):
+            self.capture_of(self.store)
+
+    def test_a_selection_naming_itself_refuses_the_capture(self) -> None:
+        active, _ = self.promoted()
+        self.rewrite_selection(active["id"], previous=active["id"])
+        with self.assertRaisesRegex(store_mod.StoreRefused, "names itself"):
+            self.capture_of(self.store)
+
+    def test_capture_applies_the_restore_mode_policy(self) -> None:
+        self.promoted()
+        record = self.store / "quarantine" / (OTHER_HUB + "-" + "e" * 64 + ".json")
+        store_mod._write_json(record, {"failure": "x"})
+        for path, mode in (
+            (record, 0o664),
+            (self.store / "quarantine", 0o2700),
+            (self.store / "quarantine", 0o500),
+        ):
+            original = path.stat().st_mode & 0o7777
+            path.chmod(mode)
+            with self.assertRaisesRegex(store_mod.StoreRefused, "unsafe mode"):
+                self.capture_of(self.store)
+            path.chmod(original)
+        self.capture_of(self.store)
+
+    def test_store_path_aliasing_the_capture_is_refused_by_identity(self) -> None:
+        self.promoted()
+        source = self.capture_of(self.store)
+        with self.assertRaisesRegex(store_mod.StoreRefused, "overlap"):
+            restore_mod.check_disjoint(source, source / "store" / "quarantine" / "x")
+        restore_mod.check_disjoint(source, self.target)
+
+    def test_cleanup_never_removes_a_replaced_staging_directory(self) -> None:
+        self.promoted()
+        source = self.capture_of(self.store)
+        moved = self.base / "moved"
+
+        def build(staging: Path, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            os.rename(staging, moved)
+            staging.mkdir(mode=0o700)
+            (staging / "keep").write_text("not Hub's")
+            raise store_mod.StoreRefused("interrupted")
+
+        with patch.object(restore_mod, "_build", side_effect=build):
+            with self.assertRaisesRegex(store_mod.StoreRefused, "interrupted"):
+                self.restore(source, self.target)
+        replacement = [p for p in self.base.iterdir() if p.name.startswith(".restored.restore-")]
+        self.assertEqual(len(replacement), 1)
+        self.assertTrue((replacement[0] / "keep").exists())
+        self.assertFalse(os.path.lexists(self.target))
+
+    def test_only_directories_other_than_the_source_count_as_abandoned(self) -> None:
+        self.promoted()
+        source = self.base / ".restored.restore-capture"
+        source.mkdir(mode=0o700)
+        frozen = store_mod.capture_slice(
+            self.store, source, hub_git_sha=HUB, now=self.now, deadline=time.monotonic() + 10
+        )
+        store_mod.complete_capture(source, frozen, hold_ms=1)
+        (self.base / ".restored.restore-file").write_text("x")
+        result = self.restore(source, self.target)
+        self.assertEqual(result["abandoned_staging"], [])
+
+    def test_lock_release_after_publication_is_not_a_refusal(self) -> None:
+        from contextlib import contextmanager
+
+        self.promoted()
+        source = self.capture_of(self.store)
+        installation = {
+            "claude_store": str(self.target),
+            "ops_dir": str(self.ops),
+            "claude_window": "02:00-05:30",
+        }
+        active = {
+            "root": "/home/example/release",
+            "git_sha": HUB,
+            "claude_executable": str(store_mod.stable_path(self.target)),
+        }
+
+        @contextmanager
+        def lock(*args: Any, **kwargs: Any) -> Any:
+            yield
+            raise OSError("close failed")
+
+        with (
+            patch.object(hub_deploy, "_lock", lock),
+            patch.object(store_mod, "release_post_check", return_value=self.post_check),
+        ):
+            result = hub_deploy.claude_restore(installation, source, discover=lambda: active)
+        self.assertEqual((result["outcome"], result["published"]), ("needs_inspection", True))
+        self.assertTrue(store_mod.current(self.target))

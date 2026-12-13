@@ -113,10 +113,25 @@ def _write_json(path: Path, value: object) -> None:
     _fsync_dir(path.parent)
 
 
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("duplicate JSON member")  # a reader could keep either one
+    return value
+
+
+def strict_json(data: str | bytes) -> Any:
+    """Records are read one way: no duplicate members, no unbounded nesting."""
+    try:
+        return json.loads(data, object_pairs_hook=_unique)
+    except RecursionError:
+        raise ValueError("JSON nests too deeply") from None
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     info = path.lstat()
     need(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid(), "unsafe store record")
-    value = json.loads(path.read_text(encoding="utf-8"))
+    value = strict_json(path.read_text(encoding="utf-8"))
     need(isinstance(value, dict), "invalid store record")
     return value
 
@@ -381,7 +396,8 @@ def selection(store: Path, identifier: str) -> dict[str, Any]:
         and _HEX.fullmatch(digest)
         and isinstance(record.get("version"), str)
         and _VERSION.fullmatch(record["version"])
-        and (record.get("previous") is None or _SELECTION.fullmatch(str(record["previous"]))),
+        and (record.get("previous") is None or _SELECTION.fullmatch(str(record["previous"])))
+        and type(record.get("selected_at")) is int,
         "invalid selection record",
     )
     link = directory / "claude"
@@ -421,6 +437,7 @@ def check_boundary(value: object) -> dict[str, Any]:
     need(
         isinstance(value, dict)
         and set(value) == {"schema", "captures", "unproven"}
+        and type(value["schema"]) is int
         and value["schema"] == 1,
         "invalid restore boundary",
     )
@@ -481,11 +498,11 @@ def write_selection(
     # must not come to mean another selection.
     banned = set(boundary(store)["unproven"])
     base = _stamp(now) + "-" + digest[:12]
-    identifier = base
-    for index in range(1, 1000):
+    for identifier in (base, *(base + "-" + str(index) for index in range(1, 1000))):
         if identifier not in banned and not (store / "selections" / identifier).exists():
             break
-        identifier = base + "-" + str(index)
+    else:
+        raise StoreRefused("no free selection ID")
     directory = store / "selections" / identifier
     staging = store / "selections" / ("." + identifier)
     if staging.exists():
@@ -1386,6 +1403,7 @@ def capture_slice(
     def directory(relative: str) -> None:
         step()
         mode = stat.S_IMODE((store / relative).lstat().st_mode)
+        check_mode(relative, "dir", mode)
         (root / relative).mkdir(mode=0o700)
         entries[relative] = {"type": "dir", "mode": mode}
         modes.append((relative, mode))
@@ -1400,6 +1418,7 @@ def capture_slice(
             stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid(),
             "unsafe store record: " + relative,
         )
+        check_mode(relative, "file", stat.S_IMODE(info.st_mode))
         os.link(store / relative, root / relative, follow_symlinks=False)
         entries[relative] = {"type": "file", "mode": stat.S_IMODE(info.st_mode)}
 
@@ -1448,12 +1467,33 @@ def _check_admission(root: Path, record: dict[str, Any]) -> None:
     need(
         receipt.get("sha256") == record["sha256"]
         and receipt.get("version") == record["version"]
-        and receipt.get("size") == size,
+        and receipt.get("size") == size
+        and type(receipt.get("admitted_at")) is int,
         "captured admission receipt does not match its selection",
     )
 
 
 SLICE_TOP = frozenset({"store.json", BOUNDARY, "current", *_DIRS} - {"results"})
+
+
+def check_mode(relative: str, kind: str, mode: int) -> None:
+    """One mode policy for capture and restore, so a capture restores (ADR 0130).
+
+    Nothing group- or other-writable or special; the owner can read every entry
+    and write the store's own directories; objects stay ``0555``.
+    """
+    parts = relative.split("/")
+    ok = mode & ~0o777 == 0 and mode & 0o022 == 0 and mode & 0o400
+    if kind == "dir":
+        ok = ok and mode & 0o100 and (len(parts) > 1 or mode & 0o700 == 0o700)
+    if parts[0] == "objects" and len(parts) > 1:
+        ok = ok and mode == 0o555
+    need(bool(ok), "unsafe mode: " + relative)
+
+
+def walk_error(error: OSError) -> None:
+    """``os.walk`` skips unreadable directories unless told otherwise."""
+    raise error
 
 
 def check_slice(root: Path, record: dict[str, Any]) -> None:
@@ -1464,7 +1504,10 @@ def check_slice(root: Path, record: dict[str, Any]) -> None:
     """
     mismatch = "capture slice does not match its record"
     need(set(os.listdir(root)) == SLICE_TOP, mismatch)
-    need(_read_json(root / "store.json") == MARKER, "slice is not a Claude CLI store")
+    need(
+        _canonical(_read_json(root / "store.json")) == _canonical(MARKER),
+        "slice is not a Claude CLI store",
+    )
     rollback = record["rollback"]
     active = selection(root, record["current"]["id"])
     previous = active.get("previous")
@@ -1474,6 +1517,8 @@ def check_slice(root: Path, record: dict[str, Any]) -> None:
         and previous == rollback["previous"],
         mismatch,
     )
+    # A selection naming itself would be its own target and never be listed.
+    need(previous != active["id"], "current selection names itself as previous")
     inherited = check_boundary(_read_json(root / BOUNDARY))
     chosen = [active]
     disposition = rollback["disposition"]
@@ -1502,16 +1547,16 @@ def check_slice(root: Path, record: dict[str, Any]) -> None:
             mismatch,
         )
     digests = {item["sha256"] for item in chosen}
+    pairs = [name.removesuffix(".json").partition("-") for name in os.listdir(root / "pairs")]
     need(
         set(os.listdir(root / "selections")) == {item["id"] for item in chosen}
         and set(os.listdir(root / "objects")) == digests
         and set(os.listdir(root / "candidates")) == {d + ".json" for d in digests}
-        and all(
-            name.removesuffix(".json").rpartition("-")[2] in digests
-            for name in os.listdir(root / "pairs")
-        ),
+        and all(digest in digests for _, _, digest in pairs),
         "slice holds records outside the capture",
     )
+    for release, _, digest in pairs:  # read as deploys read them, or refuse now
+        pair(root, release, digest)
     for item in chosen:
         safe_object(root, item["sha256"])
         _check_admission(root, item)
@@ -1527,7 +1572,8 @@ def complete_capture(into: Path, frozen: dict[str, Any], *, hold_ms: int) -> dic
     expected: dict[str, dict[str, Any]] = frozen["entries"]
     found: dict[str, Path] = {}
     directories = [root]
-    for parent, subdirectories, names in os.walk(root):  # links are listed, never followed
+    # Links are listed, never followed; an unreadable directory refuses.
+    for parent, subdirectories, names in os.walk(root, onerror=walk_error):
         for name in subdirectories + names:
             path = Path(parent) / name
             found[str(path.relative_to(root))] = path

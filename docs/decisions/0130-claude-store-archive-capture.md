@@ -210,9 +210,10 @@ A rollback refuses a listed `previous` before any lookup or gate, whichever
 selection names it; this survives rollback, which writes a new selection
 copying the target's `previous`. Local promotions after a restore stay
 eligible, and a rollback to the restored current selection is allowed.
-Selection writing skips listed IDs, suffixes included, so a `previous` never
-comes to mean another selection. The boundary binds IDs, not digests: it denies
-an identity, and an unproven predecessor's digest may be unknown.
+Selection writing skips listed IDs, suffixes included, and refuses when none is
+free, so a `previous` never comes to mean another selection. The boundary binds
+IDs, not digests: it denies an identity, and an unproven predecessor's digest
+may be unknown.
 
 `claude-status` reports `boundary` and `rollback` with `previous` and a state:
 `none`, `boundary`, `missing` (pruned), `present` (a selection exists, not a
@@ -238,11 +239,19 @@ the store path), the record (at most 16 MiB, exactly the schema 1 fields, this
 kind, marker and these rules, a valid boundary and the inventory digest), the
 inventory (sorted and unique; only the store's own layout of fixed names,
 digests, selection IDs and record files; parents listed; links only
-`current -> selections/<id>` and `../../objects/<sha256>/claude`; modes
-without group or other write or special bits; objects and their directories
-`0555` and named by their content digest) and the tree, which must hold exactly
-the inventory with its types, modes, sizes and link texts, read without
-following links.
+`current -> selections/<id>` and `../../objects/<sha256>/claude`; objects named
+by their content digest; the mode policy below) and the tree, which must hold
+exactly the inventory with its types, modes, sizes and link texts, read without
+following links; an unreadable directory refuses. `DIR` must not be the store
+path's parent or one of its ancestors by filesystem identity, which also
+catches a bind mount.
+
+Capture and restore share one mode policy, so a capture always restores: no
+group or other write and no special bits; the owner can read every entry and
+search every directory, and can write the five store directories; objects and
+their directories are `0555`. A capture refuses an entry that breaks it. Both
+also share the record reader: JSON with a repeated member or excessive nesting
+is invalid, and schema and rule versions compare with their exact types.
 
 Hub then builds the store in a new private sibling `.<name>.restore-<random>`:
 it opens every source file through its directory chain without following links,
@@ -250,16 +259,21 @@ copies it and hashes the copy, so a source that changes after checking cannot
 enter; it recreates the links and applies the modes. The store's own rules then
 check the copy: the semantic slice check that capture phase 2 also runs (only
 the captured selections, objects, receipts and pair records; records matching
-the capture; a captured target obeying rollback's static rules and not naming
-the current selection as its `previous`; the boundary merge), the current
+the capture; integer selection and admission times; pair records readable as
+deploys read them; a current selection not naming itself; a captured target
+obeying rollback's static rules and not naming the current selection as its
+`previous`; the boundary merge), the current
 link resolving to its object, and the active release's model-free post-check of
 the staged `current/claude`. Hub writes the merged `boundary.json`, an empty
 `results/` with the run receipt, syncs everything and renames the sibling onto
 the store path: the commit point. A failure before it removes only that
 sibling and changes nothing else; `DIR` is never modified. After it, a failure
 to sync the parent reports `needs_inspection` with `published: true`, never
-`refused`. A sibling left by an interrupted restore is named in
-`abandoned_staging`, never removed automatically. Exit 0 `restored`,
+`refused`; so does a failure to release the lock afterwards. The sibling's
+identity is checked before the rename and before cleanup, so a replaced
+directory is never published or removed. Other directories with the sibling
+prefix, except `DIR`, are named in `abandoned_staging` as possibly left by an
+interrupted restore, never removed automatically. Exit 0 `restored`,
 2 `needs_inspection`, 3 `refused`.
 
 A test chain shows that the proof limit never widens: after a restore,
