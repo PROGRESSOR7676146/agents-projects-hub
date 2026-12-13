@@ -18,6 +18,7 @@ from hermes_codex_router.agent_mail import (
     MAX_LETTER_BYTES,
     MailRoute,
     extract_letter,
+    letter_above_choices,
     letter_address,
     letter_caption,
     parse_process_callback,
@@ -55,6 +56,26 @@ class GrammarTests(unittest.TestCase):
         self.assertEqual(extracted.directive.address, "backup-1a2b3c4d5e")
         self.assertEqual(extracted.directive.file_name, "TASK.md")
         self.assertFalse(extracted.malformed)
+
+    def test_indented_letter_line_is_never_a_request(self) -> None:
+        # An indented fence inside a list item escapes the fence check.
+        text = "- Example:\n    ```text\n    [[letter: backup-1a2b3c4d5e | TASK.md]]"
+        extracted = extract_letter(text)
+        self.assertIsNone(extracted.directive)
+        self.assertTrue(extracted.malformed)
+
+    def test_misplaced_letter_line_is_detected_only_as_a_whole_line(self) -> None:
+        line = "[[letter: backup-1a2b3c4d5e | TASK.md]]"
+        for text, expected in (
+            (f"Answer.\n{line}\n[[choices: A | B]]", True),
+            (f"Answer.\n{line}\n\n[[choices: A]]", True),
+            (f"Answer.\n{line} is an example.\n[[choices: A | B]]", False),
+            (f"- Example:\n    ```\n    {line}\n    [[choices: A | B]]", False),
+            (f"Example:\n```\n{line}\n[[choices: A | B]]", False),
+            (f"Answer.\n{line}\nMore text.", False),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(letter_above_choices(text), expected)
 
     def test_example_inside_open_fence_is_content(self) -> None:
         text = "Example:\n```\n[[letter: backup-1a2b3c4d5e | TASK.md]]"

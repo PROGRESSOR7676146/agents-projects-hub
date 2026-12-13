@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from .reply_choices import _open_fence, extract_reply_choices
+from .reply_choices import _open_fence
 
 MAX_LETTER_BYTES = 64 * 1024
 LETTER_SUFFIXES = (".md", ".txt")
@@ -28,6 +28,7 @@ ALIAS_PATTERN = re.compile(r"^[a-z][a-z0-9-]{0,15}$")
 
 _DIRECTIVE = re.compile(r"^\[\[\s*letter\s*:(?P<body>[^\[\]\n]*)\]\]$", re.IGNORECASE)
 _DIRECTIVE_START = re.compile(r"^\[\[\s*letter\s*:", re.IGNORECASE)
+_CHOICES_START = re.compile(r"^\[\[\s*choices\s*:", re.IGNORECASE)
 _ADDRESS = re.compile(r"^(?P<alias>[a-z][a-z0-9-]{0,15})-(?P<suffix>[0-9a-f]{10})$")
 _CALLBACK = re.compile(r"^ml:(?P<letter>[0-9a-f]{32})$")
 _PREVIEW_CHARACTERS = 500
@@ -92,6 +93,10 @@ def extract_letter(text: str) -> ExtractedLetter:
     preceding = lines[:-1]
     if _open_fence(preceding):
         return ExtractedLetter(text)  # An example inside an unclosed code fence.
+    if lines[-1] != last:
+        # Only a top-level line is a request: an indented one may sit in a
+        # nested fence that the fence check above does not see.
+        return ExtractedLetter(text, malformed=True)
     match = _DIRECTIVE.match(last)
     parts = match.group("body").split("|") if match is not None else []
     if len(parts) != 2:
@@ -105,9 +110,13 @@ def extract_letter(text: str) -> ExtractedLetter:
 
 
 def letter_above_choices(text: str) -> bool:
-    """A letter line placed above a trailing choices line: the letter must be last."""
-    body, labels = extract_reply_choices(text)
-    return bool(labels) and _DIRECTIVE_START.match(body.rsplit("\n", 1)[-1].strip()) is not None
+    """A whole top-level letter line above a trailing choices line: the letter must be last."""
+    lines = text.rstrip().split("\n")
+    if _CHOICES_START.match(lines.pop().strip()) is None:
+        return False
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return bool(lines) and _DIRECTIVE.match(lines[-1]) is not None and not _open_fence(lines[:-1])
 
 
 def _safe_file_name(name: str) -> bool:
