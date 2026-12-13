@@ -470,7 +470,8 @@ stay as aliases for `--cli claude`.
 Automatic restoration never runs another gate: reverse compatibility was
 established before the switch, and both objects are retained. A discretionary
 rollback to an older selection first gates that pair with the active object
-as predecessor.
+as predecessor, unless the active release promoted the active object from
+that selection and the reverse legs of that run already proved it.
 
 ### Hub releases and the stores
 

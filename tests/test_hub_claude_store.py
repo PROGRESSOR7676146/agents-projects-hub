@@ -80,7 +80,7 @@ class StoreFixture(unittest.TestCase):
         return {
             "gate_version": 1,
             "passed": passed,
-            "checks": [],
+            "checks": [] if previous is None or not passed else ["resume_reverse"],
             "failure": None if passed else self.gate_failure_code,
         }
 
@@ -666,8 +666,10 @@ class BaselineTests(StoreFixture):
             [(c["version"], c["state"], c["quarantined"]) for c in listed][:1],
             [("2.1.330", "eligible", False)],
         )
-        # From the new predecessor the newest build gets its own verdict.
-        later = self.promote(now=self.now + 3600)
+        # Storage keeps it past its fresh period for the new predecessor ...
+        store_mod.prune(self.store, now=self.now + 2 * DAY)
+        # ... which gives the newest build its own verdict.
+        later = self.promote(now=self.now + 2 * DAY)
         self.assertEqual(later["outcome"], "promoted")
         self.assertEqual(later["active"]["version"], "2.1.330")
 
@@ -684,6 +686,17 @@ class BaselineTests(StoreFixture):
         target = result["active"]
         self.assertFalse(store_mod.quarantined(self.store, HUB, target["sha256"]))
         self.assertFalse(store_mod.has_pair(self.store, HUB, target["sha256"]))
+
+    def test_rollback_reuses_the_reverse_legs_of_its_promotion(self) -> None:
+        self.seed()
+        store_mod.ensure_pair(self.store, self.gate, HUB, now=self.now)
+        self.admit("2.1.330", self.now - 2 * DAY)
+        self.promote()
+        self.gate_calls.clear()
+        self.gate_failures.add("2.1.316")  # any new gate run would refuse
+        result = self.rollback(at=self.now + 60)
+        self.assertEqual(result["outcome"], "rolled_back")
+        self.assertEqual(self.gate_calls, [])
 
     def test_reverse_failure_still_blocks_a_promotion(self) -> None:
         active = self.seed()

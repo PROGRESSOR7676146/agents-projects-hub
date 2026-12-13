@@ -365,7 +365,8 @@ update tool should report a `gate_inconclusive` that repeats every night. A
 gate process that could not run or exceeded its outer limit refuses the run
 (exit 3). A first seed or a new release's gate for the active CLI refuses on
 failure without quarantine. A rollback ignores only the gate's reverse
-scenarios, which run last.
+scenarios, which run last, and runs no gate when the active release promoted
+the active CLI from the rollback target.
 
 Each run prints one JSON object with `outcome` and saves it under
 `<claude_store>/results/`. Exit codes: 0 `promoted`, `rolled_back`, `current`

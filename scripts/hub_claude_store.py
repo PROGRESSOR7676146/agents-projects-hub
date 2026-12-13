@@ -723,6 +723,19 @@ def _transition_verified(
     return record is not None and record.get("previous_sha256") == expected
 
 
+def _rollback_verified(
+    store: Path, hub_git_sha: str, target: dict[str, Any], active: dict[str, Any]
+) -> bool:
+    """This release promoted ``active`` from ``target`` with the reverse legs."""
+    record = pair(store, hub_git_sha, active["sha256"])
+    return (
+        record is not None
+        and record.get("previous_sha256") == target["sha256"]
+        and "resume_reverse" in (record.get("checks") or [])
+        and has_pair(store, hub_git_sha, target["sha256"])
+    )
+
+
 def ensure_pair(store: Path, gate: Gate, hub_git_sha: str, *, now: float) -> dict[str, Any]:
     """Require gate evidence for a Hub release and the active CLI (deploy paths)."""
     need(_pending(store) is None, "an unfinished Claude CLI switch exists")
@@ -895,8 +908,11 @@ def rollback(
         not quarantined(store, hub_git_sha, target["sha256"], after=active["sha256"]),
         "previous Claude CLI is quarantined for the active release",
     )
-    # Sessions written by the abandoned CLI must resume under the target.
-    if not _transition_verified(store, hub_git_sha, target, active):
+    # Sessions written by the abandoned CLI must resume under the target. The
+    # promotion that left the target already proved that in its reverse legs.
+    if not _rollback_verified(store, hub_git_sha, target, active) and not _transition_verified(
+        store, hub_git_sha, target, active
+    ):
         gated = run_pair_gate(store, gate, hub_git_sha, target, active, now=now, reverse=False)
         need(
             gated["passed"],
@@ -1035,9 +1051,17 @@ def prune(store: Path, *, now: float) -> list[str]:
         except (OSError, ValueError, StoreRefused):
             ancestor = None
     kept = {r["sha256"] for r in records if r["id"] in kept_ids}
-    revoked = {
-        p.name.split("-", 1)[1].removesuffix(".json") for p in (store / "quarantine").glob("*.json")
-    }
+    revoked = set()
+    for path in (store / "quarantine").glob("*.json"):
+        release, _, digest = path.name.removesuffix(".json").partition("-")
+        try:
+            # A verdict against another predecessor leaves the candidate to the active one.
+            if quarantined(
+                store, release, digest, after=None if active is None else active["sha256"]
+            ):
+                revoked.add(digest)
+        except StoreRefused:
+            revoked.add(digest)
     for record in candidates(store):
         newer = active is not None and version_key(record["version"]) > version_key(
             active["version"]
