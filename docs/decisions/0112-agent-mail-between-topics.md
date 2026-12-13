@@ -50,10 +50,14 @@ bounded to 4,000 characters and consumed per agent.
 3. **Sending.** An agent sends at most one letter per final answer: it writes
    one UTF-8 `.md` or `.txt` file of at most 64 KiB in the turn's artifact
    directory and ends the answer with the exact last line
-   `[[letter: <address> | <file name>]]` outside a code fence. Hub removes the
-   line and states in the answer that the letter is queued, not delivered. A
+   `[[letter: <address> | <file name>]]` outside a code fence and without
+   indentation. Hub removes the line and states in the answer that the letter
+   is queued, not delivered.
+   Choice buttons may accompany the letter: their `[[choices: …]]` line goes
+   directly above the letter line, which stays last (owner request,
+   2026-12-13; it replaces the earlier refusal of that combination). A
    malformed line, an unknown address, a missing or unsuitable file, or a
-   letter combined with choice buttons keeps the answer and says why the
+   letter line placed above a choices line keeps the answer and says why the
    letter was not sent. Progress text never sends a letter, and a result
    recovered after a crash keeps the line visible without sending it. The file
    is also attached to the source answer, so the owner sees what was sent.

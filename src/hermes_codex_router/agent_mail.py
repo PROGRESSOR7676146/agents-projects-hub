@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from .reply_choices import _open_fence, extract_reply_choices
+from .reply_choices import _open_fence
 
 MAX_LETTER_BYTES = 64 * 1024
 LETTER_SUFFIXES = (".md", ".txt")
@@ -28,6 +28,7 @@ ALIAS_PATTERN = re.compile(r"^[a-z][a-z0-9-]{0,15}$")
 
 _DIRECTIVE = re.compile(r"^\[\[\s*letter\s*:(?P<body>[^\[\]\n]*)\]\]$", re.IGNORECASE)
 _DIRECTIVE_START = re.compile(r"^\[\[\s*letter\s*:", re.IGNORECASE)
+_CHOICES_START = re.compile(r"^\[\[\s*choices\s*:", re.IGNORECASE)
 _ADDRESS = re.compile(r"^(?P<alias>[a-z][a-z0-9-]{0,15})-(?P<suffix>[0-9a-f]{10})$")
 _CALLBACK = re.compile(r"^ml:(?P<letter>[0-9a-f]{32})$")
 _PREVIEW_CHARACTERS = 500
@@ -92,6 +93,10 @@ def extract_letter(text: str) -> ExtractedLetter:
     preceding = lines[:-1]
     if _open_fence(preceding):
         return ExtractedLetter(text)  # An example inside an unclosed code fence.
+    if lines[-1] != last:
+        # Only a top-level line is a request: an indented one may sit in a
+        # nested fence that the fence check above does not see.
+        return ExtractedLetter(text, malformed=True)
     match = _DIRECTIVE.match(last)
     parts = match.group("body").split("|") if match is not None else []
     if len(parts) != 2:
@@ -104,8 +109,14 @@ def extract_letter(text: str) -> ExtractedLetter:
     )
 
 
-def ends_with_choices(text: str) -> bool:
-    return bool(extract_reply_choices(text)[1])
+def letter_above_choices(text: str) -> bool:
+    """A whole top-level letter line above a trailing choices line: the letter must be last."""
+    lines = text.rstrip().split("\n")
+    if _CHOICES_START.match(lines.pop().strip()) is None:
+        return False
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return bool(lines) and _DIRECTIVE.match(lines[-1]) is not None and not _open_fence(lines[:-1])
 
 
 def _safe_file_name(name: str) -> bool:
@@ -148,6 +159,8 @@ def contacts_prompt(job_id: str, contacts: tuple[tuple[MailRoute, str], ...]) ->
             "To send, write the letter as one UTF-8 .md or .txt file (at most 64 KB) in the "
             "artifact directory above, then end your final answer with this exact last line:",
             "[[letter: <address> | <file name>]]",
+            "To also offer choice buttons, put the [[choices: ...]] line directly above the "
+            "letter line; the letter line stays last. "
             "The owner sees the letter in both topics. The recipient reads it only after the "
             "owner presses «Обработать»; nothing runs automatically and no reply is required. "
             "Send a letter only when the work needs the other project; do not use one for "
@@ -263,9 +276,9 @@ __all__ = [
     "contacts_prompt",
     "decode_letter_body",
     "done_keyboard",
-    "ends_with_choices",
     "extract_letter",
     "failure_notice_html",
+    "letter_above_choices",
     "letter_address",
     "letter_caption",
     "letter_file_allowed",

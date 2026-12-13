@@ -33,10 +33,10 @@ from .agent_mail import (
     MailRoute,
     contacts_prompt,
     decode_letter_body,
-    ends_with_choices,
     extract_letter,
     failure_notice_html,
     failure_reason,
+    letter_above_choices,
     letter_address,
     letter_caption,
     letter_file_allowed,
@@ -193,12 +193,11 @@ class AgentLetterStore:
             return LetterOutcome(text, refused_notice("строка письма не распознана"))
         directive = extracted.directive
         if directive is None:
+            if letter_above_choices(text):
+                return LetterOutcome(
+                    text, refused_notice("строка письма должна быть последней, под строкой кнопок")
+                )
             return LetterOutcome(text)
-        if ends_with_choices(extracted.text):
-            return LetterOutcome(
-                extracted.text,
-                refused_notice("письмо и кнопки выбора в одном ответе не поддерживаются"),
-            )
         # The address binds the whole route: a retargeted route no longer matches.
         route = next(
             (
