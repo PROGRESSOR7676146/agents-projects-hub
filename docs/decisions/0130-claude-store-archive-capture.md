@@ -226,10 +226,26 @@ says that the target was captured, not that a rollback to it will succeed.
 Restoring data is reserved for the owner; the agent runs it on the owner's
 decision. `hub_deploy.py claude-restore --installation FILE --from DIR` takes
 the deploy lock without waiting and refuses, like other store writers, an
-unfinished window or amendment and an archive consumer hold. It requires that
-the active release runs the store and that the capture's `hub_git_sha` equals
-the active release; a cold restore restores the Hub tree of the same capture
-pair first. The store path is absent or an empty private directory; this is the
+unfinished window or amendment and an archive consumer hold. It binds the
+capture to the configured release: the release root that the managed drop-ins
+select, its Claude config and its embedded `release-info`, read from files
+without asking any unit (2026-12-14). That release must run the store, and
+its revision must equal the capture's `hub_git_sha`.
+
+Restore is cold. The archive owner first restores the Hub tree, the
+installation file, the managed drop-ins and the Hub configuration of the same
+capture pair. Hub services stay stopped, with no manual or automatic
+activation (timer, socket, dependency or login), from then until the restore
+has finished and the user manager has reloaded its configuration. This is the
+operator's precondition, not a check: a worker still running another release
+would execute the restored CLI at once, a pair that release may never have
+gated, and a check that ran only when a service manager answers would promise
+what it cannot keep in the cold case. Nothing else needs to run: no queue,
+Telegram, network or credentials; `release-info` and the post-check are
+offline and model-free. Deploy, promotion, rollback, prune and capture keep
+requiring that every managed unit runs the configured release.
+
+The store path is absent or an empty private directory; this is the
 only command whose installation may name an absent store path. Restoring to a
 path other than the captured one is allowed: links are relative.
 
@@ -263,7 +279,7 @@ the capture; integer selection and admission times; pair records readable as
 deploys read them; a current selection not naming itself; a captured target
 obeying rollback's static rules and not naming the current selection as its
 `previous`; the boundary merge), the current
-link resolving to its object, and the active release's model-free post-check of
+link resolving to its object, and the configured release's model-free post-check of
 the staged `current/claude`. Hub writes the merged `boundary.json`, an empty
 `results/` with the run receipt, syncs everything and renames the sibling onto
 the store path: the commit point. A failure before it removes only that

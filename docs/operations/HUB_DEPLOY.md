@@ -413,25 +413,39 @@ joint cold restore with the archive owner has passed.
 
 Restoring is reserved for the owner: the agent runs it only on the owner's
 decision, with `DIR` restored by the archive owner from the same capture pair
-as the Hub tree:
+as the Hub tree. It runs before Hub starts
+([ADR 0130](../decisions/0130-claude-store-archive-capture.md#restore)):
 
-```text
-python3.12 -I scripts/hub_deploy.py claude-restore --installation /home/example/private/installation.json --from /home/example/restore/capture-1
-```
+1. The archive owner restores the Hub release tree, the installation file, the
+   managed drop-ins, the Hub configuration and `DIR`. Hub units stay stopped,
+   and nothing may start them: no timer, socket, dependency or login
+   activation. A user service manager is not needed for the next step.
+2. The agent runs:
 
-The installation's store path must be absent or an empty private directory,
-and the active release must be the capture's `hub_git_sha` and run the store.
+   ```text
+   python3.12 -I scripts/hub_deploy.py claude-restore --installation /home/example/private/installation.json --from /home/example/restore/capture-1
+   ```
+
+3. Only after exit 0: `systemctl --user daemon-reload`, then start Hub as
+   usual and check `claude-status`.
+
+The installation's store path must be absent or an empty private directory.
+The command reads the configured release from the managed drop-ins, its
+Claude config and its `release-info`, never from running units; that release
+must be the capture's `hub_git_sha` and run the store. Keeping the units
+stopped is the operator's precondition, which the command cannot check.
 The command takes the deploy lock without waiting and refuses a busy lock, an
 archive consumer hold or an unfinished window. It checks `DIR` against the
 capture contract of
 [ADR 0130](../decisions/0130-claude-store-archive-capture.md#restore), copies
 it beside the store path while hashing the copy, checks the copy with the
-store's rules and the active release's post-check, writes `boundary.json` and
+store's rules and the configured release's post-check, writes `boundary.json` and
 renames it into place. Exit 0 prints `restored` with the capture ID, the
 current selection, the rollback disposition, the boundary and
 `abandoned_staging`; exit 3 `refused` changed nothing; exit 2
-`needs_inspection` with `published: true` means the store is in place but its
-parent directory or release the lock: check the disk before anything else.
+`needs_inspection` with `published: true` means the store is in place but
+syncing its parent directory or releasing the lock failed: check the disk
+before anything else.
 `abandoned_staging` names directories beside the store whose names start with
 `.<store name>.restore-`; an interrupted restore leaves such a directory, but
 the name alone does not prove it. Identify one before removing it. `DIR` is

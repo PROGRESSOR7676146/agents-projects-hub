@@ -216,7 +216,12 @@ class SliceTests(CaptureFixture):
                 active, seeded = self.promoted()
                 record: dict[str, Any] = {"scope": "predecessor", "failure": "x"}
                 if previous == "legacy":
-                    record = {"failure": "x"}
+                    record = {
+                        "failure": "x",
+                        "passed": False,
+                        "hub_git_sha": HUB,
+                        "sha256": seeded["sha256"],
+                    }
                 elif previous == "empty":
                     record = {}
                 elif previous == "misspelt":

@@ -718,9 +718,7 @@ def _quarantine_verdict(
     except (OSError, ValueError, StoreRefused):
         return None
     if "scope" not in record:
-        # ADR 0113 gate verdicts and abandoned switches always name their failure.
-        failure = record.get("failure")
-        return True if isinstance(failure, str) and failure else None
+        return True if _release_wide(record, hub_git_sha, digest) else None
     if record["scope"] != "predecessor":
         return None
     previous = record.get("previous_sha256")
@@ -729,13 +727,28 @@ def _quarantine_verdict(
     return previous == after
 
 
+def _release_wide(record: dict[str, Any], hub_git_sha: str, digest: str) -> bool:
+    """Only the two writers of unscoped records: an abandoned switch, an ADR 0113 gate."""
+    if record.get("failure") == "abandoned_by_switch":
+        return record.get("outcome") in {"success", "revert"}
+    failure = record.get("failure")
+    return (
+        record.get("passed") is False
+        and isinstance(failure, str)
+        and bool(failure)
+        and record.get("hub_git_sha") == hub_git_sha
+        and record.get("sha256") == digest
+    )
+
+
 def quarantined(store: Path, hub_git_sha: str, digest: str, *, after: str | None = None) -> bool:
     """Whether this release refuses the CLI when it would follow ``after``.
 
     A gate verdict binds only the predecessor it was measured against (ADR 0129);
-    a record without a scope that names its failure (ADR 0113) refuses for the
-    release. Any other shape is damaged: it is not evidence that the refusal is
-    absent, so it refuses, but it is no verdict for ``prune`` to delete a build on.
+    an unscoped record of an abandoned switch or a failed ADR 0113 gate refuses
+    for the release. Any other shape is damaged: it is not evidence that the
+    refusal is absent, so it refuses, but it is no verdict for ``prune`` to
+    delete a build on.
     """
     return _quarantine_verdict(store, hub_git_sha, digest, after=after) is not False
 

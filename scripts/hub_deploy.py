@@ -973,7 +973,23 @@ def discover_installation(
     *,
     manager: Any = None,
 ) -> dict[str, Any]:
-    """Inspect fixture or live managed files, with residency established by caller."""
+    """The configured release, which every managed unit must run right now."""
+    active = configured_release(installation, runner, runtime_owner)
+    root = active["root"]
+    for unit, mode in active["unit_runtime_modes"].items():
+        if mode == "process":
+            need(inspect_process(unit, root) is True, "unit inactive or not resident: " + unit)
+        else:
+            _verify_unit(unit, root, mode, manager or ServiceManager(runner))
+    return active
+
+
+def configured_release(
+    installation: dict[str, Any],
+    runner: Callable[..., Any],
+    runtime_owner: Callable[[Path], int] = lambda path: path.stat().st_uid,
+) -> dict[str, Any]:
+    """The release the managed files select, read without asking any unit (ADR 0130)."""
     root, held = _managed_dropins(installation)
     texts = list(held.values())
     root_path = Path(root)
@@ -1053,11 +1069,6 @@ def discover_installation(
             user_owned=user_owned,
         )
     modes = _unit_runtime_modes(installation, root)
-    for unit, mode in modes.items():
-        if mode == "process":
-            need(inspect_process(unit, root) is True, "unit inactive or not resident: " + unit)
-        else:
-            _verify_unit(unit, root, mode, manager or ServiceManager(runner))
     info = _json_command(runner, [str(root_path / "venv/bin/agents-projects-hub"), "release-info"])
     sha = info.get("git_sha")
     need(
@@ -3843,7 +3854,9 @@ def claude_restore(
     """Owner-reserved restore of the Claude CLI store from a capture (ADR 0130).
 
     Like every store writer it holds the deploy lock, here without waiting, and
-    refuses an archive consumer hold or an unfinished window.
+    refuses an archive consumer hold or an unfinished window. ``discover``
+    reads the configured release from files only, so the restore runs before
+    Hub starts; keeping the services stopped is the operator's precondition.
     """
     store = Path(installation["claude_store"])
     published = None
@@ -3878,22 +3891,16 @@ def claude_restore(
 def claude_restore_main(
     args: argparse.Namespace,
     runner: Callable[..., Any],
-    inspect_process: Callable[[str, str], bool] | None,
     runtime_owner: Callable[[Path], int],
-    manager: Any,
 ) -> int:
     """Exit codes: 0 restored, 2 published but needs inspection, 3 refused (nothing changed)."""
     try:
         installation = load_installation(Path(args.installation), store_may_be_absent=True)
         need(store_mode(installation), "installation does not use the Claude CLI store")
-        service = manager or ServiceManager(runner)
-        inspector = inspect_process or (lambda unit, root: inspect_unit(unit, root, runner))
         result = claude_restore(
             installation,
             Path(args.source),
-            discover=lambda: discover_installation(
-                installation, runner, inspector, runtime_owner, manager=service
-            ),
+            discover=lambda: configured_release(installation, runner, runtime_owner),
             input_path=args.installation,
         )
     except _CLAUDE_ERRORS as exc:
@@ -3964,7 +3971,7 @@ def main(
             parser.error("unsupported option for claude-restore")
         if args.candidate or args.candidate_version:
             parser.error("--candidate and --candidate-version belong to claude-promote")
-        return claude_restore_main(args, runner, inspect_process, runtime_owner, manager)
+        return claude_restore_main(args, runner, runtime_owner)
     if args.action in CLAUDE_ACTIONS:
         return claude_main(args, runner, inspect_process, runtime_owner, manager)
     try:

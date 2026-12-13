@@ -496,6 +496,10 @@ class ReviewRegressionTests(StoreFixture):
             "null failure": {"failure": None},
             "empty failure": {"failure": ""},
             "numeric failure": {"failure": 7},
+            "bare failure": {"failure": "timeout"},
+            "passed gate": {"failure": "x", "passed": True, "hub_git_sha": OTHER_HUB},
+            "other identity": {"failure": "x", "passed": False, "hub_git_sha": HUB},
+            "switch without outcome": {"failure": "abandoned_by_switch"},
         }
         for name, shape in shapes.items():
             with self.subTest(name):
@@ -523,20 +527,32 @@ class ReviewRegressionTests(StoreFixture):
                     [f"{OTHER_HUB}-{digest}.json"],
                 )
 
-    def test_release_wide_verdicts_still_delete_their_candidate(self) -> None:
-        shapes = {
-            "gate verdict": {"failure": "resume_failed", "passed": False},
-            "abandoned switch": {"failure": "abandoned_by_switch", "outcome": "revert"},
-        }
-        for name, shape in shapes.items():
+    def test_release_wide_verdicts_of_any_release_delete_their_candidate(self) -> None:
+        # Retention follows every release's valid refusal, not only the active
+        # one's; prune has no Hub revision (ADR 0129).
+        for name in ("gate verdict", "abandoned switch", "beside a damaged record"):
             with self.subTest(name):
                 self.setUp()
                 self.seed()
                 newer = self.admit("2.1.330", self.now - 5 * DAY)
-                store_mod._record(self.store, "quarantine", OTHER_HUB, newer["sha256"], shape)
+                digest = newer["sha256"]
+                shape: dict[str, Any] = {"failure": "abandoned_by_switch", "outcome": "revert"}
+                if name != "abandoned switch":
+                    shape = {
+                        "failure": "resume_failed",
+                        "passed": False,
+                        "hub_git_sha": OTHER_HUB,
+                        "sha256": digest,
+                    }
+                if name == "beside a damaged record":
+                    store_mod._record(self.store, "quarantine", HUB, digest, {})
+                store_mod._record(self.store, "quarantine", OTHER_HUB, digest, shape)
                 store_mod.prune(self.store, now=self.now)
-                self.assertFalse(store_mod.object_path(self.store, newer["sha256"]).exists())
-                self.assertEqual(store_mod.damaged_quarantine(self.store)["count"], 0)
+                self.assertFalse(store_mod.object_path(self.store, digest).exists())
+                self.assertEqual(
+                    store_mod.damaged_quarantine(self.store)["count"],
+                    1 if name == "beside a damaged record" else 0,
+                )
 
     def test_reverse_legs_need_an_exact_check_entry(self) -> None:
         self.seed()

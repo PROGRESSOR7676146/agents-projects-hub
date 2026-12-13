@@ -525,6 +525,54 @@ class StageTests(StageFixture):
         with self.assertRaises(hub_deploy.Refused):
             hub_deploy.load_installation(self.input, store_may_be_absent=True)
 
+    def test_restore_reads_the_configured_release_with_every_unit_stopped(self):
+        # A cold restore runs before Hub starts, without a user manager (ADR 0130).
+        store = self.base / "absent-store"
+        del self.install["native_claude"], self.install["native_sha256"]
+        self.install.update(claude_store=str(store), claude_window="02:00-04:00")
+        self.write_input()
+        source = self.base / "capture"
+        source.mkdir(mode=0o700)
+
+        def runner(argv, **kwargs):
+            self.assertNotIn("systemctl", list(map(str, argv)))
+            return self.runner(argv, **kwargs)
+
+        def no_unit(*args):
+            raise AssertionError("restore never inspects a unit")
+
+        def restore():
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = hub_deploy.main(
+                    ["claude-restore", "--installation", str(self.input), "--from", str(source)],
+                    runner=runner,
+                    inspect_process=no_unit,
+                    manager=SimpleNamespace(identity=no_unit, property=no_unit),
+                )
+            return code, json.loads(output.getvalue())
+
+        config = self.configs / f"claude-{self.old_sha[:7]}.json"
+        data = json.loads(config.read_text())
+        data["claude_file_permissions"] = {"profile": "host", "provider_home": str(self.base)}
+        config.write_text(json.dumps(data))
+        code, result = restore()
+        self.assertEqual(code, 3)
+        self.assertIn("does not run the Claude CLI store", result["reason"])
+        data["agents"][0]["executable"] = str(hub_deploy.claude_store.stable_path(store))
+        config.write_text(json.dumps(data))
+        found = hub_deploy.configured_release(
+            hub_deploy.load_installation(self.input, store_may_be_absent=True),
+            runner,
+            lambda root: 0,
+        )
+        self.assertEqual((found["root"], found["git_sha"]), (str(self.old), self.old_sha))
+        code, result = restore()
+        self.assertEqual(code, 3)
+        self.assertIn("capture", result["reason"])
+        self.assertFalse(os.path.lexists(store))
+        self.assertTrue(any("release-info" in call for call in self.calls))
+
     def host_config(self, extra=None):
         config = self.configs / f"claude-{self.old_sha[:7]}.json"
         data = json.loads(config.read_text())
