@@ -38,6 +38,8 @@ class StoreFixture(unittest.TestCase):
         store_mod.open_store(self.store)
         self.host = self.base / "host"
         self.host.mkdir()
+        self.ops = self.base / "ops"  # the deploy lock guards every store write (ADR 0130)
+        self.ops.mkdir(mode=0o700)
         self.now = 1_800_000_000.0
         self.gate_calls: list[tuple[str, str | None]] = []
         self.gate_failures: set[str] = set()
@@ -713,7 +715,7 @@ class BaselineTests(StoreFixture):
         (old_root / "bin").mkdir(parents=True)
         embedded = old_root / "bin/claude"
         embedded.write_bytes(binary("2.1.316"))
-        installation = {"claude_store": str(self.store)}
+        installation = {"claude_store": str(self.store), "ops_dir": str(self.ops)}
         old = {"root": str(old_root), "git_sha": "c" * 40, "claude_executable": str(embedded)}
         new = {"root": str(self.base / "new"), "git_sha": HUB}
         real_finish = store_mod._finish
@@ -772,7 +774,7 @@ class BaselineTests(StoreFixture):
         embedded = old_root / "bin/claude"
         embedded.write_bytes(binary("2.1.316"))
         digest = hashlib.sha256(embedded.read_bytes()).hexdigest()
-        installation = {"claude_store": str(self.store)}
+        installation = {"claude_store": str(self.store), "ops_dir": str(self.ops)}
         old = {"root": str(old_root), "git_sha": "c" * 40, "claude_executable": str(embedded)}
         new = {"root": str(self.base / "new"), "git_sha": HUB}
         with (
@@ -802,7 +804,7 @@ class BaselineTests(StoreFixture):
         hub_deploy._write_private(
             self.store / "quarantine" / f"{HUB}-{digest}.json", b'{"failure": "x"}'
         )
-        installation = {"claude_store": str(self.store)}
+        installation = {"claude_store": str(self.store), "ops_dir": str(self.ops)}
         old = {"root": str(old_root), "git_sha": "c" * 40, "claude_executable": str(embedded)}
         new = {"root": str(self.base / "new"), "git_sha": HUB}
         with (
@@ -878,7 +880,7 @@ class DeployIntegrationTests(StoreFixture):
         embedded = old_root / "bin/claude"
         embedded.write_bytes(binary("2.1.316"))
         embedded.chmod(0o755)
-        installation = {"claude_store": str(self.store)}
+        installation = {"claude_store": str(self.store), "ops_dir": str(self.ops)}
         old = {"root": str(old_root), "git_sha": "c" * 40, "claude_executable": str(embedded)}
         new = {"root": str(self.base / "releases/new"), "git_sha": HUB}
         with (
@@ -899,7 +901,7 @@ class DeployIntegrationTests(StoreFixture):
         self.assertEqual((record["reason"], record["version"]), ("seed", "2.1.316"))
 
     def test_seed_refuses_a_release_without_embedded_cli(self) -> None:
-        installation = {"claude_store": str(self.store)}
+        installation = {"claude_store": str(self.store), "ops_dir": str(self.ops)}
         old = {
             "root": "/home/example/old",
             "git_sha": "c" * 40,
@@ -975,7 +977,7 @@ class DeployIntegrationTests(StoreFixture):
             "old_runtime": {"root": "/home/example/old", "git_sha": "c" * 40},
             "new_runtime": {"root": "/home/example/new", "git_sha": OTHER_HUB},
         }
-        installation = {"claude_store": str(self.store)}
+        installation = {"claude_store": str(self.store), "ops_dir": str(self.ops)}
         roles = ("new_runtime", "old_runtime", "rollback_runtime")
         with patch.object(store_mod, "release_gate", return_value=self.gate):
             hub_deploy._check_store_pairs(installation, plan_dir, plan, roles)
@@ -1005,7 +1007,7 @@ class DeployIntegrationTests(StoreFixture):
             "old_runtime": {"root": "/home/example/old", "git_sha": OTHER_HUB},
         }
         self.gate_failures.add(active["version"])
-        installation = {"claude_store": str(self.store)}
+        installation = {"claude_store": str(self.store), "ops_dir": str(self.ops)}
         with patch.object(store_mod, "release_gate", return_value=self.gate):
             for before in (None, {"copy": "001-before"}):
                 target["before"] = before
@@ -1053,7 +1055,7 @@ class DeployIntegrationTests(StoreFixture):
             "old_runtime": {"root": "/home/example/old", "git_sha": OTHER_HUB},
             "rollback_runtime": {"root": "/home/example/back", "git_sha": "d" * 40},
         }
-        installation = {"claude_store": str(self.store)}
+        installation = {"claude_store": str(self.store), "ops_dir": str(self.ops)}
         with patch.object(store_mod, "ensure_pair") as check:
             hub_deploy._check_store_pairs(installation, self.base, plan, ("old_runtime",))
             self.assertEqual(check.call_args.args[2], OTHER_HUB)

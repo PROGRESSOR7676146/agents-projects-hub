@@ -6,6 +6,8 @@ Date: 2026-11-25.
 Supersedes: the update part of [ADR 0048](0048-out-of-band-update-and-incident-plane.md)
 (sections 4 and 5, for the Claude CLI used by Hub workers).
 Amends: [REQ-OPS-015](../product/PERSISTENCE_AND_RECOVERY.md).
+Amended by: [ADR 0129](0129-provider-cli-stores-and-nightly-promotion.md) and, for
+the backup, [ADR 0130](0130-claude-store-archive-capture.md).
 
 ## Context
 
@@ -182,7 +184,8 @@ their dangling receipts. Quarantine records stay.
   verifying the manifest's publisher signature. Signature verification needs a
   pinned publisher key and is deferred.
 - The host backup must capture the selection record and each object once. A
-  restored record without its object is refused before use.
+  restored record without its object is refused before use. ADR 0130 replaces
+  this with a capture under the deploy lock.
 - Hub monitor drift reporting for the selection is not part of this slice.
 
 ## Rejected alternatives

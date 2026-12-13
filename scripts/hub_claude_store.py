@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -183,6 +184,13 @@ def object_path(store: Path, digest: str) -> Path:
 
 def verify_object(store: Path, digest: str) -> Path:
     """The object must be a read-only regular file whose content has this digest."""
+    path = safe_object(store, digest)
+    need(sha256_file(path) == digest, "stored Claude CLI is corrupt")
+    return path
+
+
+def safe_object(store: Path, digest: str) -> Path:
+    """Metadata only: a read-only regular file in a read-only directory, no hashing."""
     path = object_path(store, digest)
     try:
         info = path.lstat()
@@ -198,7 +206,6 @@ def verify_object(store: Path, digest: str) -> Path:
         and stat.S_IMODE(parent.st_mode) == 0o555,
         "stored Claude CLI is unsafe",
     )
-    need(sha256_file(path) == digest, "stored Claude CLI is corrupt")
     return path
 
 
@@ -1100,6 +1107,234 @@ def save_result(store: Path, result: dict[str, Any], *, now: float) -> Path:
         index += 1
     _write_json(path, result)
     return path
+
+
+# ---------------------------------------------------------------------------
+# Archive capture (ADR 0130)
+
+CAPTURE_SCHEMA = 1
+CAPTURE_KIND = "hub-claude-store-capture"
+# A target for the work under the deploy lock; a stalled filesystem call can
+# still exceed it, so it is measured and reported, not promised.
+CAPTURE_DEADLINE = 10.0
+MAX_CAPTURE_RECORDS = 10_000
+# Quarantine scope rule 2: new verdicts bind only their predecessor (ADR 0129).
+RULES = {"store": SCHEMA, "quarantine_scope": 2}
+_SLICE = "store"
+_CAPTURE_RECORD = "capture.json"
+
+
+def _device(path: Path) -> int:
+    return path.lstat().st_dev
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def check_slice_target(store: Path, into: Path) -> None:
+    """The caller's capture directory: canonical, private, empty, beside the store."""
+    need(
+        into.is_absolute()
+        and str(into) == os.path.normpath(into)
+        and str(into.resolve()) == str(into),
+        "capture directory must be canonical",
+    )
+    info = into.lstat()
+    need(
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == os.geteuid()
+        and stat.S_IMODE(info.st_mode) == 0o700,
+        "capture directory must be owned and mode 0700",
+    )
+    need(into != store and store not in into.parents, "capture directory must be outside the store")
+    need(_device(into) == _device(store), "capture directory must be on the store's filesystem")
+    need(next(into.iterdir(), None) is None, "capture directory must be empty")
+
+
+def capture_slice(
+    store: Path, into: Path, *, hub_git_sha: str, now: float, deadline: float
+) -> dict[str, Any]:
+    """Phase 1, under the deploy lock: freeze what the capture proves and link it.
+
+    Nothing is hashed here: objects are hashed in phase 2. Regular files become
+    hard links. Hub never writes, truncates or chmods a
+    published file and replaces every record by a new inode, so the linked
+    bytes stay fixed after the lock is released. Nothing later reads the live
+    store again. The caller removes a partial slice after releasing the lock.
+    """
+
+    def step() -> None:
+        need(time.monotonic() < deadline, "capture exceeded its work deadline")
+
+    step()
+    need(_GIT.fullmatch(hub_git_sha) is not None, "invalid Hub revision")
+    check_store(store)
+    need((store / "store.json").exists(), "store is not initialized")
+    need(not os.path.lexists(store / "pending.json"), "an unfinished switch exists")
+    active = current(store)
+    need(active is not None, "Claude CLI store has no active selection")
+    assert active is not None
+    safe_object(store, active["sha256"])
+    chosen = [active]
+    rollback: dict[str, Any] = {
+        "previous": active.get("previous"),
+        "disposition": "none",
+        "target": None,
+    }
+    if active.get("previous") is not None:
+        # Retention keeps the immediate rollback target, so its absence is damage.
+        try:
+            target = selection(store, active["previous"])
+            safe_object(store, target["sha256"])
+        except (OSError, StoreRefused) as exc:
+            raise StoreRefused("rollback target is missing or invalid: " + str(exc)) from None
+        # The same refusals as rollback(), against the captured selection.
+        if target["sha256"] == active["sha256"]:
+            rollback["disposition"] = "same_cli"
+        elif quarantined(store, hub_git_sha, target["sha256"], after=active["sha256"]):
+            rollback["disposition"] = "quarantined"
+        else:
+            rollback.update(disposition="included", target=_brief(target))
+            chosen.append(target)
+    digests = sorted({record["sha256"] for record in chosen})
+    files = ["store.json"]
+    for digest in digests:
+        receipt = "candidates/" + digest + ".json"
+        need(os.path.lexists(store / receipt), "admission receipt is missing")
+        files.append(receipt)
+        files.extend(
+            "pairs/" + path.name for path in sorted((store / "pairs").glob("*-" + digest + ".json"))
+        )
+    records = sorted(path.name for path in (store / "quarantine").glob("*.json"))
+    need(len(files) + len(records) <= MAX_CAPTURE_RECORDS, "too many store records to capture")
+    files.extend("quarantine/" + name for name in records)
+
+    root = into / _SLICE
+    entries: dict[str, dict[str, Any]] = {}
+    modes: list[tuple[str, int]] = []
+
+    def directory(relative: str) -> None:
+        step()
+        mode = stat.S_IMODE((store / relative).lstat().st_mode)
+        (root / relative).mkdir(mode=0o700)
+        entries[relative] = {"type": "dir", "mode": mode}
+        modes.append((relative, mode))
+
+    def link(relative: str) -> None:
+        step()
+        info = (store / relative).lstat()
+        need(
+            stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid(),
+            "unsafe store record: " + relative,
+        )
+        os.link(store / relative, root / relative, follow_symlinks=False)
+        entries[relative] = {"type": "file", "mode": stat.S_IMODE(info.st_mode)}
+
+    def symlink(relative: str, target: str) -> None:
+        step()
+        os.symlink(target, root / relative)
+        entries[relative] = {"type": "link", "target": target}
+
+    root.mkdir(mode=0o700)
+    for name in ("candidates", "objects", "pairs", "quarantine", "selections"):
+        directory(name)
+    for name in files:
+        link(name)
+    for digest in digests:
+        directory("objects/" + digest)
+        link("objects/" + digest + "/claude")
+    for record in chosen:
+        base = "selections/" + record["id"]
+        directory(base)
+        link(base + "/selection.json")
+        symlink(base + "/claude", os.readlink(store / base / "claude"))
+    symlink("current", "selections/" + active["id"])
+    for relative, mode in reversed(modes):
+        if mode != 0o700:
+            os.chmod(root / relative, mode)
+    return {
+        "kind": CAPTURE_KIND,
+        "schema": CAPTURE_SCHEMA,
+        "capture_id": secrets.token_hex(16),
+        "captured_at": int(now),
+        "store": str(store),
+        "marker": MARKER,
+        "hub_git_sha": hub_git_sha,
+        "rules": dict(RULES),
+        "current": _brief(active),
+        "rollback": rollback,
+        # Set by a restore activation; none exists before ADR 0130's restore step.
+        "boundary": None,
+        "entries": entries,
+    }
+
+
+def complete_capture(into: Path, frozen: dict[str, Any], *, hold_ms: int) -> dict[str, Any]:
+    """Phase 2, without the lock: check and hash the slice only, then publish its record."""
+    root = into / _SLICE
+    expected: dict[str, dict[str, Any]] = frozen["entries"]
+    found: dict[str, Path] = {}
+    directories = [root]
+    for parent, subdirectories, names in os.walk(root):  # links are listed, never followed
+        for name in subdirectories + names:
+            path = Path(parent) / name
+            found[str(path.relative_to(root))] = path
+            if path.is_dir() and not path.is_symlink():
+                directories.append(path)
+    need(
+        set(found) == set(expected) and os.listdir(into) == [_SLICE],
+        "capture slice changed",
+    )
+    for path in reversed(directories):
+        _fsync_dir(path)
+    _fsync_dir(into)
+    inventory = []
+    for relative in sorted(expected):
+        entry = expected[relative]
+        path = found[relative]
+        info = path.lstat()
+        item: dict[str, Any] = {"path": relative, "type": entry["type"]}
+        if entry["type"] == "link":
+            need(
+                stat.S_ISLNK(info.st_mode) and os.readlink(path) == entry["target"],
+                "capture slice changed",
+            )
+            item["target"] = entry["target"]
+        else:
+            kind = stat.S_ISDIR if entry["type"] == "dir" else stat.S_ISREG
+            need(
+                kind(info.st_mode) and stat.S_IMODE(info.st_mode) == entry["mode"],
+                "capture slice changed",
+            )
+            item["mode"] = entry["mode"]
+        if entry["type"] == "file":
+            digest = sha256_file(path)
+            item.update(size=info.st_size, sha256=digest)
+            parts = relative.split("/")
+            if parts[0] == "objects":
+                need(digest == parts[1], "captured Claude CLI does not match its digest")
+        inventory.append(item)
+    for brief in (frozen["current"], frozen["rollback"]["target"]):
+        if brief is not None:
+            need(_brief(selection(root, brief["id"])) == brief, "capture slice changed")
+    record = {key: value for key, value in frozen.items() if key != "entries"}
+    record.update(
+        hold_ms=int(hold_ms),
+        inventory=inventory,
+        inventory_sha256=hashlib.sha256(_canonical(inventory)).hexdigest(),
+    )
+    _write_json(into / _CAPTURE_RECORD, record)  # last: its presence marks a complete slice
+    return record
+
+
+def clear_slice(into: Path) -> None:
+    """Remove what a failed capture made; linked regular files are never chmod-ed."""
+    for child in list(into.iterdir()):
+        if child.is_dir() and not child.is_symlink():
+            _remove_tree(child)
+        else:
+            child.unlink()
 
 
 def in_window(window: str, now: float) -> bool:

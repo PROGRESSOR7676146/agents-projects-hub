@@ -1230,10 +1230,19 @@ def prepare_claude_store(
     *,
     now: Callable[[], float] = time.time,
 ) -> str:
-    """Seed the store once and require gate evidence for the new release (ADR 0113)."""
+    """Seed the store once and require gate evidence for the new release (ADR 0113).
+
+    Every store write holds the deploy lock, the archive capture barrier (ADR 0130).
+    """
     root = Path(new["root"])
     gate = claude_store.release_gate(root)
     check = claude_store.release_post_check(root)
+    with _lock(installation, wait=STORE_LOCK_WAIT):
+        _unfinished(installation)
+        return _prepare_claude_store_locked(installation, old, new, gate, check, now)
+
+
+def _prepare_claude_store_locked(installation, old, new, gate, check, now) -> str:
     try:
         store = claude_store.open_store(Path(installation["claude_store"]))
         # An unfinished switch belongs to the active release; settle it with its checker.
@@ -2080,11 +2089,20 @@ def _atomic_file(path: Path, data: bytes | None, mode: int) -> None:
 
 
 @contextmanager
-def _lock(installation: dict[str, Any], *, name: str = "deploy.lock"):
+def _lock(installation: dict[str, Any], *, name: str = "deploy.lock", wait: float = 0.0):
+    """Exclusive; a busy lock raises BlockingIOError after at most ``wait`` seconds."""
     path = Path(installation["ops_dir"]) / name
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise BlockingIOError(name.removesuffix(".lock") + " lock is busy") from None
+                time.sleep(0.05)
         yield
     finally:
         os.close(fd)
@@ -2178,10 +2196,13 @@ def window_status(installation: dict[str, Any]) -> dict[str, Any] | None:
     return result
 
 
-def _unfinished(installation: dict[str, Any], input_path: str | None = None) -> None:
+def _unfinished(
+    installation: dict[str, Any], input_path: str | None = None, *, hold: bool = True
+) -> None:
     suffix = "" if input_path is None else " --installation " + shlex.quote(input_path)
     # ADR 0127: an unconfirmed archive consumer hold pauses every writer but rollback.
-    if os.path.lexists(Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / "hold.json"):
+    # An archive capture writes nothing in Hub and is what the consumer needs (ADR 0130).
+    if hold and os.path.lexists(Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / "hold.json"):
         raise Refused(
             "archive consumer hold; resolve it with scripts/hub_archive_gate.py verify" + suffix
         )
@@ -3562,6 +3583,12 @@ def _revert_amendment(
 
 
 CLAUDE_ACTIONS = ("claude-status", "claude-promote", "claude-rollback")
+# Bounded waits for the deploy lock, the store's capture barrier (ADR 0130). Other
+# deploy actions keep refusing a busy lock at once.
+CLAUDE_LOCK_WAIT = {"claude-status": 0.0, "claude-promote": 30.0, "claude-rollback": 10.0}
+STORE_LOCK_WAIT = 30.0
+CAPTURE_WAIT = 60.0
+CAPTURE_WAIT_MAX = 600.0
 
 
 def claude_action(
@@ -3640,44 +3667,153 @@ def claude_main(
         )
         service = manager or ServiceManager(runner)
         inspector = inspect_process or (lambda unit, root: inspect_unit(unit, root, runner))
-        with _lock(installation):
-            if args.action != "claude-status":
-                _unfinished(installation, args.installation)
-            active = discover_installation(
-                installation, runner, inspector, runtime_owner, manager=service
-            )
-            hub_git_sha = active["git_sha"]
-            if args.action != "claude-status":
-                store = Path(installation["claude_store"])
-            result = claude_action(
-                installation,
-                args.action,
-                active,
-                candidate=None if args.candidate is None else Path(args.candidate),
-                candidate_version=args.candidate_version,
-            )
-    except claude_store.NeedsInspection as exc:
-        result = {"component": "claude", "outcome": "needs_inspection", "reason": str(exc)}
-    except (
-        Refused,
-        claude_store.StoreRefused,
-        OSError,
-        ValueError,
-        subprocess.SubprocessError,
-    ) as exc:
-        result = {"component": "claude", "outcome": "refused", "reason": str(exc)}
-    result["hub_git_sha"] = hub_git_sha
-    if store is not None:
-        try:
-            # Only through a store that validates now; never through a refused one.
-            claude_store.check_store(store)
-            need((store / "store.json").exists(), "store is not initialized")
-            result["receipt"] = str(claude_store.save_result(store, result, now=time.time()))
-        except (OSError, Refused, claude_store.StoreRefused) as exc:
-            # The outcome above is durable; a missing receipt never changes it.
-            result["receipt_error"] = type(exc).__name__
+        with _lock(installation, wait=CLAUDE_LOCK_WAIT[args.action]):
+            try:
+                if args.action != "claude-status":
+                    _unfinished(installation, args.installation)
+                active = discover_installation(
+                    installation, runner, inspector, runtime_owner, manager=service
+                )
+                hub_git_sha = active["git_sha"]
+                if args.action != "claude-status":
+                    store = Path(installation["claude_store"])
+                result = claude_action(
+                    installation,
+                    args.action,
+                    active,
+                    candidate=None if args.candidate is None else Path(args.candidate),
+                    candidate_version=args.candidate_version,
+                )
+            except _CLAUDE_ERRORS as exc:
+                result = _claude_failure(exc)
+            result["hub_git_sha"] = hub_git_sha
+            if store is not None:
+                # The receipt is a store write too, so it stays under the barrier.
+                _save_receipt(store, result)
+    except _CLAUDE_ERRORS as exc:
+        result = _claude_failure(exc)
+        result["hub_git_sha"] = hub_git_sha
     print(json.dumps(result, sort_keys=True))
     return claude_store.EXIT[result["outcome"]]
+
+
+_CLAUDE_ERRORS = (
+    claude_store.NeedsInspection,
+    Refused,
+    claude_store.StoreRefused,
+    OSError,
+    ValueError,
+    subprocess.SubprocessError,
+)
+
+
+def _claude_failure(exc: BaseException) -> dict[str, Any]:
+    outcome = "needs_inspection" if isinstance(exc, claude_store.NeedsInspection) else "refused"
+    return {"component": "claude", "outcome": outcome, "reason": str(exc)}
+
+
+def _save_receipt(store: Path, result: dict[str, Any]) -> None:
+    try:
+        # Only through a store that validates now; never through a refused one.
+        claude_store.check_store(store)
+        need((store / "store.json").exists(), "store is not initialized")
+        result["receipt"] = str(claude_store.save_result(store, result, now=time.time()))
+    except (OSError, Refused, claude_store.StoreRefused) as exc:
+        # The outcome above is durable; a missing receipt never changes it.
+        result["receipt_error"] = type(exc).__name__
+
+
+def _capture_wait(value: str | None) -> float:
+    if value is None:
+        return CAPTURE_WAIT
+    try:
+        wait = float(value)
+    except ValueError:
+        raise Refused("--wait must be a number of seconds") from None
+    need(0 <= wait <= CAPTURE_WAIT_MAX, "--wait must be between 0 and 600 seconds")
+    return wait
+
+
+def claude_capture(
+    installation: dict[str, Any],
+    into: Path,
+    *,
+    wait: float,
+    discover: Callable[[], dict[str, Any]],
+) -> dict[str, Any]:
+    """Archive capture of the Claude CLI store in two phases (ADR 0130).
+
+    Phase 1 holds the deploy lock, the barrier of every store write; phase 2
+    hashes and publishes the slice without it. A partial slice is removed only
+    after the lock is released.
+    """
+    store = Path(installation["claude_store"])
+    into = Path(into)
+    created = False
+    try:
+        with _lock(installation, wait=wait):
+            started = time.monotonic()
+            _unfinished(installation, hold=False)
+            active = discover()
+            need(
+                active["claude_executable"] == str(claude_store.stable_path(store)),
+                "active release does not run the Claude CLI store",
+            )
+            claude_store.check_slice_target(store, into)
+            created = True
+            frozen = claude_store.capture_slice(
+                store,
+                into,
+                hub_git_sha=active["git_sha"],
+                now=time.time(),
+                deadline=started + claude_store.CAPTURE_DEADLINE,
+            )
+            hold_ms = int((time.monotonic() - started) * 1000)
+        record = claude_store.complete_capture(into, frozen, hold_ms=hold_ms)
+    except BaseException:
+        if created:
+            claude_store.clear_slice(into)
+        raise
+    return {
+        "component": "claude",
+        "outcome": "captured",
+        "capture": str(into / "capture.json"),
+        "capture_id": record["capture_id"],
+        "inventory_sha256": record["inventory_sha256"],
+        "current": record["current"]["id"],
+        "rollback": record["rollback"]["disposition"],
+        "hold_ms": hold_ms,
+    }
+
+
+def claude_capture_main(
+    args: argparse.Namespace,
+    runner: Callable[..., Any],
+    inspect_process: Callable[[str, str], bool] | None,
+    runtime_owner: Callable[[Path], int],
+    manager: Any,
+) -> int:
+    """Exit codes for the archive owner: 0 captured, 3 refused; Hub state never changes."""
+    try:
+        installation = load_installation(Path(args.installation))
+        need(store_mode(installation), "installation does not use the Claude CLI store")
+        need(bool(args.into), "claude-capture requires --into")
+        service = manager or ServiceManager(runner)
+        inspector = inspect_process or (lambda unit, root: inspect_unit(unit, root, runner))
+        result = claude_capture(
+            installation,
+            Path(args.into),
+            wait=_capture_wait(args.wait),
+            discover=lambda: discover_installation(
+                installation, runner, inspector, runtime_owner, manager=service
+            ),
+        )
+    except _CLAUDE_ERRORS as exc:
+        result = _claude_failure(exc)
+        if result["outcome"] == "needs_inspection":  # capture changes nothing to inspect
+            result["outcome"] = "refused"
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result["outcome"] == "captured" else 3
 
 
 def main(
@@ -3702,6 +3838,7 @@ def main(
             "status",
             "reconfigure",
             *CLAUDE_ACTIONS,
+            "claude-capture",
         ),
     )
     parser.add_argument("--installation", required=True)
@@ -3716,9 +3853,20 @@ def main(
     parser.add_argument("--drop-amendments", action="store_true")
     parser.add_argument("--candidate")
     parser.add_argument("--candidate-version")
+    parser.add_argument("--into")
+    parser.add_argument("--wait")
     args = parser.parse_args(argv)
+    if args.action != "claude-capture" and (args.into is not None or args.wait is not None):
+        parser.error("--into and --wait belong to claude-capture")
     if args.nightly and (args.action != "plan" or args.rollback_release is not None):
         parser.error("--nightly requires plan without --rollback-release")
+    if args.action == "claude-capture":
+        options = (args.release, args.rollback_release, args.window, args.plan, args.config)
+        if any(options) or args.nightly or args.adopt or args.recover or args.drop_amendments:
+            parser.error("unsupported option for claude-capture")
+        if args.candidate or args.candidate_version:
+            parser.error("--candidate and --candidate-version belong to claude-promote")
+        return claude_capture_main(args, runner, inspect_process, runtime_owner, manager)
     if args.action in CLAUDE_ACTIONS:
         return claude_main(args, runner, inspect_process, runtime_owner, manager)
     try:

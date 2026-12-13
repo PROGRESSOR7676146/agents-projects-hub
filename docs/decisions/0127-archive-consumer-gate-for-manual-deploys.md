@@ -3,6 +3,8 @@
 Status: accepted, 2026-12-11 (owner decision 2026-12-11: integrate the archive
 consumer into the manual path first; never into unattended migrations).
 Source implementation is separate from installed acceptance.
+Amended by: [ADR 0130](0130-claude-store-archive-capture.md) (a hold does not stop
+an archive capture).
 
 ## Context
 
