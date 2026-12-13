@@ -174,9 +174,12 @@ its state starts through the same rule:
   starts that file as a child, and holds the lock until the child has exited.
   A running process keeps its file.
 - Interactive use goes through Hub's launcher, which applies the same rule and
-  forwards the CLI's arguments, terminal and signals. The host update tool
-  points the interactive commands of the CLIs with versioned shared state at
-  it.
+  forwards the CLI's arguments, terminal and signals. It depends only on the
+  store, the manifest and the lock, not on running Hub services, so it works
+  while Hub is down. The host update tool points every entry of a CLI with
+  versioned shared state at it, emergency entries and every route of a
+  wrapper included. While `pending.json` exists, no entry bypasses the
+  refusal.
 - A switch or rollback takes the lock exclusively without waiting; a busy lock
   means skip, which also covers an interactive session left open. It holds the
   lock through recovery, the final checks, the switch, the post-check and any
@@ -191,6 +194,20 @@ A same-UID inventory under the exclusive lock remains the backstop for
 processes started some other way: a switch of a CLI with versioned shared
 state skips while any process of the CLI runs, matched by file identity so
 that namespaced launches count.
+
+The managed Codex app-server is not a client of this lock. It never takes
+the lock and starts only through its service's start paths (ADR 0088 and the
+switch start path below). Inside a switch, that start runs under the switch's
+exclusive lock, bound to the pending record and the exact manifest digest,
+without taking the lock again; any start outside a switch refuses while
+`pending.json` exists, and the boot start resolves a pending record under the
+exclusive lock. An ordinary start of the server takes the lock exclusively
+for its checks and its start, so it cannot interleave with a switch. Before
+the server stops, the inventory exempts only the
+verified managed instance, the service unit's main process running the
+pinned entrypoint; an interactive client, a stdio fallback or any other
+process of the CLI makes the switch skip. After the stop, no server and no
+client may remain.
 
 An installation that starts a CLI through its own wrapper declares it in its
 configuration. Hub and the launcher then run the wrapper with the resolved
@@ -223,7 +240,8 @@ checks in the service, `hub_deploy`, nightly maintenance and the host tool's
 reader stay unchanged.
 
 A switch is one transaction recorded in `pending.json` with the exact old and
-new manifest identities, written durably before any unit stops:
+new manifest identities, the run id, the target revision and the worker units
+to start, written durably before any unit stops:
 
 `selection record → pending → quiesce → stop server → real-state check → manifest → start → verify → commit → workers`
 
@@ -235,8 +253,11 @@ the old and new manifest digests (see
 record is removed only after it. Recovery compares the manifest with both
 recorded identities: a switch whose amendment exists is completed, any other
 switch is restored to the old identity, and a manifest that matches neither
-refuses automatic repair. Every manifest writer, including `hub_deploy`,
-resolves pending work first.
+refuses automatic repair. Recovery records the resulting committed or
+restored phase, with the worker units from the pending record, before it
+removes that record, and never restores a switch whose amendment is
+durable. Every manifest writer, including `hub_deploy`, resolves pending work
+first.
 
 The pending record is the maintenance fence. While it exists `hub_deploy`
 refuses, and the boot start (ADR 0088) first resolves it by the same rule, so
@@ -265,8 +286,9 @@ client and no process able to lease Codex jobs. Queued work stays queued
 3. Take the lock exclusively. Preflight without changes: no Codex job in any
    state; the server-start gates (no unsettled controls, read claims or
    non-Telegram writers); scope; the server active with the pinned executable
-   and listening, every worker healthy at the active revision, and no native
-   Codex client; the command does not run inside the server's process tree.
+   and listening, every worker healthy at the active revision, and no process
+   of the CLI other than the verified managed server; the command does not run
+   inside the server's process tree.
    Otherwise skip.
 4. Write the selection and pending records. Stop the Codex worker units and
    confirm their processes are gone. Recheck the jobs: work queued after the
@@ -280,23 +302,63 @@ client and no process able to lease Codex jobs. Queued work stays queued
    and start the server through the switch start path.
 8. Post-check: listener ready; unit executable equals the new pin and digest;
    the production client's handshake, capability check and version over the
-   socket. Commit: write the window amendment durably, then remove the pending
-   record and release the lock.
-9. Start every worker unit and confirm its exact revision and socket
-   transport. Write the run receipt: promoted. A worker that fails now is an
-   ordinary worker failure on a committed switch and exits 2 without an
-   automatic rollback, because healthy workers may already run work;
-   `cli-rollback` stays available.
+   socket. Commit: write the window amendment durably, which is the commit
+   point; record the committed phase and the intended outcome in the run
+   record; then remove the pending record and release the lock.
+9. Start every recorded worker unit that is not running and confirm its exact
+   revision and socket transport. Record the service as confirmed: promoted.
+   A worker that fails now is an ordinary worker failure on a committed
+   switch: the run records inspection required and exits 2 without an
+   automatic rollback, because healthy workers may already run work; an
+   attended `cli-rollback` stays available.
 10. On any failure in steps 4 to 8, before the commit: if a candidate server
     may be running, stop its unit with a bounded wait and confirm its process
     is gone; restore the old manifest if it changed; run the start inventory
     immediately before restarting the server through the same path; verify
-    it; then remove the pending record. Only then start and verify every
-    worker, as in step 9. That exits 1, or 0 skipped when only the real-state
-    check was inconclusive. If the previous configuration cannot be verified,
-    leave the pending record and the workers stopped, do not report
-    restoration, and exit 2; the existing monitor alerts on the missing
-    listener.
+    it; record the restored phase with the worker units to start and the
+    run's intended outcome, reason and exit code; then remove the pending
+    record. Only then start and verify every worker, as in step 9.
+    That exits 1, or 0 skipped when only the real-state check was
+    inconclusive. If the previous configuration cannot be verified, leave the
+    pending record and the workers stopped, do not report restoration, and
+    exit 2; the existing monitor alerts on the missing listener.
+
+A version is confirmed at the commit, but a run is complete only when its
+service is confirmed. Every `cli-promote` and `cli-rollback` takes a
+caller-supplied `--run-id` and writes a durable run record in the store
+before its first effect, advanced at every phase: started, committed or
+restored, service confirmed, or inspection required. Its terminal entry for
+each CLI holds the outcome, the reason and the exit code, no-switch results
+included, and `cli-status --run-id` returns them, or `service_pending` for an
+unfinished return to service, so the caller never needs another mutating call
+to learn a result. When the process is lost between the commit or
+restoration and the confirmed service, the pending record or the run record
+still names the target revision, the worker units to start and the intended
+outcome, reason and exit code, which a resumption preserves.
+
+An unfinished return to service is a fence for every writer of the Hub
+revision, the manifest or the units: Hub deploys and rollbacks, the nightly
+executor and every other store action resolve it first or refuse. A later
+call with the same run id resumes only that return to service; it starts only
+the recorded worker units that are not running and confirms their revision
+and transport, never rolls back a committed version for this, and neither
+replays nor reassigns queued work, which workers lease again as usual. An
+inspection-required result keeps the fence. Only a resumption that confirms
+the service, or an explicit `cli-rollback` run as an attended resolution,
+lifts it; that rollback first tries the resumption. A call with the run id of
+a complete run returns the recorded result without new effects.
+
+Acceptance covers: an idle healthy server allows a switch; an open
+interactive client or stdio fallback makes it skip before anything stops;
+after the client closes, both the candidate's start and the restoration of
+the previous server succeed; a start outside a switch refuses while
+`pending.json` exists; and the process is lost after the commit before the
+first worker, after some workers, and after the last worker before the
+service is confirmed, on the new and on the restored server, and between the
+window amendment, the run-record update and the removal of the pending
+record. Status then
+tells an unfinished return to service from success, and resumption starts no
+worker twice and replays no job.
 
 ### Gate without a model call
 
@@ -367,9 +429,9 @@ never races a deploy, rollback or another promotion:
 
 | Action | Effect |
 | --- | --- |
-| `cli-status [--cli NAME]` | Read-only: per CLI the active and previous object, version, candidates and eligibility, pair evidence, inconclusive runs, unfinished switch |
-| `cli-promote [--cli NAME]` | Per CLI: recover an unfinished switch; in the window, admit the newest stable version if new and promote the newest eligible candidate |
-| `cli-rollback --cli NAME` | Switch one CLI back to its rollback target |
+| `cli-status [--cli NAME] [--run-id ID]` | Read-only: per CLI the active and previous object, version, candidates and eligibility, pair evidence, inconclusive runs, unfinished switch; with a run id, that run's recorded phase |
+| `cli-promote [--cli NAME] --run-id ID` | Per CLI: recover an unfinished switch; in the window, admit the newest stable version if new and promote the newest eligible candidate |
+| `cli-rollback --cli NAME --run-id ID` | Switch one CLI back to its rollback target |
 
 An eligible candidate is aged, not superseded where that rule applies, not
 quarantined, newer than the active object, and has passed the gate for the
@@ -381,10 +443,10 @@ Every action except `cli-status` first refuses while an archive consumer
 hold ([ADR 0127](0127-archive-consumer-gate-for-manual-deploys.md)) or an
 unfinished Hub window exists. `cli-promote` takes a `--deadline`: it starts a
 switch only when the remaining time covers that switch's bounded steps and a
-restoration. Its JSON
-result carries, per CLI, an `outcome` (`promoted`, `current`, `skipped`,
-`restored`, `inspection_required` or `refused`) and a `reason`, besides the
-exit code, so exit 0 never by itself means that a version changed.
+restoration. Its JSON result carries, per CLI, an `outcome` (`promoted`,
+`current`, `skipped`, `restored`, `service_pending`, `inspection_required` or
+`refused`) and a `reason`, besides the exit code, so exit 0 never by itself
+means that a version changed.
 
 Without `--cli`, `cli-promote` handles every activated store in a fixed
 order: Claude, OpenCode, Antigravity, then Codex, whose switch restarts a
