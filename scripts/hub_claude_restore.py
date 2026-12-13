@@ -300,14 +300,14 @@ def _copy(root_fd: int, entry: dict[str, Any], target: Path) -> None:
 def _abandoned(store: Path, own: Path, source: Path) -> list[str]:
     """Possibly staging left by an interrupted restore: named, never removed here."""
     prefix = "." + store.name + ".restore-"
+    source_identity = _directory_identity(source)
     return sorted(
         item.name
         for item in store.parent.iterdir()
         if item.name.startswith(prefix)
         and item.name != own.name
-        and item.is_dir()
-        and not item.is_symlink()
-        and not os.path.samefile(item, source)
+        # lstat only: a link is neither followed nor named.
+        and _directory_identity(item) not in {None, source_identity}
     )
 
 

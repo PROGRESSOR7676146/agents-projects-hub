@@ -821,6 +821,11 @@ class HardeningTests(RestoreFixture):
         )
         store_mod.complete_capture(source, frozen, hold_ms=1)
         (self.base / ".restored.restore-file").write_text("x")
+        closed = self.base / "closed"
+        (closed / "inner").mkdir(parents=True)
+        closed.chmod(0)  # a link into it raises on any follow
+        self.addCleanup(closed.chmod, 0o700)
+        os.symlink(closed / "inner", self.base / ".restored.restore-link")
         result = self.restore(source, self.target)
         self.assertEqual(result["abandoned_staging"], [])
 
