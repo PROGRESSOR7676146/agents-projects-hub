@@ -1168,7 +1168,9 @@ def prepare_stage(
         )
     prepared = _prepare_runtime(installation, candidate, candidate_dir, wheel, runner, python)
     if store_mode(installation):
-        prepared["claude_executable"] = prepare_claude_store(installation, old, prepared)
+        prepared["claude_executable"] = prepare_claude_store(
+            installation, old, prepared, active_root=lambda: _managed_dropins(installation)[0]
+        )
     prepared.update(
         {
             "state_schema_before": live,
@@ -1189,7 +1191,9 @@ def prepare_stage(
             installation, rollback_info, rollback_dir, rollback_wheel, runner, python
         )
         if store_mode(installation):
-            target["claude_executable"] = prepare_claude_store(installation, old, target)
+            target["claude_executable"] = prepare_claude_store(
+                installation, old, target, active_root=lambda: _managed_dropins(installation)[0]
+            )
         target.update(
             {
                 "old_wheel": prepared["old_wheel"],
@@ -1228,17 +1232,21 @@ def prepare_claude_store(
     old: dict[str, Any],
     new: dict[str, Any],
     *,
+    active_root: Callable[[], str],
     now: Callable[[], float] = time.time,
 ) -> str:
     """Seed the store once and require gate evidence for the new release (ADR 0113).
 
     Every store write holds the deploy lock, the archive capture barrier (ADR 0130).
+    ``old`` was discovered before the lock, so the active release is rechecked
+    under it: recovery must use the checker of the release that is active now.
     """
     root = Path(new["root"])
     gate = claude_store.release_gate(root)
     check = claude_store.release_post_check(root)
     with _lock(installation, wait=STORE_LOCK_WAIT):
         _unfinished(installation)
+        need(active_root() == old["root"], "the active release changed after discovery; plan again")
         return _prepare_claude_store_locked(installation, old, new, gate, check, now)
 
 
@@ -2100,9 +2108,11 @@ def _lock(installation: dict[str, Any], *, name: str = "deploy.lock", wait: floa
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if time.monotonic() >= deadline:
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(min(0.05, remaining))
+                if time.monotonic() >= deadline:  # no attempt after the wait has expired
                     raise BlockingIOError(name.removesuffix(".lock") + " lock is busy") from None
-                time.sleep(0.05)
         yield
     finally:
         os.close(fd)
@@ -3749,7 +3759,7 @@ def claude_capture(
     """
     store = Path(installation["claude_store"])
     into = Path(into)
-    created = False
+    identity = None
     try:
         with _lock(installation, wait=wait):
             started = time.monotonic()
@@ -3759,8 +3769,7 @@ def claude_capture(
                 active["claude_executable"] == str(claude_store.stable_path(store)),
                 "active release does not run the Claude CLI store",
             )
-            claude_store.check_slice_target(store, into)
-            created = True
+            identity = claude_store.check_slice_target(store, into)
             frozen = claude_store.capture_slice(
                 store,
                 into,
@@ -3771,8 +3780,8 @@ def claude_capture(
             hold_ms = int((time.monotonic() - started) * 1000)
         record = claude_store.complete_capture(into, frozen, hold_ms=hold_ms)
     except BaseException:
-        if created:
-            claude_store.clear_slice(into)
+        if identity is not None:
+            claude_store.clear_slice(into, identity)
         raise
     return {
         "component": "claude",

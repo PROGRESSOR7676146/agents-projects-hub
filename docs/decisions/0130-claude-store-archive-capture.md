@@ -41,12 +41,15 @@ A causal history chain is not built unless the owner asks for it separately.
 
 Every store write holds the deploy lock: store preparation in `plan` and
 `deploy`, every Claude store command including its run receipt, deploy and
-rollback windows, and later restore activation. A capture takes the same lock.
+rollback windows, and later restore activation. Store preparation rechecks
+under the lock that the release it discovered earlier is still active and
+otherwise refuses, so a recovery never runs another release's check. A capture takes the same lock.
 ADR 0129's per-store lock orders CLI starts, which only read, so a capture does
 not take it. When ADR 0129's other stores exist, one acquisition of the deploy
 lock captures every activated store.
 
-Lock waits are bounded and end with the distinct reason `deploy lock is busy`:
+Lock waits are bounded, make no attempt after the wait has expired and end
+with the distinct reason `deploy lock is busy`:
 
 | Action | Wait |
 | --- | --- |
@@ -66,7 +69,9 @@ nothing in Hub and may be what the consumer needs to clear the hold. The
 capture never changes the hold.
 
 `DIR` must be an existing, empty, canonical directory owned by the user with
-mode 0700, outside the store and on its filesystem. The caller uses it
+mode 0700, outside the store and on its filesystem, whose ancestors pass the
+store's own ancestor rule (owned by the user or root, not writable by others
+unless sticky). The caller uses it
 exclusively until the command ends. Under the lock Hub discovers the active
 release, freezes the capture and builds `DIR/store/`:
 
@@ -83,11 +88,16 @@ never followed; directory modes are copied. Results, other candidates and other
 objects are left out.
 
 The rollback target is the current selection's `previous`. It is included
-unless rollback itself would refuse it: same CLI as current (`same_cli`) or
-quarantined for the active release after the current CLI (`quarantined`).
-Without `previous` the disposition is `none`. Retention always keeps the
-immediate target, so a missing or invalid target, a missing admission receipt
-or an unsafe record refuses the capture instead of producing a smaller one.
+(`included`) unless one of rollback's static refusals applies: same CLI as
+current (`same_cli`) or quarantined for the active release after the current
+CLI (`quarantined`). A rollback may still run its gate and refuse an included
+target. Without `previous` the disposition is `none`. After successive
+rollbacks retention can remove the selection that `previous` names; rollback
+then refuses, and the capture records `missing` and proves the current
+selection only. A target that exists but is invalid, a missing admission
+receipt or an unsafe record refuses the capture instead of producing a smaller
+one; so does any lookup error other than a missing entry, the unfinished-switch
+check included.
 
 The frozen capture holds a random capture ID, the time, the store path and
 marker, the active Hub revision, the policy versions (store schema 1,
@@ -95,8 +105,9 @@ quarantine scope rule 2 of ADR 0129), the current selection, the rollback
 target with its disposition, the rollback boundary and every path with its
 type, mode and link text. Nothing after the lock reads the live store again.
 
-The work under the lock checks a 10-second monotonic deadline between steps
-and refuses at more than 10,000 records. Content hashing is never done under
+The work under the lock checks a 10-second monotonic deadline between steps,
+also while listing pair and quarantine records, and refuses as soon as the
+listed records and linked files exceed 10,000. Content hashing is never done under
 the lock. A slow or stalled filesystem call can still exceed the deadline, so
 the command reports the measured lock time (`hold_ms`), which includes the
 release discovery. In a local measurement with two 340 MB objects the work
@@ -108,11 +119,14 @@ target, not a guarantee.
 
 Hub checks that `DIR/store` holds exactly the frozen paths with the frozen
 types, modes and link texts, syncs its directories, hashes every file, checks
-that each object hashes to its name and that the current and target records
-match the frozen ones, and writes `DIR/capture.json` last. Its presence marks a
+that each object hashes to its name, that the current and target records match
+the frozen ones, including the current selection's `previous`, and that each
+admission receipt names its selection's digest and version and its object's
+size, and writes `DIR/capture.json` last. Its presence marks a
 complete slice. Exit 0 prints `captured`; any failure exits 3, `refused`, and
-Hub removes what it created in `DIR` after releasing the lock. Removal never
-changes the mode of a linked file. A directory that was refused before linking
+Hub removes what it created after releasing the lock: only `DIR/store` and
+`DIR/capture.json`, after checking that `DIR` is still the directory it
+validated. Removal never changes the mode of a linked file. A directory that was refused before linking
 is never touched.
 
 Hub never deletes a completed slice. Its hard links keep the captured objects
@@ -138,10 +152,12 @@ An independent verifier accepts a capture only when:
 - `store.json` equals the marker, `current` names the recorded current
   selection, each selection's record matches the recorded summary and its link
   names `../../objects/<sha256>/claude`, and each object hashes to its name;
-- each included digest has its admission receipt; pair and quarantine records
-  are present as listed;
+- each included digest has its admission receipt with that digest, the
+  selection's version and the object's size; pair and quarantine records are
+  present as listed;
 - the rollback target is present exactly when the disposition is `included`,
-  and it is the current selection's `previous`;
+  and it is the current selection's `previous`; with `none` the current
+  selection has no `previous`;
 - `hub_git_sha` equals the release of the independently restored Hub tree.
 
 Directory sizes, inode numbers, link counts and change times are not part of
@@ -188,6 +204,8 @@ passed.
 - `plan` and `deploy` in store mode now refuse while an archive consumer hold,
   an unfinished window or another deploy-lock holder exists, as other store
   writers already did.
+- A store whose rollback target was pruned after successive rollbacks still
+  captures, with `missing`, and proves only its current selection.
 - An outstanding slice keeps up to two Claude objects (about 0.7 GB) on disk
   until the archive owner removes it.
 - The no-in-place-modification rule becomes a tested contract: a store change

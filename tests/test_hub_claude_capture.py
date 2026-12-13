@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import hashlib
 import io
@@ -60,7 +61,7 @@ class CaptureFixture(StoreFixture):
         return active, seeded
 
     def phase_one(self, **kwargs: Any) -> dict[str, Any]:
-        store_mod.check_slice_target(self.store, self.into)
+        self.identity = store_mod.check_slice_target(self.store, self.into)
         return store_mod.capture_slice(
             self.store,
             self.into,
@@ -192,11 +193,71 @@ class SliceTests(CaptureFixture):
         self.assertNotIn("selections/" + seeded["id"], self.files())
         self.assertNotIn("objects/" + seeded["sha256"], self.files())
 
-    def test_missing_rollback_target_is_corruption_not_a_smaller_capture(self) -> None:
+    def test_invalid_rollback_target_refuses_instead_of_a_smaller_capture(self) -> None:
         active, seeded = self.promoted()
-        store_mod._remove_tree(self.store / "selections" / seeded["id"])
-        with self.assertRaisesRegex(store_mod.StoreRefused, "rollback target"):
+        record = self.store / "selections" / seeded["id"] / "selection.json"
+        os.chmod(record.parent, 0o700)
+        record.unlink()
+        with self.assertRaisesRegex(store_mod.StoreRefused, "rollback target is invalid"):
             self.phase_one()
+        self.assertEqual(os.listdir(self.into), [])
+
+    def test_target_pruned_after_successive_rollbacks_is_recorded_as_missing(self) -> None:
+        # A -> B -> C -> D -> E ten days apart; retention keeps E, D, C, B. Three
+        # rollbacks then select B again, whose previous is the pruned A.
+        seeded = self.seed()
+        at = self.now - 30 * DAY
+        for version in ("2.1.320", "2.1.330", "2.1.340", "2.1.350"):
+            at += 10 * DAY
+            self.admit(version, at - 2 * DAY)
+            self.assertEqual(self.promote(now=at)["outcome"], "promoted")
+        self.assertFalse((self.store / "objects" / seeded["sha256"]).exists())
+        for _ in range(3):
+            self.assertEqual(self.rollback(at=at + DAY)["outcome"], "rolled_back")
+        active = store_mod.current(self.store)
+        assert active is not None
+        self.assertEqual(active["previous"], seeded["id"])
+        record = self.capture()
+        self.assertEqual(
+            record["rollback"],
+            {"previous": seeded["id"], "disposition": "missing", "target": None},
+        )
+        self.assertNotIn("selections/" + seeded["id"], self.files())
+
+    def test_failed_lookup_of_the_switch_journal_is_not_absence(self) -> None:
+        self.promoted()
+        real = Path.lstat
+
+        def lstat(path: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+            if path.name == "pending.json":
+                raise OSError(errno.EIO, "I/O error")
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "lstat", lstat), self.assertRaises(OSError):
+            self.phase_one()
+        self.assertEqual(os.listdir(self.into), [])
+
+    def test_admission_receipt_must_match_its_selection(self) -> None:
+        active, _ = self.promoted()
+        receipt = self.store / "candidates" / (active["sha256"] + ".json")
+        store_mod._write_json(receipt, {"sha256": active["sha256"], "version": "9.9.9"})
+        frozen = self.phase_one()
+        with self.assertRaisesRegex(store_mod.StoreRefused, "admission receipt"):
+            store_mod.complete_capture(self.into, frozen, hold_ms=1)
+        self.assertFalse((self.into / "capture.json").exists())
+
+    def test_changed_rollback_relation_is_refused_in_phase_two(self) -> None:
+        active, seeded = self.promoted()
+        frozen = self.phase_one()
+        directory = self.into / "store" / "selections" / active["id"]
+        os.chmod(directory, 0o700)
+        record = json.loads((directory / "selection.json").read_text())
+        (directory / "selection.json").unlink()
+        (directory / "selection.json").write_text(json.dumps(dict(record, previous=None)))
+        (directory / "selection.json").chmod(0o444)
+        os.chmod(directory, 0o555)
+        with self.assertRaisesRegex(store_mod.StoreRefused, "slice changed"):
+            store_mod.complete_capture(self.into, frozen, hold_ms=1)
 
     def test_unfinished_switch_refuses_before_linking(self) -> None:
         active, seeded = self.promoted()
@@ -240,12 +301,39 @@ class SliceTests(CaptureFixture):
             with self.assertRaisesRegex(store_mod.StoreRefused, "filesystem"):
                 store_mod.check_slice_target(self.store, self.into)
         store_mod.check_slice_target(self.store, self.into)
+        shared = self.base / "shared"
+        shared.mkdir()
+        shared.chmod(0o777)  # writable by others, no sticky bit
+        exposed = shared / "capture"
+        exposed.mkdir(mode=0o700)
+        with self.assertRaisesRegex(store_mod.StoreRefused, "ancestor"):
+            store_mod.check_slice_target(self.store, exposed)
+
+    def test_cleanup_acts_only_on_the_validated_directory_and_its_own_files(self) -> None:
+        self.promoted()
+        self.phase_one()
+        (self.into / "keep").write_text("not Hub's")
+        store_mod.clear_slice(self.into, self.identity)
+        self.assertEqual(os.listdir(self.into), ["keep"])
+        # A directory swapped in under the same name is never emptied.
+        self.into.rename(self.base / "moved")
+        other = self.base / "other"
+        other.mkdir(mode=0o700)
+        (other / "store").mkdir()
+        self.into.symlink_to(other)
+        with self.assertRaisesRegex(store_mod.StoreRefused, "capture directory changed"):
+            store_mod.clear_slice(self.into, self.identity)
+        self.into.unlink()
+        self.into.mkdir(mode=0o700)
+        with self.assertRaisesRegex(store_mod.StoreRefused, "capture directory changed"):
+            store_mod.clear_slice(self.into, self.identity)
+        self.assertEqual(os.listdir(other), ["store"])
 
     def test_work_deadline_stops_linking_and_cleanup_empties_only_the_slice(self) -> None:
         self.promoted()
         with self.assertRaisesRegex(store_mod.StoreRefused, "deadline"):
             self.phase_one(budget=-1.0)
-        store_mod.clear_slice(self.into)
+        store_mod.clear_slice(self.into, self.identity)
         self.assertEqual(os.listdir(self.into), [])
         self.assertTrue(self.into.is_dir())
         # Cleanup never changes the shared inodes of the live store.
@@ -350,9 +438,9 @@ class CaptureCommandTests(CaptureFixture):
         cleaned: list[bool] = []
         real_clear = store_mod.clear_slice
 
-        def clear(into: Path) -> None:
+        def clear(into: Path, identity: tuple[int, int]) -> None:
             cleaned.append(_lock_is_free(self.ops))
-            real_clear(into)
+            real_clear(into, identity)
 
         real_symlink = os.symlink
 
@@ -383,7 +471,7 @@ class CaptureCommandTests(CaptureFixture):
         gate.mkdir(mode=0o700)
         (gate / "hold.json").write_text("{}")
         self.assertEqual(self.run_capture()["outcome"], "captured")
-        store_mod.clear_slice(self.into)
+        store_mod.clear_slice(self.into, store_mod._identity(self.into))
         window = self.ops / "window-example"
         window.mkdir(mode=0o700)
         for name, content in (
@@ -443,6 +531,9 @@ class WriterBarrierTests(CaptureFixture):
         held: list[bool] = []
         real_seed = store_mod.seed
 
+        def root() -> str:
+            return old["root"]
+
         def seed(*args: Any, **kwargs: Any) -> dict[str, Any]:
             held.append(not _lock_is_free(self.ops))
             return real_seed(*args, **kwargs)
@@ -457,16 +548,22 @@ class WriterBarrierTests(CaptureFixture):
         ):
             fcntl.flock(fd, fcntl.LOCK_EX)
             with self.assertRaisesRegex(BlockingIOError, "deploy lock is busy"):
-                hub_deploy.prepare_claude_store(self.installation(), old, new)
+                hub_deploy.prepare_claude_store(self.installation(), old, new, active_root=root)
             self.assertIsNone(store_mod.current_id(self.store))
             fcntl.flock(fd, fcntl.LOCK_UN)
             gate = self.ops / hub_deploy.ARCHIVE_GATE_DIR
             gate.mkdir(mode=0o700)
             (gate / "hold.json").write_text("{}")
             with self.assertRaisesRegex(hub_deploy.Refused, "archive consumer hold"):
-                hub_deploy.prepare_claude_store(self.installation(), old, new)
+                hub_deploy.prepare_claude_store(self.installation(), old, new, active_root=root)
             (gate / "hold.json").unlink()
-            hub_deploy.prepare_claude_store(self.installation(), old, new)
+            # A release activated after this plan's discovery: nothing is touched.
+            with self.assertRaisesRegex(hub_deploy.Refused, "plan again"):
+                hub_deploy.prepare_claude_store(
+                    self.installation(), old, new, active_root=lambda: "/home/example/other"
+                )
+            self.assertEqual(held, [])
+            hub_deploy.prepare_claude_store(self.installation(), old, new, active_root=root)
         self.assertEqual(held, [True])
 
     def test_run_receipt_is_written_under_the_lock(self) -> None:

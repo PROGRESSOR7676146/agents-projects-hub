@@ -389,17 +389,20 @@ The archive owner captures the store with:
 python3.12 -I scripts/hub_deploy.py claude-capture --installation /home/example/private/installation.json --into /home/example/.local/share/example/capture-1 [--wait 60]
 ```
 
-`--into` names `DIR`, an existing empty directory owned by the user, mode 0700, outside
-the store and on its filesystem. Under the deploy lock (waiting up to `--wait`
-seconds, default 60, at most 600) Hub refuses an unfinished switch or Hub
-window, then hard-links the current selection, its rollback target when
-rollback would accept it, their objects, admission receipts and pair records,
-and every quarantine record into `DIR/store`. An archive consumer hold does
+`--into` names `DIR`, an existing empty directory owned by the user, mode
+0700, outside the store, on its filesystem and under ancestors that others
+cannot write. Under the deploy lock (waiting up to `--wait` seconds, default
+60, at most 600) Hub refuses an unfinished switch or Hub window, then
+hard-links the current selection, its rollback target unless rollback's static
+rules refuse it, their objects, admission receipts and pair records, and every
+quarantine record into `DIR/store`. The result names the target's disposition:
+`included`, `none`, `missing` (pruned after successive rollbacks), `same_cli`
+or `quarantined`. An archive consumer hold does
 not stop it. After releasing the lock Hub hashes the slice and writes
 `DIR/capture.json` last. Exit 0 prints `captured` with the capture ID, the
 inventory digest, the rollback disposition and the measured lock time
-(`hold_ms`); exit 3 is `refused`, and Hub has removed anything it created in
-`DIR`. The archive owner uploads `DIR`, verifies a restore independently
+(`hold_ms`); exit 3 is `refused`, and Hub has removed `DIR/store` and
+`DIR/capture.json` if it created them. The archive owner uploads `DIR`, verifies a restore independently
 against the inventory, then removes `DIR`; until then the hard links keep up
 to two objects on disk. Restoring is a separate, owner-reserved step that is
 not implemented yet; do not activate the store on an installation before it

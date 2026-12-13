@@ -1132,14 +1132,43 @@ def _canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
-def check_slice_target(store: Path, into: Path) -> None:
-    """The caller's capture directory: canonical, private, empty, beside the store."""
+def _absent(path: Path) -> bool:
+    """Only a missing entry is absence; any other lookup error propagates."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _safe_ancestors(path: Path, label: str) -> None:
+    for parent in path.parents:
+        info = parent.stat()
+        need(
+            info.st_uid in {0, os.geteuid()}
+            and (not info.st_mode & 0o022 or info.st_mode & stat.S_ISVTX),
+            "unsafe " + label + " ancestor",
+        )
+
+
+def _identity(path: Path) -> tuple[int, int]:
+    info = path.lstat()
+    need(stat.S_ISDIR(info.st_mode), "capture directory changed")
+    return info.st_dev, info.st_ino
+
+
+def check_slice_target(store: Path, into: Path) -> tuple[int, int]:
+    """The caller's capture directory: canonical, private, empty, beside the store.
+
+    Returns its identity; cleanup acts only on that directory.
+    """
     need(
         into.is_absolute()
         and str(into) == os.path.normpath(into)
         and str(into.resolve()) == str(into),
         "capture directory must be canonical",
     )
+    _safe_ancestors(into, "capture directory")
     info = into.lstat()
     need(
         stat.S_ISDIR(info.st_mode)
@@ -1150,6 +1179,22 @@ def check_slice_target(store: Path, into: Path) -> None:
     need(into != store and store not in into.parents, "capture directory must be outside the store")
     need(_device(into) == _device(store), "capture directory must be on the store's filesystem")
     need(next(into.iterdir(), None) is None, "capture directory must be empty")
+    return info.st_dev, info.st_ino
+
+
+def _record_names(
+    directory: Path, suffix: str, step: Callable[[], None], budget: list[int]
+) -> list[str]:
+    """Bounded, fail-closed listing of published ``*.json`` records."""
+    names = []
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            step()
+            if entry.name.endswith(suffix) and not entry.name.startswith("."):
+                budget[0] -= 1
+                need(budget[0] >= 0, "too many store records to capture")
+                names.append(entry.name)
+    return sorted(names)
 
 
 def capture_slice(
@@ -1157,11 +1202,11 @@ def capture_slice(
 ) -> dict[str, Any]:
     """Phase 1, under the deploy lock: freeze what the capture proves and link it.
 
-    Nothing is hashed here: objects are hashed in phase 2. Regular files become
-    hard links. Hub never writes, truncates or chmods a
-    published file and replaces every record by a new inode, so the linked
-    bytes stay fixed after the lock is released. Nothing later reads the live
-    store again. The caller removes a partial slice after releasing the lock.
+    Nothing is hashed here; phase 2 hashes the slice. Regular files become
+    hard links: Hub never writes, truncates or chmods a published file and
+    replaces every record by a new inode, so the linked bytes stay fixed after
+    the lock is released. Nothing later reads the live store again. The caller
+    removes a partial slice after releasing the lock.
     """
 
     def step() -> None:
@@ -1170,26 +1215,25 @@ def capture_slice(
     step()
     need(_GIT.fullmatch(hub_git_sha) is not None, "invalid Hub revision")
     check_store(store)
-    need((store / "store.json").exists(), "store is not initialized")
-    need(not os.path.lexists(store / "pending.json"), "an unfinished switch exists")
+    need(not _absent(store / "store.json"), "store is not initialized")
+    need(_absent(store / "pending.json"), "an unfinished switch exists")
     active = current(store)
     need(active is not None, "Claude CLI store has no active selection")
     assert active is not None
     safe_object(store, active["sha256"])
     chosen = [active]
-    rollback: dict[str, Any] = {
-        "previous": active.get("previous"),
-        "disposition": "none",
-        "target": None,
-    }
-    if active.get("previous") is not None:
-        # Retention keeps the immediate rollback target, so its absence is damage.
+    previous = active.get("previous")
+    rollback: dict[str, Any] = {"previous": previous, "disposition": "none", "target": None}
+    if previous is not None and _absent(store / "selections" / previous):
+        # Retention can remove it after successive rollbacks; rollback refuses too.
+        rollback["disposition"] = "missing"
+    elif previous is not None:
         try:
-            target = selection(store, active["previous"])
+            target = selection(store, previous)
             safe_object(store, target["sha256"])
         except (OSError, StoreRefused) as exc:
-            raise StoreRefused("rollback target is missing or invalid: " + str(exc)) from None
-        # The same refusals as rollback(), against the captured selection.
+            raise StoreRefused("rollback target is invalid: " + str(exc)) from None
+        # rollback()'s static refusals; a rollback may still gate the target.
         if target["sha256"] == active["sha256"]:
             rollback["disposition"] = "same_cli"
         elif quarantined(store, hub_git_sha, target["sha256"], after=active["sha256"]):
@@ -1198,17 +1242,16 @@ def capture_slice(
             rollback.update(disposition="included", target=_brief(target))
             chosen.append(target)
     digests = sorted({record["sha256"] for record in chosen})
+    # Bounds the work under the lock: every listed record and every linked file.
+    budget = [MAX_CAPTURE_RECORDS - 1 - 2 * len(digests) - len(chosen)]
     files = ["store.json"]
+    pairs = _record_names(store / "pairs", ".json", step, budget)
     for digest in digests:
-        receipt = "candidates/" + digest + ".json"
-        need(os.path.lexists(store / receipt), "admission receipt is missing")
-        files.append(receipt)
-        files.extend(
-            "pairs/" + path.name for path in sorted((store / "pairs").glob("*-" + digest + ".json"))
-        )
-    records = sorted(path.name for path in (store / "quarantine").glob("*.json"))
-    need(len(files) + len(records) <= MAX_CAPTURE_RECORDS, "too many store records to capture")
-    files.extend("quarantine/" + name for name in records)
+        files.append("candidates/" + digest + ".json")
+        files.extend("pairs/" + name for name in pairs if name.endswith("-" + digest + ".json"))
+    files.extend(
+        "quarantine/" + name for name in _record_names(store / "quarantine", ".json", step, budget)
+    )
 
     root = into / _SLICE
     entries: dict[str, dict[str, Any]] = {}
@@ -1223,7 +1266,10 @@ def capture_slice(
 
     def link(relative: str) -> None:
         step()
-        info = (store / relative).lstat()
+        try:
+            info = (store / relative).lstat()
+        except FileNotFoundError:
+            raise StoreRefused("store record is missing: " + relative) from None
         need(
             stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid(),
             "unsafe store record: " + relative,
@@ -1268,6 +1314,17 @@ def capture_slice(
         "boundary": None,
         "entries": entries,
     }
+
+
+def _check_admission(root: Path, record: dict[str, Any]) -> None:
+    receipt = _read_json(root / "candidates" / (record["sha256"] + ".json"))
+    size = object_path(root, record["sha256"]).lstat().st_size
+    need(
+        receipt.get("sha256") == record["sha256"]
+        and receipt.get("version") == record["version"]
+        and receipt.get("size") == size,
+        "captured admission receipt does not match its selection",
+    )
 
 
 def complete_capture(into: Path, frozen: dict[str, Any], *, hold_ms: int) -> dict[str, Any]:
@@ -1315,9 +1372,18 @@ def complete_capture(into: Path, frozen: dict[str, Any], *, hold_ms: int) -> dic
             if parts[0] == "objects":
                 need(digest == parts[1], "captured Claude CLI does not match its digest")
         inventory.append(item)
-    for brief in (frozen["current"], frozen["rollback"]["target"]):
-        if brief is not None:
-            need(_brief(selection(root, brief["id"])) == brief, "capture slice changed")
+    rollback = frozen["rollback"]
+    active = selection(root, frozen["current"]["id"])
+    need(
+        _brief(active) == frozen["current"] and active.get("previous") == rollback["previous"],
+        "capture slice changed",
+    )
+    _check_admission(root, active)
+    if rollback["target"] is not None:
+        need(rollback["target"]["id"] == rollback["previous"], "capture slice changed")
+        target = selection(root, rollback["target"]["id"])
+        need(_brief(target) == rollback["target"], "capture slice changed")
+        _check_admission(root, target)
     record = {key: value for key, value in frozen.items() if key != "entries"}
     record.update(
         hold_ms=int(hold_ms),
@@ -1328,13 +1394,19 @@ def complete_capture(into: Path, frozen: dict[str, Any], *, hold_ms: int) -> dic
     return record
 
 
-def clear_slice(into: Path) -> None:
-    """Remove what a failed capture made; linked regular files are never chmod-ed."""
-    for child in list(into.iterdir()):
-        if child.is_dir() and not child.is_symlink():
-            _remove_tree(child)
-        else:
-            child.unlink()
+def clear_slice(into: Path, identity: tuple[int, int]) -> None:
+    """Remove only what a failed capture made in the directory it validated.
+
+    Linked regular files are never chmod-ed.
+    """
+    need(not into.is_symlink() and _identity(into) == identity, "capture directory changed")
+    root = into / _SLICE
+    if not _absent(root):
+        need(root.is_dir() and not root.is_symlink(), "capture directory changed")
+        _remove_tree(root)
+    for name in (_CAPTURE_RECORD, _CAPTURE_RECORD + ".tmp"):
+        if not _absent(into / name):
+            (into / name).unlink()
 
 
 def in_window(window: str, now: float) -> bool:

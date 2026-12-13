@@ -728,11 +728,15 @@ class BaselineTests(StoreFixture):
                 patch.object(store_mod, "_finish", side_effect=RuntimeError("lost")),
                 self.assertRaises(RuntimeError),
             ):
-                hub_deploy.prepare_claude_store(installation, old, new)
+                hub_deploy.prepare_claude_store(
+                    installation, old, new, active_root=lambda: old["root"]
+                )
             self.assertTrue(store_mod.first_switch_pending(self.store))
             self.assertTrue(store_mod.status(self.store, hub_git_sha=HUB, now=self.now)["pending"])
             with patch.object(store_mod, "_finish", side_effect=real_finish):
-                stable = hub_deploy.prepare_claude_store(installation, old, new)
+                stable = hub_deploy.prepare_claude_store(
+                    installation, old, new, active_root=lambda: old["root"]
+                )
         self.assertFalse((self.store / "pending.json").exists())
         self.assertEqual(Path(stable).read_bytes(), binary("2.1.316"))
         record = store_mod.current(self.store)
@@ -785,12 +789,14 @@ class BaselineTests(StoreFixture):
             self.gate_failures.add("2.1.316")
             self.gate_failure_code = "gate_timeout"
             with self.assertRaisesRegex(hub_deploy.Refused, "failed the gate"):
-                hub_deploy.prepare_claude_store(installation, old, new)
+                hub_deploy.prepare_claude_store(
+                    installation, old, new, active_root=lambda: old["root"]
+                )
             self.assertFalse(store_mod.quarantined(self.store, HUB, digest))
             self.assertIsNone(store_mod.current_id(self.store))
             self.assertFalse((self.store / "pending.json").exists())
             self.gate_failures.clear()
-            hub_deploy.prepare_claude_store(installation, old, new)
+            hub_deploy.prepare_claude_store(installation, old, new, active_root=lambda: old["root"])
         self.assertEqual(self.gate_calls, [("2.1.316", None), ("2.1.316", None)])
         self.assertTrue(store_mod.has_pair(self.store, HUB, digest))
 
@@ -813,7 +819,7 @@ class BaselineTests(StoreFixture):
             patch.object(store_mod, "release_post_check", return_value=self.post_check),
             self.assertRaisesRegex(hub_deploy.Refused, "quarantined"),
         ):
-            hub_deploy.prepare_claude_store(installation, old, new)
+            hub_deploy.prepare_claude_store(installation, old, new, active_root=lambda: old["root"])
         self.assertEqual(self.gate_calls, [])
         self.assertIsNone(store_mod.current_id(self.store))
         self.assertFalse(store_mod.has_pair(self.store, HUB, digest))
@@ -887,11 +893,17 @@ class DeployIntegrationTests(StoreFixture):
             patch.object(store_mod, "release_gate", return_value=self.gate),
             patch.object(store_mod, "release_post_check", return_value=self.post_check),
         ):
-            stable = hub_deploy.prepare_claude_store(installation, old, new)
-            again = hub_deploy.prepare_claude_store(installation, old, new)
+            stable = hub_deploy.prepare_claude_store(
+                installation, old, new, active_root=lambda: old["root"]
+            )
+            again = hub_deploy.prepare_claude_store(
+                installation, old, new, active_root=lambda: old["root"]
+            )
             self.gate_failures.add("2.1.316")
             with self.assertRaisesRegex(hub_deploy.Refused, "failed the gate"):
-                hub_deploy.prepare_claude_store(installation, old, dict(new, git_sha="d" * 40))
+                hub_deploy.prepare_claude_store(
+                    installation, old, dict(new, git_sha="d" * 40), active_root=lambda: old["root"]
+                )
         self.assertEqual(stable, again)
         self.assertEqual(Path(stable).read_bytes(), binary("2.1.316"))
         # Seeded pair once, nothing for the repeated deploy, once for the other release.
@@ -913,7 +925,10 @@ class DeployIntegrationTests(StoreFixture):
         ):
             with self.assertRaisesRegex(hub_deploy.Refused, "embedded Claude CLI"):
                 hub_deploy.prepare_claude_store(
-                    installation, old, {"root": "/home/example/new", "git_sha": HUB}
+                    installation,
+                    old,
+                    {"root": "/home/example/new", "git_sha": HUB},
+                    active_root=lambda: old["root"],
                 )
 
     def test_promotion_refuses_outside_window_and_maps_exit_codes(self) -> None:
