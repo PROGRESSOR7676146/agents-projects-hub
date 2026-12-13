@@ -187,8 +187,10 @@ Owner requests of 2026-11-18, taken up after the 0.11.24 deployment, in order:
    monitor read the selection record. Code may be written early; installation
    waits for a verified host backup. Claude part implemented in source
    ([ADR 0113](../decisions/0113-claude-cli-store-and-nightly-promotion.md),
-   owner's standing authorization for nightly promotion); Codex stays on its
-   pinned app-server, and Hub monitor drift reporting is a later step.
+   owner's standing authorization for nightly promotion). Codex part proposed
+   in [ADR 0129](../decisions/0129-codex-cli-store-and-nightly-promotion.md)
+   (owner's standing authorization of 2026-12-13, Astra consultation done);
+   implementation next. Hub monitor drift reporting is a later step.
 
 ### Fixed progress checkpoints for this goal
 
