@@ -64,7 +64,11 @@ launch wrappers, fresh real-state evidence for every promotion, a baseline
 run before any quarantine, and enabling each CLI separately. Its second round
 added fencing the owner's interactive CLIs as well, the real-state check
 inside the Codex fence and starting Codex workers only after the commit. This
-record follows both consultations except where a section says otherwise.
+record follows both consultations except where a section says otherwise. The
+archive owner's review then found two crossings with Hub releases: a Hub
+release rollback refuses a server manifest that a later Codex switch changed,
+and the 0.11.51 nightly planner and selector refuse any installation with a CLI
+store.
 
 ## Decision
 
@@ -363,6 +367,14 @@ active release and predecessor; the run executes the gate when that evidence
 is missing. No eligible candidate means current. Claude candidates still come
 from the host tool's download (`--candidate`); Hub fetches the others itself.
 
+Every action except `cli-status` first refuses while an archive consumer hold
+([ADR 0127](0127-archive-consumer-gate-for-manual-deploys.md)) or an unfinished Hub window
+exists. `cli-promote` takes a `--deadline`: it starts a switch only when the
+remaining time covers that switch's bounded steps and a restoration. Its JSON
+result carries, per CLI, an `outcome` (`promoted`, `current`, `skipped`,
+`restored`, `inspection_required` or `refused`) and a `reason`, besides the
+exit code, so exit 0 never by itself means that a version changed.
+
 Without `--cli`, `cli-promote` handles every activated store in a fixed
 order: Claude, OpenCode, Antigravity, then Codex, whose switch restarts a
 server. Each CLI has its own result in the run receipt. A result that needs
@@ -376,23 +388,56 @@ established before the switch, and both objects are retained. A discretionary
 rollback to an older selection first gates that pair with the active object
 as predecessor.
 
+### Hub releases and the stores
+
 Every Hub deploy runs the new release's gate for the active object of every
-activated store before switching and refuses on failure; a Hub rollback to a
-store release gates the missing pairs. A CLI without an activated store never
-blocks a Hub release.
+activated store before switching and refuses on failure. A CLI without an
+activated store never blocks a Hub release.
+
+After activation the server manifest's `codex_binary` belongs to the Codex
+store, while its other fields stay with Hub's deploy window. A committed Codex
+switch records, under the deploy lock, an amendment of the active window that
+binds the exact old and new manifest digests. Window recovery and rollback
+accept a manifest only in the window's own states or at the end of such a
+chain of committed transitions; any other edit still refuses as an unrelated
+edit, and a pending switch must be recovered first.
+
+A Hub rollback never restores an old `codex_binary` from the window snapshot.
+It writes the previous release's own fields and chooses the Codex object
+deliberately: the active object when the rollback release has gate evidence
+for it or passes the gate now; otherwise the newest retained object with
+evidence for the rollback release, switched through the Codex transaction as
+part of the rollback; otherwise it refuses for inspection. The per-turn CLIs
+follow the same rule through their `current` link and pair evidence.
+Acceptance covers the chain Hub release, committed `codex-promote`, Hub
+rollback, together with a foreign manifest edit and an interruption before the
+commit.
+
+The 0.11.51 nightly planner, selector and executor refuse any installation
+with a CLI store. Before a store is activated on an installation that takes
+Hub releases at night, the nightly plan and ticket must bind every activated
+store's active object and its pair evidence for the candidate release, and the
+executor must recheck them under the lock. Store activation and these
+semantics change the nightly compatibility contract (the `claude_store` epoch
+and new store epochs), so they need a newly qualified nightly kit; a kit
+qualified without stores does not cover them.
 
 ### Host update tool
 
 Hub owns the CLI versions its workers run. The host update tool calls
-`cli-promote` nightly and reads `cli-status`. It stops installing Antigravity
-for Hub once Hub's Antigravity store is activated; until then it keeps its
-current update, so there is no gap.
+`cli-promote` nightly, after the backup and Hub's own release window have a
+definite outcome, and reads committed versions only from `cli-status`, never
+from the manifest, which can change before a commit. It stops installing
+Antigravity for Hub once Hub's Antigravity store is activated; until then it
+keeps its current update, so there is no gap.
 
 An interactive Codex, OpenCode or Antigravity shares that CLI's versioned
 state, so it runs through Hub's launcher and therefore Hub's active
 selection. It follows rollbacks too, and the real-state evidence stays valid.
 An interactive CLI updated ahead of Hub would migrate shared state before any
 check and could break Hub's rollback, so the host tool does not install one.
+Pointing the interactive command at the launcher once replaces the host
+tool's version alignment for these CLIs, downward after a rollback included.
 Claude, which keeps no versioned shared state, keeps ADR 0113's order: the
 host first, Hub after the soak.
 
@@ -401,8 +446,10 @@ host first, Hub after the soak.
 Each CLI is enabled separately, in this order: Claude's open store items
 first (the refused seed gate, the quarantine rule above, the capture
 barrier), then the common core, then OpenCode, Codex and, once its wrapper
-contract and state recipe are characterized, Antigravity. A store is activated
-on the owner's request as an installation step.
+contract and state recipe are characterized, Antigravity. On an installation
+that takes Hub releases at night, nightly support for stores with a newly
+qualified kit precedes the first activation. A store is activated on the
+owner's request as an installation step.
 
 Activation seeds the store with the version in use, admitted from the
 official source as a normal candidate and compared byte for byte with the
@@ -444,8 +491,12 @@ OpenCode and Antigravity.
   after a rollback too, and an interactive session left open postpones that
   CLI's switch. A manual interactive update outside the launcher is undone by
   the host tool; Hub's nightly promotion moves both forward instead.
-- The host backup must capture each store's records, the active and rollback
-  objects and the Codex manifest.
+- The host backup captures, per store, the active object and one confirmed
+  rollback target, the records needed to restore that pair and the Codex
+  manifest, in one slice under the capture barrier without an unfinished
+  switch; other candidates and objects are not needed. A restore rechecks the
+  tree digests before use, and the first Codex rollback target is the seeded
+  store object, not the original root-owned tree.
 - Gates run each CLI offline. A version that cannot start without network
   produces inconclusive runs and is not promoted; characterizing each CLI's
   offline start comes before its gate.

@@ -189,12 +189,11 @@ Owner requests of 2026-11-18, taken up after the 0.11.24 deployment, in order:
    ([ADR 0113](../decisions/0113-claude-cli-store-and-nightly-promotion.md),
    owner's standing authorization for nightly promotion). All four CLIs
    proposed in [ADR 0129](../decisions/0129-provider-cli-stores-and-nightly-promotion.md)
-   (owner's standing authorizations of 2026-12-13, two Astra consultations
-   done). Implementation order: Claude's open store items (refused seed gate,
-   baseline-before-quarantine, capture barrier), the common core, OpenCode,
-   Codex, then Antigravity after its wrapper contract and state recipe are
-   characterized; each store is activated separately on the owner's request.
-   Hub monitor drift reporting is a later step.
+   (owner's authorizations of 2026-12-13). Order: Claude's open store items,
+   the core, OpenCode, Codex, then Antigravity once characterized; each store
+   is activated separately on the owner's request, after nightly store support
+   with a new kit and the release → Codex switch → rollback chain. Hub
+   monitor drift reporting is a later step.
 
 ### Fixed progress checkpoints for this goal
 
