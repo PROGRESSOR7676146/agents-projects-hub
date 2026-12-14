@@ -190,7 +190,7 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   reports tlive switched off before the service stops, a monitor run raises no
   tlive alert, the next owner-initiated Codex turn completes, and the way back
   is rehearsed.
-- Two-agent handoff (ADR 0114 amendment): pending release and a controlled Telegram
+- Two-agent handoff (ADR 0114 amendment, v0.11.54): pending a controlled Telegram
   check in an isolated test topic. Exercise each primary choice, a typed variant,
   an unconfirmed closeout and a repeated press. Read back the closeout delivery,
   both old sessions, new default recipient, sole first input and final receipt.
