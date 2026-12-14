@@ -68,12 +68,15 @@ class Request:
 class Budget:
     """Reserve time for restoration after the forward cutoff."""
 
-    def __init__(self, deadline, recovery_seconds, *, now=time.time, clock=time.monotonic):
+    def __init__(
+        self, deadline, recovery_seconds, *, monitor_service, now=time.time, clock=time.monotonic
+    ):
         deploy.need(
             math.isfinite(deadline) and math.isfinite(recovery_seconds) and recovery_seconds > 0,
             "invalid execution budget",
         )
         self.clock = clock
+        self.monitor_start = ["systemctl", "--user", "start", monitor_service]
         self.end = clock() + (deadline - now())
         self.cutoff = self.end - recovery_seconds
         self.recovering = False
@@ -90,8 +93,10 @@ class Budget:
         return left
 
     def run(self, argv):
+        # Starting this oneshot synchronously waits for the entire monitor cycle.
+        limit = 120 if argv == self.monitor_start else 45
         try:
-            timeout = min(45, self.remaining())
+            timeout = min(limit, self.remaining())
         except deploy.Refused as exc:
             raise EffectNotSent(str(exc)) from exc
         return deploy.run_command(argv, timeout=timeout)
@@ -390,8 +395,11 @@ def recover(installation, request, budget, maintenance):
             "saved plan differs from the original window",
         )
         _verify_plan_toolchain(plan)
-        maintenance.resume_recovery(window, plan, metadata, rows, budget.before_effect)
-        return read_status(installation, request)
+        result = maintenance.resume_recovery(window, plan, metadata, rows, budget.before_effect)
+        status = read_status(installation, request)
+        if "reason" in result:
+            status["reason"] = result["reason"]
+        return status
 
 
 def main(argv=None):
@@ -433,7 +441,7 @@ def main(argv=None):
                 "deadline and restoration reserve required",
             )
             reserve = 1 if args.action == "recover" else args.recovery_reserve
-            budget = Budget(args.deadline, reserve)
+            budget = Budget(args.deadline, reserve, monitor_service=installation["monitor_service"])
             maintenance = NightlyMaintenance(
                 deploy,
                 budget.run,

@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import subprocess
 import time
 import unittest
 from contextlib import closing
@@ -103,7 +104,11 @@ class NightlyTests(admission_fixture.TicketFixture):
         self.now = self.start + 120
         self.clock = 0
         self.budget = nightly.Budget(
-            self.now + 300, 120, now=lambda: self.now, clock=lambda: self.clock
+            self.now + 300,
+            120,
+            monitor_service=self.install["monitor_service"],
+            now=lambda: self.now,
+            clock=lambda: self.clock,
         )
         self.ops_adapter = SimulatedMaintenance(self.combined_runner, self.manager)
         self.ops_adapter.check_budget = self.budget.before_effect
@@ -281,6 +286,191 @@ class NightlyTests(admission_fixture.TicketFixture):
         self.assertEqual(result["outcome"], "ROLLED_BACK")
         self.assertEqual(result["git_sha"], self.old_sha)
         self.assertEqual(self.manager.calls.count(("start", self.install["controller_unit"])), 2)
+
+    def test_slow_forward_monitor_can_finish(self):
+        self.check_slow_monitor(rollback=False)
+
+    def test_slow_restoration_monitor_can_finish(self):
+        self.check_slow_monitor(rollback=True)
+
+    def check_slow_monitor(self, *, rollback):
+        request = self.publish()
+        self.manager.fail_start = rollback
+        real = self.manager.start
+        monitor = self.install["monitor_service"]
+
+        def dispatch(argv, *, timeout):
+            self.assertEqual(argv, ["systemctl", "--user", "start", monitor])
+            self.clock += min(timeout, 78)
+            if timeout < 78:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            real(monitor)
+
+        def start(unit):
+            if unit == monitor:
+                deploy.ServiceManager(self.budget.run).start(unit)
+            else:
+                real(unit)
+
+        with (
+            patch.object(self.manager, "start", side_effect=start),
+            patch.object(deploy, "run_command", side_effect=dispatch) as run,
+        ):
+            self.execute(request)
+        run.assert_called_once()
+        self.assertEqual(
+            self.observe(request)["outcome"], "ROLLED_BACK" if rollback else "ACCEPTED"
+        )
+
+    def test_only_monitor_start_gets_longer_wait_within_each_phase(self):
+        monitor = self.install["monitor_service"]
+        command = ["systemctl", "--user", "start", monitor]
+        with patch.object(deploy, "run_command") as run:
+            for op, unit in (
+                ("start", "monitor.timer"),
+                ("start", "worker.service"),
+                ("stop", monitor),
+                ("show", monitor),
+            ):
+                argv = ["systemctl", "--user", op, unit]
+                self.budget.run(argv)
+                run.assert_called_with(argv, timeout=45)
+            self.budget.run(command)
+            run.assert_called_with(command, timeout=120)
+            for recovering, end in ((False, self.budget.cutoff), (True, self.budget.end)):
+                self.budget.recovering = recovering
+                self.clock = end - 17.5
+                self.budget.run(command)
+                run.assert_called_with(command, timeout=17.5)
+                self.clock = end
+                run.reset_mock()
+                with self.assertRaises(EffectNotSent):
+                    self.budget.run(command)
+                run.assert_not_called()
+
+    def fail_before_cutover(self):
+        if ("stop", "monitor.timer") in self.manager.calls and not self.budget.recovering:
+            raise deploy.Refused("work arrived")
+
+    def test_late_restoration_monitor_before_cutover_is_not_repeated(self):
+        self.ops_adapter.before_stop = self.fail_before_cutover
+        self.check_late_monitor()
+
+    def test_late_restoration_monitor_after_cutover_does_not_cost_restored_services(self):
+        self.manager.fail_start = True
+        self.check_late_monitor()
+
+    def check_late_monitor(self):
+        request = self.publish()
+        real = self.manager.start
+
+        def start(unit):
+            real(unit)
+            if unit == "monitor.service":
+                raise subprocess.TimeoutExpired(unit, 120)
+
+        with patch.object(self.manager, "start", side_effect=start):
+            result = self.execute(request)
+        self.assertEqual(result["outcome"], "INSPECTION_REQUIRED")
+        # The oneshot finishes successfully after systemctl lost its reply.
+        self.assertEqual(self.ops_adapter._observe("monitor.service"), "inactive")
+        self.assertTrue(
+            all(self.manager.states[u] == "active" for u in self.install["restart_order"])
+        )
+        self.check_inert_recovery(request)
+
+    def check_inert_recovery(self, request):
+        calls, states = list(self.manager.calls), dict(self.manager.states)
+        window = self.ops / nightly.read_status(self.install, request)["id"]
+        journal = (window / "journal.jsonl").read_bytes()
+        for _ in range(2):
+            fresh = SimulatedMaintenance(self.combined_runner, self.manager)
+            result = nightly.recover(self.install, request, self.budget, fresh)
+            self.assertEqual(self.manager.calls, calls)
+            self.assertEqual(self.manager.states, states)
+            self.assertEqual((window / "journal.jsonl").read_bytes(), journal)
+            self.assertEqual(result["outcome"], "INSPECTION_REQUIRED")
+            self.assertIn("prior restoration attempt", result["reason"])
+            self.assertEqual(self.observe(request)["outcome"], "INSPECTION_REQUIRED")
+
+    def test_legacy_monitor_intent_has_no_proven_role(self):
+        self.ops_adapter.before_stop = self.fail_before_cutover
+        effect = self.ops_adapter._effect
+
+        def legacy(window, name, call):
+            return effect(window, "monitor" if name.startswith("monitor:") else name, call)
+
+        with patch.object(self.ops_adapter, "_effect", side_effect=legacy):
+            self.check_late_monitor()
+
+    def test_lost_forward_monitor_reply_allows_distinct_rollback_monitor(self):
+        request = self.publish()
+        real = self.manager.start
+
+        def start(unit):
+            real(unit)
+            if unit == "monitor.service":
+                raise ProcessLost
+
+        with patch.object(self.manager, "start", side_effect=start), self.assertRaises(ProcessLost):
+            self.execute(request)
+        self.assertEqual(self.ops_adapter._observe("monitor.service"), "inactive")
+        self.ops_adapter = SimulatedMaintenance(self.combined_runner, self.manager)
+        result = nightly.recover(self.install, request, self.budget, self.ops_adapter)
+        rows = deploy._journal_rows(self.ops / result["id"] / "journal.jsonl")
+        self.assertEqual(
+            [
+                r["effect"]
+                for r in rows
+                if r["phase"] == "before" and r["effect"].startswith("monitor")
+            ],
+            ["monitor:new_runtime", "monitor:old_runtime"],
+        )
+        self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
+
+    def test_unchanged_monitor_invocation_cannot_confirm_success(self):
+        request = self.publish()
+        real = self.manager.start
+
+        def start(unit):
+            if unit != "monitor.service":
+                real(unit)
+
+        with patch.object(self.manager, "start", side_effect=start):
+            self.execute(request)
+        self.assertEqual(self.observe(request)["outcome"], "INSPECTION_REQUIRED")
+
+    def test_process_loss_after_first_rollback_start_preserves_it(self):
+        request = self.publish()
+        self.manager.fail_start = True
+        real = self.manager.start
+
+        def start(unit):
+            real(unit)
+            if self.budget.recovering:
+                raise ProcessLost
+
+        with patch.object(self.manager, "start", side_effect=start), self.assertRaises(ProcessLost):
+            self.execute(request)
+        self.assertEqual(self.manager.states["worker.service"], "active")
+        self.check_inert_recovery(request)
+
+    def test_unsent_restoration_monitor_can_run_once(self):
+        request = self.publish()
+        self.ops_adapter.before_stop = self.fail_before_cutover
+        real = self.manager.start
+
+        def start(unit):
+            if unit == "monitor.service":
+                raise EffectNotSent("expired before dispatch")
+            real(unit)
+
+        with patch.object(self.manager, "start", side_effect=start):
+            self.execute(request)
+        self.ops_adapter = SimulatedMaintenance(self.combined_runner, self.manager)
+        nightly.recover(self.install, request, self.budget, self.ops_adapter)
+        self.assertEqual(self.manager.calls.count(("start", "monitor.service")), 1)
+        self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
 
     def test_scheduled_monitor_finishes_before_any_service_stop(self):
         request = self.publish()

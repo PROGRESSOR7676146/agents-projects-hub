@@ -95,6 +95,11 @@ python -I -B scripts/hub_deploy_nightly.py ACTION \
   attempts to restore the timer's original state. If the monitor is still busy,
   the window requires inspection. Once the monitor is idle, use explicit
   recovery and independent observation as described below.
+  Starting the monitor oneshot waits for a fresh successful invocation, for
+  at most 120 seconds in either direction. Other commands retain the 45-second
+  limit. Both waits are capped by the time left in the current phase; a
+  forward check cannot spend the recovery reserve. A client timeout does not
+  prove that systemd cancelled the job.
   The same lock remains held during recovery. The budget must cover
   the measured installation topology and a rollback. When the restart set
   includes Hermes Gateway, pass the canonical `--gateway-home` used by that
@@ -111,8 +116,14 @@ python -I -B scripts/hub_deploy_nightly.py ACTION \
   re-pinning use the archive owner's passive check of current installed inputs.
 - `recover` is an explicit operation on the newest interrupted window. Give
   it a fresh `--deadline` and the original `--gateway-home` if applicable. It
-  rechecks custody and the saved inventory, restores the previous release and
-  keeps live SQLite writes. Invoke `observe` again after recovery.
+  rechecks custody and the saved inventory before restoring the previous
+  release, keeping live SQLite writes. A fresh deadline does not authorize
+  another attempt. After cutover, a prior restoration start blocks another
+  stop cycle. Before or after cutover, an attempted restoration monitor or a
+  legacy monitor intent with no known role blocks replay. Only a recorded
+  non-dispatch cancels an intent. A forward monitor is a separate attempt.
+  On refusal, preserve the running services and inspect the window; do not
+  infer recovery from a late monitor result. Invoke `observe` again after recovery.
 
 Each operation emits one JSON result. Exit `0` means `ACCEPTED`, `1` means
 `ROLLED_BACK`, `2` means `INSPECTION_REQUIRED`, and `3` means `REFUSED`.
@@ -125,7 +136,9 @@ changes. Keep the window and both sets of pinned artifacts.
 
 Exercise the exact executor and a compatible Base-produced receipt on the
 isolated stand before enabling a timer. Measure the forward and recovery
-budgets there. The archive runner owns timer activation and downstream
+budgets there. Include a slow successful monitor in both phases, late completion
+after timeout and explicit recovery after an interrupted restoration. Verify
+that no restored unit is stopped again. The archive runner owns timer activation and downstream
 re-pinning.
 
 ## Evening selection

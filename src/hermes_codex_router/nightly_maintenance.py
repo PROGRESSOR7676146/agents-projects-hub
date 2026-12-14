@@ -14,6 +14,7 @@ import sqlite3
 import struct
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import asdict
@@ -405,7 +406,7 @@ class NightlyMaintenance:
                 )
                 return False
             not_before = time.monotonic_ns() // 1000
-            self._effect(window, "monitor", lambda: self.manager.start(self.monitor))
+            self._effect(window, "monitor:" + self.role, lambda: self.manager.start(self.monitor))
             after = self._properties(self.monitor, _MONITOR_PROPERTIES)
             self.deploy.need(
                 after["Type"] == "oneshot"
@@ -497,12 +498,17 @@ class NightlyMaintenance:
         self.initial = baseline["initial"]
         self.native = baseline["native"]
         self.deploy.need(self._native(check_binary=True) == self.native, "native custody changed")
-        attempts = set()
+        # Only a durable non-dispatch cancels an intent. An error, a missing
+        # reply or even a successful start cannot authorize a second attempt.
+        counts: Counter[str] = Counter()
         for row in rows:
             if row["phase"] == "before":
-                attempts.add(row["effect"])
+                counts[row["effect"]] += 1
             elif row["phase"] == "nightly_effect_not_sent":
-                attempts.discard(row["effect"])
+                effect = row["effect"]
+                self.deploy.need(counts[effect] > 0, "missing effect intent")
+                counts[effect] -= 1
+        attempts = {effect for effect, count in counts.items() if count}
         self.started = {
             (name, role)
             for role in ("old_runtime", "new_runtime")
@@ -510,6 +516,17 @@ class NightlyMaintenance:
             if "start:" + role + ":" + name in attempts
         }
         self.files_installing = any(row["phase"] == "nightly_cutover" for row in rows)
+        # After cutover _recover starts by stopping the whole restart set.
+        # Never tear down a restoration we cannot start again. Legacy unscoped
+        # monitor intents cannot prove which runtime was checked.
+        if attempts & {"monitor", "monitor:old_runtime"} or (
+            self.files_installing and any(role == "old_runtime" for _, role in self.started)
+        ):
+            return {
+                "id": window.name,
+                "outcome": "RECOVERY_REQUIRED",
+                "reason": "prior restoration attempt requires inspection; no effects repeated",
+            }
         if self.files_installing:
             return self.recover(window, metadata, fault)
         self.deploy.verify_saved_plan(Path(metadata["plan_dir"]))
