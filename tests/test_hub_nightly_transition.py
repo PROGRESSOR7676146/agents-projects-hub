@@ -173,7 +173,7 @@ class TransitionTests(fixtures.TicketFixture):
         admission = nightly.Admission(
             self.install,
             request,
-            nightly.Budget(1895832405, 60),
+            nightly.Budget(1895832405, 60, monitor_service=self.install["monitor_service"]),
             SimpleNamespace(runner=self.command),
         )
         with (
