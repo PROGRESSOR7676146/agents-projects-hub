@@ -8,7 +8,7 @@ import sqlite3
 from typing import Any
 
 from .controller_admission import controller_provider_admission
-from .custom_choice_wait import close_wait, mark_wait_in_transaction
+from .custom_choice_wait import mark_wait_in_transaction
 from .diagnostic_log import survived
 from .paired_handoff import ACTION, CLOSE_PREFIX, name
 from .paired_handoff_state import (
@@ -242,9 +242,18 @@ def _pair_variant(service: Any, message: TopicMessage, topic: Any, card_id: int)
             )
     except StateError as exc:
         code = exc.code if isinstance(exc, Refusal) else "guard"
-        if code not in ("busy", "writer", "length", "guard"):
-            close_wait(state, message.chat_id, message.thread_id, card_id, observer="hub")
-        if state.claim_message(message.chat_id, message.message_id, observer_agent_id="hub"):
+        # Closing a stale wait without claiming the text would route a retry to the primary.
+        with state._immediate_transaction():
+            claimed = state._connection.execute(
+                "INSERT INTO observed_messages VALUES (?, ?, 'hub', ?) "
+                "ON CONFLICT(chat_id, message_id) DO NOTHING",
+                (message.chat_id, message.message_id, _now()),
+            ).rowcount
+            if claimed and code not in ("busy", "writer", "length", "guard"):
+                mark_wait_in_transaction(
+                    state, message.chat_id, message.thread_id, card_id, opening=False
+                )
+        if claimed:
             service._send_text(message, _REASONS[code])
         return True
     _edit(service, message.chat_id, card_id, _stage(card, side))

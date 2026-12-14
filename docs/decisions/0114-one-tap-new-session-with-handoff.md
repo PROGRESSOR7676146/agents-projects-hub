@@ -260,7 +260,10 @@ not another provider switch and not a new collaboration role (REQ-CTX-009).
   variant is the original local control input, not the worker payload. Another
   authorized sender receives a durable refusal, not the selector's wait. An
   unconfirmed database commit holds the input offset for redelivery; the
-  committed input claim prevents repeating the closeout. The closeout receives no mail or handoff prompt, cannot absorb follow-up input,
+  committed input claim prevents repeating the closeout. A terminal refusal
+  claims the text and closes its wait atomically so redelivery cannot fall
+  through to the primary. The closeout receives no mail or handoff prompt,
+  cannot absorb follow-up input,
   and its report generates no follow-on handoff or reply choices. The two jobs
   use the regular admission, writer, worker, root exclusion and delivery rules.
 - `runtime_checkpoints` stores a passive choice, a switch epoch and the single

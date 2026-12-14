@@ -504,3 +504,29 @@ class PairTests(unittest.TestCase):
         self.assertEqual(self.count(), 2)
         self.complete("codex", "Saved files.\nЗавершение подтверждаю.")
         self.check_success("claude", msg.text)
+
+    def test_stale_variant_refusal_is_atomic_across_restart(self) -> None:
+        from hermes_codex_router.custom_choice_wait import pending_card
+        from hermes_codex_router.service import QueueAcceptanceError
+
+        self.card()
+        self.click(1, first=True)
+        self.click(-1)
+        self.state.new_active_session(self.topic_id)
+        msg = self.variant_message("Only for the chosen agent")
+        for table in ("observed_messages", "observed_callbacks"):
+            with self.subTest(failed_write=table):
+                self.state._connection.execute(
+                    f"CREATE TEMP TRIGGER fail_write BEFORE INSERT ON {table} "
+                    "BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
+                )
+                with self.assertRaises(QueueAcceptanceError):
+                    self.variant(msg)
+                self.restart()  # Drops the temporary trigger, keeps committed records.
+                self.assertFalse(self.state.message_already_observed(msg.chat_id, msg.message_id))
+                self.assertEqual(pending_card(self.state, msg.chat_id, msg.thread_id), self.card_id)
+        self.assertTrue(self.variant(msg))
+        self.assertTrue(self.state.message_already_observed(msg.chat_id, msg.message_id))
+        self.assertIsNone(pending_card(self.state, msg.chat_id, msg.thread_id))
+        self.assertIn("измен", self.hub.sent[-1][-1])
+        self.assertEqual(self.count(), 1)
