@@ -635,6 +635,7 @@ class RestoreCommandTests(RestoreFixture):
         source = self.capture_of(self.store)
         args = argparse.Namespace(
             action="claude-restore",
+            as_baseline=False,
             installation=str(self.base / "installation.json"),
             source=str(source),
         )

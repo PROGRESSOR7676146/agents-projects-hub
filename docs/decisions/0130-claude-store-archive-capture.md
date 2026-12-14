@@ -3,8 +3,8 @@
 Status: accepted direction, 2026-12-13 (owner decision on restore proof,
 agreement with the archive owner, two GPT Astra consultations). The capture
 barrier, the capture command, restore and the rollback boundary are
-implemented in source. Nothing is released or installed, and activation still
-waits for a joint cold restore.
+released in v0.11.52. The optional new history (2026-12-14) is implemented in
+source. Activation still waits for a joint cold restore.
 Date: 2026-12-13.
 Amends: [ADR 0113](0113-claude-cli-store-and-nightly-promotion.md) (its backup
 consequence) and [ADR 0127](0127-archive-consumer-gate-for-manual-deploys.md)
@@ -142,7 +142,7 @@ uploading it.
 `capture_id`, `captured_at`, `store`, `marker`, `hub_git_sha`, `rules`,
 `current`, `rollback` (`previous`, `disposition`, `target`), `boundary`,
 `hold_ms`, `inventory` and `inventory_sha256`. `boundary` is the boundary that
-a restore of this slice writes, in the format below; the slice's own
+an ordinary restore of this slice writes, in the format below; the slice's own
 `boundary.json` is the inherited part. The inventory lists every path
 under `DIR/store` once, sorted, as relative POSIX paths: directories with
 `mode`, files with `mode`, `size` and `sha256`, links with `target`.
@@ -195,7 +195,7 @@ nothing changes it afterwards. Stores initialized by earlier releases have no
 record and refuse until they are initialized again; none was activated.
 
 A capture freezes the store's boundary as inherited and records the boundary
-its restore will write. With `S` the captured selections:
+an ordinary restore will write. With `S` the captured selections:
 
 ```text
 captures = inherited.captures + [capture_id]
@@ -300,6 +300,42 @@ promotion after a restore, captured with the restored current selection as
 target, keeps an inherited ID that neither captured selection names, and the
 restored store allows the rollback to the old current selection and refuses
 the next one.
+
+### Start a new rollback history
+
+Owner decision, 2026-12-14: after machine loss it is enough to recover the
+exact saved active CLI and retain protection against a failed *next* update.
+Restoring an eligible predecessor by default remains useful for other recovery
+cases. `claude-restore --as-baseline` opts into the new history. Neither mode
+edits the archive or falls back to the other. Capture, its schema and the
+ordinary restore result are unchanged. Merely forgetting `previous` but
+keeping the old candidate would allow it to be promoted again.
+
+The same cold preconditions, lock, complete inventory, copy, hashes and semantic
+checks apply **before** the new history is built. An invalid included target A
+still refuses. For the captured active B, require saved positive pair evidence
+for this exact release and digest with B's version. A release-wide ban or
+unreadable verdict for B refuses. A valid predecessor-specific verdict remains
+scoped to that transition; creating a root is not a transition from A. No
+publisher lookup, admission, new gate run or post-check can replace the evidence.
+
+In the verified private copy, take the ordinary merged boundary and additionally
+retire the captured selection IDs (B and, if included, A) into `unproven`,
+sorted and unique. Keep the same capture list; refuse on overflow rather than
+forgetting a restriction. Allocate one new `baseline` selection of B with no
+`previous`. Remove the retired selections and A's object, admission and pair
+records from this copy only. Retain B's original object, admission time and
+pair records, and **all** quarantine records unchanged. Verify the final stable
+path and run the same offline post-check before the single publication rename.
+
+The result and run receipt report `mode: baseline`, `capture_id`, `hub_git_sha`,
+`source_current` (captured ID), `source_rollback` (original disposition),
+`current` (new ID), `sha256`, `version`, `rollback: none` and the actual
+`boundary`. The next promotion keeps the normal admission clock and checks;
+a failed switch returns to B and rechecks it. After a successful promotion and
+rollback to B there is still no older target, including after capture and
+ordinary restore. The new history applies only to CLI selections, not sessions,
+user data, holds or uncertain operations.
 
 ### Damaged quarantine record of the active CLI
 

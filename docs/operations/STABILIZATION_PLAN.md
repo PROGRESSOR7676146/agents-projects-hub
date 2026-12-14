@@ -179,12 +179,12 @@ accounts; the owner accepts what depends on intent, such as the widget's look
 
 - Claude CLI store (ADR 0113, v0.11.32): pending the migration deploy, the host update
   tool's nightly `claude-promote` call and the first promotion and rollback in
-  the installed system. Before cutover, verify offline restoration of the current
-  and return selections, objects and pair evidence with the archive consumer:
-  `claude-capture`, `claude-restore` (before Hub starts, without running units)
-  and the rollback boundary are released in v0.11.52 (ADR 0130); a joint cold
-  restore with the archive consumer remains before activation.
-  Offline tests and a real-CLI gate run cover the source.
+  the installed system. Capture and ordinary cold restore with a rollback
+  boundary shipped in v0.11.52. Before activation, exercise the [new history](../decisions/0130-claude-store-archive-capture.md#start-a-new-rollback-history)
+  with the archive consumer on an isolated target: use a capture with a real
+  predecessor, verify the independent expectation before start, then check the
+  active CLI, status and refusal of the old rollback. Automated tests cover
+  soak, both next-update outcomes and recapture; they do not replace that drill.
 - Local no-tlive mode (ADR 0116, v0.11.33): pending the switch of an installation in the
   order of the [deploy runbook](HUB_DEPLOY.md#switching-tlive-off): the doctor
   reports tlive switched off before the service stops, a monitor run raises no

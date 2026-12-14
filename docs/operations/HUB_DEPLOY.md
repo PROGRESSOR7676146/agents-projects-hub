@@ -423,11 +423,22 @@ as the Hub tree. It runs before Hub starts
 2. The agent runs:
 
    ```text
-   python3.12 -I scripts/hub_deploy.py claude-restore --installation /home/example/private/installation.json --from /home/example/restore/capture-1
+   python3.12 -I scripts/hub_deploy.py claude-restore --installation /home/example/private/installation.json --from /home/example/restore/capture-1 [--as-baseline]
    ```
 
-3. Only after exit 0: `systemctl --user daemon-reload`, then start Hub as
-   usual and check `claude-status`.
+   Omit the flag for the captured rollback history. For a new history after
+   machine loss, explicitly add `--as-baseline`. Use the same complete capture,
+   including its predecessor. Never trim it or retry without the flag on refusal.
+
+3. Only after exit 0 and independent comparison with the archive owner's
+   expectation (both snapshot IDs, capture ID and record hash, exact release,
+   configuration, bytes, evidence, boundary and quarantine): `systemctl --user
+   daemon-reload`, then start Hub under control and check `claude-status`.
+   For a new history compare the [baseline receipt](../decisions/0130-claude-store-archive-capture.md#start-a-new-rollback-history):
+   `source_current` must match the saved ID, `current` must be fresh and the
+   sole selection must run the saved digest. Expect `pair_verified: true`,
+   `pending: false` and `rollback.state: none`. A missing pair or an effective
+   ban on the active CLI stops this restore before publication.
 
 The installation's store path must be absent or an empty private directory.
 The command reads the configured release from the managed drop-ins, its
@@ -451,7 +462,7 @@ before anything else.
 the name alone does not prove it. Identify one before removing it. `DIR` is
 never changed; the archive owner removes it.
 
-After a restore, `claude-rollback` reaches the restored rollback target at
+After an ordinary restore, `claude-rollback` reaches the restored rollback target at
 most and refuses with `beyond the restore boundary` after that; new
 promotions extend the history again. `claude-status` reports `boundary` and
 `rollback.state` (`none`, `boundary`, `missing`, `present` or `unknown`).

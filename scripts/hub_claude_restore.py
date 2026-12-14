@@ -337,8 +337,10 @@ def restore(
     hub_git_sha: str,
     post_check: claude_store.PostCheck,
     now: float,
+    as_baseline: bool = False,
 ) -> dict[str, Any]:
     """Verify, build beside the store path and publish with one rename (ADR 0130)."""
+    need(type(as_baseline) is bool, "invalid restore mode")
     check_destination(store)
     check_source(source, store)
     record = read_record(source)
@@ -352,7 +354,10 @@ def restore(
     staging = Path(tempfile.mkdtemp(prefix="." + store.name + ".restore-", dir=store.parent))
     identity = _directory_identity(staging)
     try:
-        result = _build(staging, store, source, record, entries, post_check=post_check, now=now)
+        _copy_slice(staging, source, record, entries)
+        result = _build(
+            staging, store, record, post_check=post_check, now=now, as_baseline=as_baseline
+        )
         result["abandoned_staging"] = _abandoned(store, staging, source)
         check_destination(store)  # nothing appeared meanwhile
         need(_directory_identity(staging) == identity, "staging directory changed")
@@ -377,16 +382,13 @@ def restore(
     return result
 
 
-def _build(
+def _copy_slice(
     staging: Path,
-    store: Path,
     source: Path,
     record: dict[str, Any],
     entries: dict[str, dict[str, Any]],
-    *,
-    post_check: claude_store.PostCheck,
-    now: float,
-) -> dict[str, Any]:
+) -> None:
+    """Both modes validate the complete copy before deciding which history to publish."""
     root_fd = os.open(source / SLICE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for relative, entry in entries.items():  # sorted: parents first
@@ -402,11 +404,88 @@ def _build(
     directories = [relative for relative, entry in entries.items() if entry["type"] == "dir"]
     for relative in reversed(directories):
         os.chmod(staging / relative, entries[relative]["mode"])
+        if "/" in relative:  # immutable object and selection directories
+            claude_store._fsync_dir(staging / relative)
     try:
         claude_store.check_slice(staging, record)
     except OSError as exc:
         raise StoreRefused("capture slice does not match its record: " + str(exc)) from None
+
+
+def _baseline(staging: Path, record: dict[str, Any], now: float) -> dict[str, Any]:
+    """Re-root only the verified private copy; never run a gate to replace missing evidence."""
     active = record["current"]
+    hub, digest = record["hub_git_sha"], active["sha256"]
+    need(
+        not claude_store.quarantined(staging, hub, digest),
+        "active CLI is quarantined for this release",
+    )
+    pair = claude_store.pair(staging, hub, digest)
+    need(
+        pair is not None and pair.get("version") == active["version"],
+        "missing matching Hub/CLI pair evidence",
+    )
+
+    # Never reuse an archived identity, even on a second restore in the same second.
+    retired = {active["id"]}
+    target = record["rollback"]["target"]
+    if target is not None:
+        retired.add(target["id"])
+    limit = record["boundary"]
+    boundary = claude_store.check_boundary(
+        dict(limit, unproven=sorted(retired.union(limit["unproven"])))
+    )
+    claude_store._write_json(staging / claude_store.BOUNDARY, boundary)
+    identifier = claude_store.write_selection(
+        staging,
+        active,
+        previous=None,
+        reason="baseline",
+        hub_git_sha=hub,
+        now=now,
+    )
+    claude_store._point(staging, identifier)
+    for old in retired:
+        claude_store._remove_tree(staging / "selections" / old)
+    if target is not None:
+        # Not even a candidate: pruning would retain recent admissions. Quarantine is independent.
+        previous = target["sha256"]
+        claude_store._remove_tree(staging / "objects" / previous)
+        (staging / "candidates" / (previous + ".json")).unlink()
+        for path in list((staging / "pairs").iterdir()):
+            if path.name.endswith("-" + previous + ".json"):
+                path.unlink()
+    return dict(
+        mode="baseline",
+        source_current=active["id"],
+        source_rollback=record["rollback"]["disposition"],
+        current=identifier,
+        rollback="none",
+        boundary=boundary,
+        sha256=digest,
+        version=active["version"],
+    )
+
+
+def _build(
+    staging: Path,
+    store: Path,
+    record: dict[str, Any],
+    *,
+    post_check: claude_store.PostCheck,
+    now: float,
+    as_baseline: bool,
+) -> dict[str, Any]:
+    active = record["current"]
+    if as_baseline:
+        history = _baseline(staging, record, now)
+    else:
+        history = dict(
+            current=active["id"],
+            rollback=record["rollback"]["disposition"],
+            boundary=record["boundary"],
+        )
+        claude_store._write_json(staging / claude_store.BOUNDARY, record["boundary"])
     executable = claude_store.stable_path(staging)
     need(
         os.path.realpath(executable) == str(claude_store.object_path(staging, active["sha256"])),
@@ -416,20 +495,16 @@ def _build(
         post_check(executable, active["version"]),
         "restored Claude CLI fails the active release's post-check",
     )
-    claude_store._write_json(staging / claude_store.BOUNDARY, record["boundary"])
     (staging / "results").mkdir(mode=0o700)
     result = claude_store._result(
         "restored",
         store=str(store),
         capture_id=record["capture_id"],
-        current=active["id"],
-        rollback=record["rollback"]["disposition"],
-        boundary=record["boundary"],
         hub_git_sha=record["hub_git_sha"],
+        **history,
     )
     claude_store.save_result(staging, result, now=now)
-    for relative in reversed(directories):
-        claude_store._fsync_dir(staging / relative)
-    claude_store._fsync_dir(staging / "results")
+    for name in claude_store._DIRS:
+        claude_store._fsync_dir(staging / name)
     claude_store._fsync_dir(staging)
     return result
