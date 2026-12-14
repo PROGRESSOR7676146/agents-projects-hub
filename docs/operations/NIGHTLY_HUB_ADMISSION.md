@@ -138,9 +138,12 @@ interpreter. Copy the kit release's verified `release-info.json` to
 `ops/qualified-release-info.json` before sealing. The executor, observer and recovery
 verify the tree before effects. The package and metadata must identify the same
 clean build. Under `ops` install the same revision's `hub_nightly_select.py`,
-`hub_deploy.py`, `hub_claude_store.py`, `hub_deploy_ticket.py`,
-`hub_deploy_nightly.py`, `verify-recovery-capsule.py` and
-`publish-recovery-capsule.py`. Seal the complete version with
+`hub_deploy.py`, `hub_claude_store.py`, `hub_claude_restore.py`,
+`hub_deploy_ticket.py`, `hub_deploy_nightly.py`, `verify-recovery-capsule.py` and
+`publish-recovery-capsule.py`. The deployer imports both Claude modules even
+when the store is disabled. Before sealing, run the selector, deployer and
+nightly executor with the kit's own `venv/bin/python -I -B` and `--help`
+from outside the source checkout to catch missing imports. Seal the complete version with
 `hermes_codex_router.runtime_release seal`. Configure its exact tree digest on
 both sides after the joint stand run. Keep it available for outstanding windows
 through recovery. Each product release can use this same qualified kit.
@@ -167,7 +170,9 @@ the reviewed `source_sha256` in that same change. Compute it with
 The fingerprint covers tracked and new nonignored release inputs, executable
 modes and the epochs, excluding tests, documentation and exact version literals
 in release bookkeeping. New files count by default. A stale declaration leaves
-the release eligible for attended deployment only. Ordinary tagging and the evening
+the release eligible for attended deployment only. It also cannot serve as the
+installed baseline for the next unattended update: install a later declared
+baseline with attendance, never amend a published catalog. Ordinary tagging and the evening
 timer require no per-release attestation. The installed, candidate and kit releases
 must all agree on the semantic epochs, schema, packaged services and dependency lock.
 A new epoch requires qualification of a new kit. Repeating capsule activation after

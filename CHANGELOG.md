@@ -5,6 +5,13 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.53] - 2026-12-14
+
+- Establish a new schema-63 compatibility baseline for nightly Hub updates after the Claude
+  store and deployment changes in 0.11.52. Entry requires an attended install; later unattended
+  updates require a newly qualified kit and a matching release. No migration or activation.
+- Include the required Claude restore module in the nightly kit assembly instructions.
+
 ## [0.11.52] - 2026-12-14
 
 - Claude CLI store (not yet active on any installation): `hub_deploy claude-capture` takes a
