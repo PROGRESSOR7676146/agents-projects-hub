@@ -3850,6 +3850,7 @@ def claude_restore(
     *,
     discover: Callable[[], dict[str, Any]],
     input_path: str | None = None,
+    as_baseline: bool = False,
 ) -> dict[str, Any]:
     """Owner-reserved restore of the Claude CLI store from a capture (ADR 0130).
 
@@ -3874,6 +3875,7 @@ def claude_restore(
                 hub_git_sha=active["git_sha"],
                 post_check=claude_store.release_post_check(Path(active["root"])),
                 now=time.time(),
+                as_baseline=as_baseline,
             )
     except OSError as exc:
         if published is None:
@@ -3902,6 +3904,7 @@ def claude_restore_main(
             Path(args.source),
             discover=lambda: configured_release(installation, runner, runtime_owner),
             input_path=args.installation,
+            as_baseline=args.as_baseline,
         )
     except _CLAUDE_ERRORS as exc:
         result = _claude_failure(exc)
@@ -3951,26 +3954,31 @@ def main(
     parser.add_argument("--into")
     parser.add_argument("--wait")
     parser.add_argument("--from", dest="source")
+    parser.add_argument(
+        "--as-baseline",
+        action="store_true",
+        help="claude-restore only: start a new rollback history at the captured active CLI",
+    )
     args = parser.parse_args(argv)
+    if args.as_baseline and (
+        args.action != "claude-restore"
+        or "--as-baseline" not in (sys.argv[1:] if argv is None else argv)
+    ):
+        parser.error("--as-baseline must be explicit and belongs to claude-restore only")
     if args.action != "claude-capture" and (args.into is not None or args.wait is not None):
         parser.error("--into and --wait belong to claude-capture")
     if (args.action == "claude-restore") != (args.source is not None):
         parser.error("claude-restore requires --from, which belongs to it alone")
     if args.nightly and (args.action != "plan" or args.rollback_release is not None):
         parser.error("--nightly requires plan without --rollback-release")
-    if args.action == "claude-capture":
+    if args.action in {"claude-capture", "claude-restore"}:
         options = (args.release, args.rollback_release, args.window, args.plan, args.config)
         if any(options) or args.nightly or args.adopt or args.recover or args.drop_amendments:
-            parser.error("unsupported option for claude-capture")
+            parser.error("unsupported option for " + args.action)
         if args.candidate or args.candidate_version:
             parser.error("--candidate and --candidate-version belong to claude-promote")
-        return claude_capture_main(args, runner, inspect_process, runtime_owner, manager)
-    if args.action == "claude-restore":
-        options = (args.release, args.rollback_release, args.window, args.plan, args.config)
-        if any(options) or args.nightly or args.adopt or args.recover or args.drop_amendments:
-            parser.error("unsupported option for claude-restore")
-        if args.candidate or args.candidate_version:
-            parser.error("--candidate and --candidate-version belong to claude-promote")
+        if args.action == "claude-capture":
+            return claude_capture_main(args, runner, inspect_process, runtime_owner, manager)
         return claude_restore_main(args, runner, runtime_owner)
     if args.action in CLAUDE_ACTIONS:
         return claude_main(args, runner, inspect_process, runtime_owner, manager)

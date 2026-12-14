@@ -128,6 +128,10 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
   separately owned and authorized, not a first-editor gate.
   - Hub MUST hand off the set and restore procedure, identifying off-machine storage and separately
     held keys as external prerequisites without claiming a passed host drill.
+  - On explicit cold restore as a new Claude CLI baseline, Hub MUST verify the whole capture
+    and the exact saved active pair, preserve bans and proof limits, and start without earlier
+    rollback targets or candidates. Subsequent updates retain the normal rollback guarantees
+    ([ADR 0130](../decisions/0130-claude-store-archive-capture.md#start-a-new-rollback-history)).
 - **REQ-OPS-013 (Planned; ADR 0048):** Each monitoring cycle MUST record every evaluated alert in a
   bounded private atomic incident journal before Operations delivery, with episode identity/times
   and a runbook recommendation. It MUST contain no user content, paths, credentials or deployment
