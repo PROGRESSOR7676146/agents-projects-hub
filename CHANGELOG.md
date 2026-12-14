@@ -5,6 +5,20 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.52] - 2026-12-14
+
+- Claude CLI store (not yet active on any installation): `hub_deploy claude-capture` takes a
+  consistent archive slice under the deploy lock, and the owner-reserved `claude-restore` puts
+  a capture back before Hub starts, without running services, with a rollback boundary that never
+  reaches past what the capture proves (ADR 0130).
+- Store gating follows ADR 0129: a failed CLI is quarantined only against the predecessor it was
+  measured with, and inconclusive gates record nothing. Damaged quarantine records keep refusing
+  but no longer let pruning delete a build; `claude-status` lists them.
+- Claude deploy checks gate the worker configuration that actually runs, and a rollback after a
+  schema change checks the release it returns to.
+- An agent's answer may carry choice buttons directly above its letter line (ADR 0112).
+- The passive Codex restart check reports a listener moved aside and back during its read.
+
 ## [0.11.51] - 2026-12-12
 
 - Pressing «Свой вариант» on a reply or handoff card asks for text without starting a model.
