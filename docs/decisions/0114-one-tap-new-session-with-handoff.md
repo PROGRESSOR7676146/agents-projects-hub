@@ -231,3 +231,64 @@ admission.
 
 Costs accepted by the owner: the previous session no longer clarifies the
 variant; the successor, which receives the whole handoff, does.
+
+## Amendment 2026-12-14: choose the primary when a satellite wrote the answer
+
+The old control is conditional on the author being active. Under a satellite
+answer that looks like a silent failure. Hiding it loses a useful action;
+quietly promoting the author or passing notes to the current primary spends
+work in the wrong conversation. The owner chose an explicit two-agent action,
+not another provider switch and not a new collaboration role (REQ-CTX-009).
+
+- The original single-agent and empty `/model` successor paths stay separate.
+  For a satellite the Hub bot names both agents, the current primary, and the
+  cost: the unchosen agent must first close out. With options the first press
+  selects only a recipient; the next chooses the generic start, an option, or
+  a wait for the owner's own text. Without options the named press is final.
+  A normal switch, report, timer or recovery probe cannot authorize either job.
+- Reuse the existing outbox envelope with a **different binding** derived from
+  the saved answer, job, project, numeric topic, root, both session generations,
+  provider bindings, selections and routing epoch. Old readers cannot match it
+  to a single-agent job. New readers never reinterpret an old job binding.
+  Recheck the entire delivered outbox proof, current pair, local selections,
+  writers and later topic work inside admission. A switch away and back changes
+  the epoch. Only proven input absorbed by the source turn and, on the second
+  leg, the exact authorized closeout are exempt from the later-input guard.
+- The final owner input claims the card and queues an ordinary FIFO job in the
+  **other** existing session under the same immediate transaction. Its payload
+  is a fixed closeout instruction, not the handoff, variant or files. A typed
+  variant is the original local control input, not the worker payload. Another
+  authorized sender receives a durable refusal, not the selector's wait. An
+  unconfirmed database commit holds the input offset for redelivery; the
+  committed input claim prevents repeating the closeout. A terminal refusal
+  claims the text and closes its wait atomically so redelivery cannot fall
+  through to the primary. The closeout receives no mail or handoff prompt,
+  cannot absorb follow-up input,
+  and its report generates no follow-on handoff or reply choices. The two jobs
+  use the regular admission, writer, worker, root exclusion and delivery rules.
+- `runtime_checkpoints` stores a passive choice, a switch epoch and the single
+  pending leg keyed by the closeout job, not free text or provider credentials.
+  The job's unique key binds the card, role, option and pair. After a fully
+  processed Telegram update batch, only the Controller drains explicitly
+  requested work. It invokes no model itself. Successful execution requires
+  a nonempty report ending in the exact separate line «Завершение подтверждаю.»
+  and complete delivery receipts. This is the agent's attestation, not independent
+  verification of its filesystem work. A statement in any other turn has no effect.
+- After fresh project resolution, the Controller rechecks the intent, delivery,
+  saved source and both sessions. One HubState transaction consumes the intent,
+  archives exactly those two sessions, updates the primary, and queues one first
+  message in the chosen agent's fresh generation. The delivered report's numeric
+  message ID identifies this synthetic input; the report and earlier history are
+  not copied. A savepoint rolls back both archives on refusal. An uncertain
+  commit is read back via the checkpoint, never by repeating the closeout.
+  Failure, indeterminacy, disabled policy, stale proof or unconfirmed report
+  stops the sequence. No automatic fallback or assumption of successful cleanup.
+  Telegram edits are best effort, not authority. Refusal diagnostics use reason,
+  topic and card IDs only. A transient pre-admission refusal keeps the card.
+
+No schema, service, configuration, credential or default changes. The previous
+release ignores the dedicated checkpoints. As for other work, drain before
+changing releases; never downgrade with a closeout outstanding. Verify both
+choices, custom text, callback loss, unknown execution, rollback of both session
+changes and restart in `tests/test_paired_handoff.py`. A real two-agent delivery
+and operator acceptance are separate from automated evidence.

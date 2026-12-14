@@ -25,6 +25,7 @@ from .controller_admission import (
 )
 from .custom_choice_wait import close_wait, open_wait, pending_card, remind_once
 from .diagnostic_log import survived
+from .paired_handoff_controller import handle_pair, pair_variant
 from .reply_choices import CUSTOM_CHOICE_LABEL
 from .session_handoff import (
     HANDOFF_DONE_CALLBACK,
@@ -43,6 +44,9 @@ from .state_handoff import HandoffAdmission, has_later_handoff_input, is_model_h
 from .telegram import TelegramError, TopicCallback, TopicMessage
 
 STALE = "Кнопка устарела"
+OLD_PAIR = (
+    "Автор теперь не основной агент. Старая кнопка не меняет основного. Запросите новое резюме."
+)
 USED = "Кнопка уже использована"
 LOCAL_WRITER = "Сессией сейчас владеет локальный терминал: верни её в Telegram и нажми снова"
 WORK_RUNNING = "Идёт ход или доставка ответа: дождись окончания и нажми снова"
@@ -81,6 +85,8 @@ def handle_session_handoff(
     if not getattr(service.config, "session_handoff", False):
         _answer(service, callback.callback_id, "Кнопка новой сессии выключена в настройках Hub")
         return True
+    if callback.data.startswith("ho:p:"):
+        return handle_pair(service, callback, project_id, topic_id)
     parsed = parse_handoff_callback(callback.data)
     topic = state.find_topic(callback.chat_id, callback.thread_id)
     card, refusal = (
@@ -98,6 +104,16 @@ def handle_session_handoff(
         )
     )
     if card is None or topic is None:
+        if refusal == OLD_PAIR and state.claim_callback(
+            f"old-pair:{record}", observer_agent_id="hub"
+        ):
+            state.record_runtime_event(
+                "hub", "warning", "handoff_refused", f"legacy:{topic_id}:{callback.message_id}"
+            )
+            try:
+                service.telegram.send_html(callback.chat_id, callback.thread_id, OLD_PAIR)
+            except TelegramError as error:
+                survived("session_handoff.legacy", error)
         _answer(service, callback.callback_id, refusal or STALE)
         return True
     index = parsed[0] if parsed is not None else 0
@@ -287,6 +303,8 @@ def handle_custom_variant(
         if remind_once(state, message.chat_id, message.thread_id, card_id, observer=observer):
             service._send_text(message, VARIANT_NEEDS_TEXT)
         return None
+    if (handled := pair_variant(service, message, topic, card_id)) is not None:
+        return handled
     card, refusal = _resolve(
         state, message.chat_id, message.thread_id, card_id, topic, topic.topic_id, project_id, None
     )
@@ -379,6 +397,8 @@ def _session_refusal(state: Any, topic_id: int, job: Any) -> str | None:
             state._connection, state.get_session(job.session_id), active
         )
     ):
+        if state.get_session(job.session_id).status == "satellite":
+            return OLD_PAIR
         return "Кнопка относится к прошлой сессии: в теме уже другая сессия"
     if has_later_handoff_input(
         state._connection,

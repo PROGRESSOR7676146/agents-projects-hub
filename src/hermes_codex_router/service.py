@@ -84,6 +84,7 @@ from .model_selection import (
 )
 from .notice_copy import limit_notice, not_started_notice
 from .owner_decision_callback import OWNER_DECISION_PREFIXES, handle_owner_decision_callback
+from .paired_handoff_controller import settle_closeouts
 from .private_turn_widget_controller import try_handle_private_widget_command
 from .project_editing import ProjectEditStore
 from .project_onboarding import ProjectOnboardingStore
@@ -3700,6 +3701,9 @@ class ProjectHubService:
                         # unaccepted productive update on the next poll.
                         stop.wait(1)
                         break
+                else:
+                    if ingress_identity == "hub" and not stop.is_set():
+                        settle_closeouts(self)
             except TelegramError as exc:
                 self._record_telegram_poll_failure(ingress_identity, exc)
                 self._publish_runtime_health(force=True)

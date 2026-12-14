@@ -12,7 +12,7 @@ from .artifacts import artifact_spool_root, remove_spooled_artifact, verify_spoo
 from .delivery_retry import delivery_retry_delay, retryable_delivery_failure
 from .receipt_commit import commit_receipt
 from .reply_choices import CHOICE_PROMPT_HTML, keyboard, parse_choice_part
-from .session_handoff import HANDOFF_PROMPT_HTML, parse_handoff_part
+from .session_handoff import HANDOFF_PROMPT_HTML, handoff_binding, parse_handoff_part
 from .session_handoff import keyboard as handoff_keyboard
 from .state_delivery import DeliveryStateFacade, TelegramOutboxRecord
 from .telegram import TelegramError
@@ -139,12 +139,16 @@ def deliver_final_part(
                 reply_markup=keyboard(*choice),
             )
         elif (handoff := parse_handoff_part(part.telegram_html)) is not None and handoff[1]:
-            # The Hub bot receives the press (ADR 0114), as for choices.
+            # Never turn a legacy button into two-turn authority. If a participant
+            # changed before send, deliver a reason instead of an unusable control.
+            if handoff[1] == handoff_binding(outbox.job_id):
+                prompt, markup = HANDOFF_PROMPT_HTML, handoff_keyboard(*handoff)
+            elif pair := delivery.handoff_pair(outbox.job_id, bool(handoff[0]), handoff[1]):
+                prompt, markup = pair.question(), pair.keyboard()
+            else:
+                prompt, markup = "Сессии изменились. Запросите новое резюме.", None
             message_id = (choice_telegram or telegram).send_html(
-                outbox.chat_id,
-                outbox.thread_id,
-                HANDOFF_PROMPT_HTML,
-                reply_markup=handoff_keyboard(*handoff),
+                outbox.chat_id, outbox.thread_id, prompt, reply_markup=markup
             )
         elif (snapshot := parse_prompt_part(part.telegram_html)) is not None:
             # Only the Hub bot receives the press (ADR 0107).

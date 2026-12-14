@@ -15,6 +15,7 @@ from .delivery_hold_predicates import nonblocking_execution_notice, outbox_deliv
 from .delivery_policy_predicates import standing_final_release
 from .delivery_receipts import DeliveryReceipts
 from .delivery_wait import prepare_delivery_waits
+from .paired_handoff import CLOSE_PREFIX, snapshot
 from .reply_choices import choice_part_html, session_binding, split_choice_suffix
 from .session_handoff import TOO_LONG_NOTICE_HTML as HANDOFF_TOO_LONG_NOTICE_HTML
 from .session_handoff import enabled as handoff_enabled
@@ -258,6 +259,13 @@ class DeliveryStateFacade:
         handoff: tuple[str, ...] | None = None
         if not choices:
             visible_html, handoff = split_handoff_suffix(visible_html)
+        if (choices or handoff is not None) and self._connection.execute(
+            """SELECT 1 FROM telegram_outbox o JOIN provider_jobs j USING(job_id)
+               WHERE o.outbox_id=? AND j.idempotency_key GLOB ?""",
+            (outbox_id, CLOSE_PREFIX + "*"),
+        ).fetchone():
+            # A closeout report may never offer another productive control.
+            choices, handoff = (), None
         parts = split_telegram_html(visible_html)
         for part_index, part in enumerate(parts, start=1):
             self._connection.execute(
@@ -339,7 +347,15 @@ class DeliveryStateFacade:
             return None
         if not handoff_fits(*extracted):
             return HANDOFF_TOO_LONG_NOTICE_HTML
+        pair = snapshot(self._connection, str(row[0]), bool(labels))
+        if pair is not None:
+            # Keep the v1 envelope. A pre-pair reader rejects the unfamiliar binding.
+            return handoff_part_html(labels, pair.token[:12])
         return handoff_part_html(labels, handoff_binding(str(row[0])))
+
+    def handoff_pair(self, job_id: str, options: bool, binding: str):
+        pair = snapshot(self._connection, job_id, options)
+        return pair if pair and pair.token[:12] == binding else None
 
     def get_outbox(self, outbox_id: str) -> TelegramOutboxRecord:
         row = self._connection.execute(

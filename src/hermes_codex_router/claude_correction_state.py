@@ -103,6 +103,7 @@ class ClaudeCorrectionState:
         ).fetchone()
         if (
             run is None
+            or str(row["idempotency_key"]).startswith("handoff-close:")
             or row["model"] != row["current_model"]
             or row["effort"] != row["current_effort"]
             or run["terminal_count"] != 0

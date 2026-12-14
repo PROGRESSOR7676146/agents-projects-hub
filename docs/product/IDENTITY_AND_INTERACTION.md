@@ -221,7 +221,7 @@ addressing (ADR 0111).
 - **REQ-CTX-009 (Implemented, ADR 0114; default-off):** With the Hub bot, external queue/outbox
   and a local opt-in, an agent MAY end a final answer with the exact last line `[[handoff]]` or
   `[[handoff: A | B]]` (one to five options) outside code fences. After every part and file of
-  that answer, the Hub bot MUST then show «Новая сессия с handoff» and one «▶ <option>» per option;
+  an active agent’s answer, the Hub bot MUST then show «Новая сессия с handoff» and one «▶ <option>» per option;
   Hub numbers the options and adds «Свой вариант» last. Its press MUST NOT call a model or open a
   session: Hub asks the owner to type the variant and leaves one passive, unexpiring mark per topic
   (a newer press replaces it, any other input withdraws it). The owner's next plain text then
@@ -241,7 +241,20 @@ addressing (ADR 0111).
     switch MUST invalidate the recorded model-selection chain. A press during pending or
     running work or while a local writer owns the target MUST refuse. A repeat MUST report the
     first use. The marker, delivery, retries and restarts MUST NOT admit input. The control
-    grants no approval, stop, writer or routing authority.
+    grants no approval, stop, writer or implicit routing authority.
+  - When a satellite wrote the answer, a new card MUST instead identify the author and current
+    primary, and offer either as the next primary. It MUST explain that the other agent first
+    closes its current session under project rules, preserves important work and open checks,
+    removes only its own unnecessary temporary resources and reports. If options exist, select
+    the agent first, then the task. A custom choice waits for the selecting owner's plain text.
+    No model, routing or session change is allowed before that final decision.
+  - Only that explicit decision authorizes two ordered jobs: the fixed closeout, then, only after
+    a confirmed and fully delivered report, one first input built from the saved answer and
+    owner choice. Both sessions MUST still match, be Telegram-owned and have no intervening
+    work. Archive both without deleting history and start the chosen primary atomically with its
+    first input. Leave other sessions alone. An old card MUST NOT gain two-agent authority.
+    Failure, unknown execution or delivery, or lost proof MUST NOT imply success. Surface the
+    reason in the card or topic; a repeat or restart MUST NOT repeat either job.
 
 ### Explicit Claude Code/Codex collaboration
 

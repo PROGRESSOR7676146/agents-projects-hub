@@ -1015,6 +1015,8 @@ class ExternalQueueWorker:
 
     def _turn_notes(self, job: ProviderJobRecord) -> str:
         """Per-turn mail addresses (ADR 0112) and the session handoff note (ADR 0114)."""
+        if job.idempotency_key.startswith("handoff-close:"):
+            return ""  # A closeout cannot propose another handoff or a letter.
         notes = (self.letters.contacts_prompt(job), handoff_turn_note(self.state))
         return "\n\n".join(note for note in notes if note)
 

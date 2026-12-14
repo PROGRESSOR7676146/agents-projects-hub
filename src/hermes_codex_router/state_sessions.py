@@ -512,6 +512,12 @@ class SessionsStateFacade:
             else:
                 clear_model_handoff(self._connection, topic_id)
                 if current is not None:
+                    # Switching away and back must not resurrect a two-agent card.
+                    self._connection.execute(
+                        """INSERT INTO runtime_checkpoints VALUES (?,1,?) ON CONFLICT(checkpoint_key)
+                           DO UPDATE SET integer_value=integer_value+1,updated_at=excluded.updated_at""",
+                        (f"pair-epoch:{topic_id}", now),
+                    )
                     self._connection.execute(
                         "UPDATE agent_sessions SET status = 'satellite', updated_at = ? "
                         "WHERE session_id = ?",
@@ -591,6 +597,31 @@ class SessionsStateFacade:
         )
         return self._insert_session(
             topic_id, previous.agent_id, previous.model, previous.effort, "active"
+        )
+
+    def finish_pair_in_transaction(
+        self, primary: SessionRecord, author: SessionRecord, chosen: SessionRecord
+    ) -> SessionRecord:
+        """Only the two participants retire; caller owns the successor's first admission."""
+        if not self._connection.in_transaction or chosen not in (primary, author):
+            raise self._state_error("paired rotation requires the admission transaction")
+        self._require_control_snapshot(primary.topic_id, primary.session_id)
+        clear_model_handoff(self._connection, primary.topic_id)
+        now = self._now()
+        archived = self._connection.execute(
+            """UPDATE agent_sessions SET status='archived',updated_at=? WHERE topic_id=?
+               AND writer_mode='telegram' AND ((session_id=? AND status='active') OR
+               (session_id=? AND status='satellite'))""",
+            (now, primary.topic_id, primary.session_id, author.session_id),
+        )
+        if archived.rowcount != 2:
+            raise self._state_error("handoff participants changed")
+        self._connection.execute(
+            "UPDATE topics SET active_agent_id=?,updated_at=? WHERE topic_id=?",
+            (chosen.agent_id, now, primary.topic_id),
+        )
+        return self._insert_session(
+            primary.topic_id, chosen.agent_id, chosen.model, chosen.effort, "active"
         )
 
     def replace_active_session(
