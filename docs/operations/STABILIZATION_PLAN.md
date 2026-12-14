@@ -182,8 +182,8 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   the installed system. Before cutover, verify offline restoration of the current
   and return selections, objects and pair evidence with the archive consumer:
   `claude-capture`, `claude-restore` (before Hub starts, without running units)
-  and the rollback boundary are in source (ADR 0130); a joint cold restore with the archive consumer remains before
-  activation.
+  and the rollback boundary are released in v0.11.52 (ADR 0130); a joint cold
+  restore with the archive consumer remains before activation.
   Offline tests and a real-CLI gate run cover the source.
 - Local no-tlive mode (ADR 0116, v0.11.33): pending the switch of an installation in the
   order of the [deploy runbook](HUB_DEPLOY.md#switching-tlive-off): the doctor
