@@ -190,6 +190,11 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   reports tlive switched off before the service stops, a monitor run raises no
   tlive alert, the next owner-initiated Codex turn completes, and the way back
   is rehearsed.
+- Two-agent handoff (ADR 0114 amendment): pending release and a controlled Telegram
+  check in an isolated test topic. Exercise each primary choice, a typed variant,
+  an unconfirmed closeout and a repeated press. Read back the closeout delivery,
+  both old sessions, new default recipient, sole first input and final receipt.
+  Do not use a working topic or real cleanup targets for this check.
 - One-tap new session with handoff (ADR 0114, v0.11.32): installed and enabled.
   Owner acceptance from a phone in a Claude topic at revision `6080628`
   (2026-11-26): the control appeared after an answer ending with

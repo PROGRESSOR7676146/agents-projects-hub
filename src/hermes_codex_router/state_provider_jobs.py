@@ -919,7 +919,11 @@ class ProviderJobsStateFacade:
                 (parent_job_id,),
             ).fetchone()
             # Nothing joins a turn that a pending emergency stop is ending.
-            if parent is None or self.pending_stop_for_job(parent_job_id) is not None:
+            if (
+                parent is None
+                or str(parent["idempotency_key"]).startswith("handoff-close:")
+                or self.pending_stop_for_job(parent_job_id) is not None
+            ):
                 return None
             if control_owner_for_topic(self._connection, int(parent["topic_id"])) is not None:
                 return None

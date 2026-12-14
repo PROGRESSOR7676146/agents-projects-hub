@@ -116,7 +116,12 @@ _CLAUDE_ABSORBED = """
 
 
 def has_later_handoff_input(
-    db: sqlite3.Connection, topic_id: int, handoff: HandoffAdmission
+    db: sqlite3.Connection,
+    topic_id: int,
+    handoff: HandoffAdmission,
+    *,
+    whole_topic: bool = False,
+    except_job: str | None = None,
 ) -> bool:
     claude_tables = (
         db.execute(
@@ -127,12 +132,15 @@ def has_later_handoff_input(
     absorbed = _ABSORBED_INTO_SOURCE.format(claude=_CLAUDE_ABSORBED if claude_tables else "")
     row = db.execute(
         f"""SELECT 1 FROM provider_jobs later
-            WHERE later.topic_id = :topic AND later.session_id = :session
+            WHERE later.topic_id = :topic AND (:whole_topic OR later.session_id = :session)
+              AND later.job_id IS NOT :except_job
               AND later.topic_sequence > :sequence
               AND COALESCE({absorbed}, 0) = 0 LIMIT 1""",
         {
             "topic": topic_id,
             "session": handoff.source_session_id,
+            "whole_topic": whole_topic,
+            "except_job": except_job,
             "sequence": handoff.source_sequence,
             "source": handoff.source_job_id,
         },

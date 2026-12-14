@@ -81,8 +81,8 @@ class DeliveryReceipts:
             return None
         return attempt
 
-    def _terminal_outbox_is_receipt_verified(self, outbox_id: str) -> bool:
-        """Require whole-result v1 evidence before retiring any document artifact."""
+    def terminal_outbox_is_receipt_verified(self, outbox_id: str) -> bool:
+        """Require whole-result v1 evidence before relying on the complete delivery."""
         outbox = self.db.execute(
             "SELECT status,delivered_at FROM telegram_outbox WHERE outbox_id=?", (outbox_id,)
         ).fetchone()
@@ -121,7 +121,7 @@ class DeliveryReceipts:
         schema migration as well as the live terminal-delivery transaction;
         incomplete historical rows stay absent rather than being inferred.
         """
-        if not self._terminal_outbox_is_receipt_verified(outbox_id):
+        if not self.terminal_outbox_is_receipt_verified(outbox_id):
             return None
         part = self.db.execute(
             """SELECT outbox.delivered_at AS terminal_delivered_at,
@@ -180,7 +180,7 @@ class DeliveryReceipts:
     def retire_terminal_artifacts(self, outbox_id: str) -> bool:
         """Append proof only for a complete exact result; otherwise retain every artifact."""
         self._require_transaction()
-        if not self._terminal_outbox_is_receipt_verified(outbox_id):
+        if not self.terminal_outbox_is_receipt_verified(outbox_id):
             return False
         parts = self.db.execute(
             """SELECT part_index FROM telegram_outbox_parts

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .state_values import _now
+
 _OPEN = "hwait"
 _CLOSE = "hwend"
 _REMINDED = "hwrem"
@@ -29,6 +31,23 @@ def _attempts(state: Any, chat_id: int, thread_id: int, card_id: int) -> int:
         (_key(_OPEN, chat_id, thread_id, card_id) + ":%",),
     ).fetchone()
     return int(row[0])
+
+
+def mark_wait_in_transaction(
+    state: Any, chat_id: int, thread_id: int, card_id: int, *, opening: bool
+) -> bool:
+    """Pair choice and its generic wait must commit together with the owner's claim."""
+    db = state._connection
+    if not db.in_transaction:
+        raise RuntimeError("missing variant transaction")
+    attempt = _attempts(state, chat_id, thread_id, card_id) - (0 if opening else 1)
+    key = _key(_OPEN if opening else _CLOSE, chat_id, thread_id, card_id)
+    return bool(
+        db.execute(
+            "INSERT OR IGNORE INTO observed_callbacks VALUES (?, 'hub', ?)",
+            (f"{key}:{attempt}", _now()),
+        ).rowcount
+    )
 
 
 def open_wait(state: Any, chat_id: int, thread_id: int, card_id: int, *, observer: str) -> None:
