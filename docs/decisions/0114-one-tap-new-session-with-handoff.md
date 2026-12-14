@@ -257,8 +257,10 @@ not another provider switch and not a new collaboration role (REQ-CTX-009).
 - The final owner input claims the card and queues an ordinary FIFO job in the
   **other** existing session under the same immediate transaction. Its payload
   is a fixed closeout instruction, not the handoff, variant or files. A typed
-  variant is the original local control input, not the worker payload. The
-  closeout receives no mail or handoff prompt, cannot absorb follow-up input,
+  variant is the original local control input, not the worker payload. Another
+  authorized sender receives a durable refusal, not the selector's wait. An
+  unconfirmed database commit holds the input offset for redelivery; the
+  committed input claim prevents repeating the closeout. The closeout receives no mail or handoff prompt, cannot absorb follow-up input,
   and its report generates no follow-on handoff or reply choices. The two jobs
   use the regular admission, writer, worker, root exclusion and delivery rules.
 - `runtime_checkpoints` stores a passive choice, a switch epoch and the single

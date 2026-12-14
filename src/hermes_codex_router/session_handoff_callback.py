@@ -44,7 +44,9 @@ from .state_handoff import HandoffAdmission, has_later_handoff_input, is_model_h
 from .telegram import TelegramError, TopicCallback, TopicMessage
 
 STALE = "Кнопка устарела"
-OLD_PAIR = "Старая кнопка дополнительного агента не выбирает основного. Запросите новое резюме."
+OLD_PAIR = (
+    "Автор теперь не основной агент. Старая кнопка не меняет основного. Запросите новое резюме."
+)
 USED = "Кнопка уже использована"
 LOCAL_WRITER = "Сессией сейчас владеет локальный терминал: верни её в Telegram и нажми снова"
 WORK_RUNNING = "Идёт ход или доставка ответа: дождись окончания и нажми снова"

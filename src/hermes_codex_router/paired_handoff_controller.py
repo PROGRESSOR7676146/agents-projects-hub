@@ -187,6 +187,8 @@ def handle_pair(service: Any, cb: TopicCallback, project_id: str, topic_id: int)
                     answer = "Задание на завершение принято"
                     text = _stage(card, side)
         _edit(service, cb.chat_id, cb.message_id, text, keys)
+    except sqlite3.Error:
+        answer = "Не удалось подтвердить приём. Повторное нажатие не продублирует работу."
     except StateError as exc:
         code = exc.code if isinstance(exc, Refusal) else "guard"
         _refuse(service, topic, cb.message_id, code, terminal=code in ("changed", "later"))
@@ -196,12 +198,28 @@ def handle_pair(service: Any, cb: TopicCallback, project_id: str, topic_id: int)
 
 
 def pair_variant(service: Any, message: TopicMessage, topic: Any, card_id: int) -> bool | None:
+    """The poller must not advance past a text with an uncertain admission commit."""
+    try:
+        return _pair_variant(service, message, topic, card_id)
+    except sqlite3.Error as exc:
+        from .service import QueueAcceptanceError
+
+        raise QueueAcceptanceError("paired variant admission unconfirmed") from exc
+
+
+def _pair_variant(service: Any, message: TopicMessage, topic: Any, card_id: int) -> bool | None:
     state = service.state
     key = choice_key(topic, card_id)
     if checkpoint(state, key) not in (2, 3):
         return None
     if checkpoint(state, key + ":owner") != message.sender_id:
-        return False
+        # Never turn another authorized sender's text into the selector's decision.
+        if state.claim_message(message.chat_id, message.message_id, observer_agent_id="hub"):
+            service._send_text(
+                message,
+                "Сообщение не принято: свой вариант вводит тот, кто выбрал продолжение. Повторите после завершения выбора.",
+            )
+        return True
 
     try:
         with state._immediate_transaction():
@@ -251,12 +269,13 @@ def settle_closeouts(service: Any) -> None:
 def _drain(service: Any) -> None:
     state = service.state
     db = state._connection
+    # Bound synchronous project/Git validation to one intent per successful poll.
     pending = db.execute(
         """SELECT c.checkpoint_key,c.integer_value,j.job_id FROM runtime_checkpoints c
         JOIN provider_jobs j ON j.job_id=substr(c.checkpoint_key,?)
         LEFT JOIN telegram_outbox o ON o.job_id=j.job_id
         WHERE c.checkpoint_key GLOB ? AND (j.status IN ('completed','failed','cancelled','indeterminate')
-        OR o.status IN ('unknown','failed')) LIMIT 10""",
+        OR o.status IN ('unknown','failed')) ORDER BY c.updated_at,c.checkpoint_key LIMIT 1""",
         (len(CLOSE_PREFIX) + 1, CLOSE_PREFIX + "*"),
     ).fetchall()
     for key, owner, job_id in pending:

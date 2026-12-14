@@ -346,7 +346,7 @@ class PairTests(unittest.TestCase):
             self.legacy_card()
         key = f"ho:0:{handoff_binding(self.source.job_id)}"
         self.press(self.card_id, key)
-        self.assertIn("дополнительного агента", self.hub.sent[-1][-1])
+        self.assertIn("не основной агент", self.hub.sent[-1][-1])
         self.assertEqual(self.count(), 1)
         self.press(self.card_id, key, callback_id="again")
         self.assertEqual(len(self.hub.sent), 2)
@@ -436,3 +436,71 @@ class PairTests(unittest.TestCase):
         self.assertIn("неизвестен", self.hub.calls[-1][1]["text"])
         self.assertEqual(self.state.get_session(self.s1.session_id).status, "active")
         self.assertEqual(self.count(), 2)
+
+    def test_other_owner_text_is_durably_refused_without_spending_wait(self) -> None:
+        from hermes_codex_router.custom_choice_wait import pending_card
+
+        self.service.config = replace(self.service.config, owner_user_ids=(42, 43))
+        self.card()
+        self.click(0, first=True)
+        self.click(-1)
+        other = replace(self.variant_message("Not the selector"), sender_id=43)
+        self.assertTrue(self.variant(other))
+        self.assertTrue(self.state.message_already_observed(other.chat_id, other.message_id))
+        self.assertIn("не принято", self.hub.sent[-1][-1])
+        self.assertEqual(pending_card(self.state, other.chat_id, other.thread_id), self.card_id)
+        self.assertEqual(self.count(), 1)
+        self.assertTrue(self.variant(self.variant_message("Actual decision", 701)))
+        self.assertEqual(self.count(), 2)
+
+    def test_database_failure_during_variant_requires_ingress_redelivery(self) -> None:
+        import sqlite3
+        from unittest.mock import patch
+
+        from hermes_codex_router.custom_choice_wait import pending_card
+        from hermes_codex_router.service import QueueAcceptanceError
+
+        self.card()
+        self.click(1, first=True)
+        self.click(-1)
+        msg = self.variant_message("Retry exactly once")
+        with patch(
+            "hermes_codex_router.provider_admission_state.ProviderAdmissionState.admit_in_transaction",
+            side_effect=sqlite3.OperationalError("busy"),
+        ):
+            with self.assertRaises(QueueAcceptanceError):
+                self.variant(msg)
+        self.assertFalse(self.state.message_already_observed(msg.chat_id, msg.message_id))
+        self.assertEqual(pending_card(self.state, msg.chat_id, msg.thread_id), self.card_id)
+        self.assertEqual(self.count(), 1)
+        self.assertTrue(self.variant(msg))
+        self.assertEqual(self.count(), 2)
+
+    def test_lost_commit_reply_keeps_one_closeout(self) -> None:
+        import sqlite3
+        from contextlib import contextmanager
+        from unittest.mock import patch
+
+        from hermes_codex_router.service import QueueAcceptanceError
+
+        self.card()
+        self.click(1, first=True)
+        self.click(-1)
+        msg = self.variant_message("Lost commit reply")
+        original = self.state._immediate_transaction
+
+        @contextmanager
+        def ambiguous():
+            with original():
+                yield
+            raise sqlite3.OperationalError("commit reply lost")
+
+        with patch.object(self.state, "_immediate_transaction", ambiguous):
+            with self.assertRaises(QueueAcceptanceError):
+                self.variant(msg)
+        self.restart()
+        self.assertTrue(self.state.message_already_observed(msg.chat_id, msg.message_id))
+        self.assertIsNone(self.variant(msg))
+        self.assertEqual(self.count(), 2)
+        self.complete("codex", "Saved files.\nЗавершение подтверждаю.")
+        self.check_success("claude", msg.text)
