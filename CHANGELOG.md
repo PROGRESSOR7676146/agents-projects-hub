@@ -5,6 +5,15 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.54] - 2026-12-14
+
+- After a satellite agent answers, the owner can choose which agent continues in a new
+  session. Hub waits for the other agent’s confirmed, delivered closeout before starting
+  the chosen agent. This uses the existing opt-in handoff setting (ADR 0114).
+- During a cold restore, `claude-restore --as-baseline` can start a new rollback history
+  at the verified Claude CLI build. Older builds are not rollback targets in this mode.
+  Ordinary restore is unchanged (ADR 0130).
+
 ## [0.11.53] - 2026-12-14
 
 - Establish a new schema-63 compatibility baseline for nightly Hub updates after the Claude
