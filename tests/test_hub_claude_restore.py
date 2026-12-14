@@ -188,16 +188,24 @@ class BoundaryTests(RestoreFixture):
 
     def test_status_names_damaged_quarantine_records(self) -> None:
         active, seeded = self.promoted()
-        store_mod._record(self.store, "quarantine", HUB, active["sha256"], {"failure": "x"})
+        legacy = {"failure": "x", "passed": False, "hub_git_sha": HUB, "sha256": active["sha256"]}
+        store_mod._record(self.store, "quarantine", HUB, active["sha256"], legacy)
         damaged = {"scope": "predecessor", "previous_sha256": None}
         store_mod._record(self.store, "quarantine", OTHER_HUB, active["sha256"], damaged)
+        store_mod._record(self.store, "quarantine", OTHER_HUB, seeded["sha256"], {})
         (self.store / "quarantine" / "not-a-pair.json").write_text("{}")
         status = store_mod.status(self.store, hub_git_sha=HUB, now=self.now)
         self.assertEqual(
             status["damaged_quarantine"],
             {
-                "count": 2,
-                "names": sorted([OTHER_HUB + "-" + active["sha256"] + ".json", "not-a-pair.json"]),
+                "count": 3,
+                "names": sorted(
+                    [
+                        OTHER_HUB + "-" + active["sha256"] + ".json",
+                        OTHER_HUB + "-" + seeded["sha256"] + ".json",
+                        "not-a-pair.json",
+                    ]
+                ),
             },
         )
 
@@ -638,16 +646,17 @@ class RestoreCommandTests(RestoreFixture):
 
         with (
             patch.object(hub_deploy, "load_installation", side_effect=load),
-            patch.object(hub_deploy, "discover_installation", return_value=self.active()),
+            patch.object(hub_deploy, "configured_release", return_value=self.active()),
+            patch.object(hub_deploy, "discover_installation", side_effect=AssertionError),
             patch.object(store_mod, "release_post_check", return_value=self.post_check),
         ):
             output = io.StringIO()
             with redirect_stdout(output):
-                code = hub_deploy.claude_restore_main(args, _no_run, None, lambda p: 0, object())
+                code = hub_deploy.claude_restore_main(args, _no_run, lambda p: 0)
             self.assertEqual((code, json.loads(output.getvalue())["outcome"]), (0, "restored"))
             output = io.StringIO()
             with redirect_stdout(output):
-                code = hub_deploy.claude_restore_main(args, _no_run, None, lambda p: 0, object())
+                code = hub_deploy.claude_restore_main(args, _no_run, lambda p: 0)
         self.assertEqual(code, 3)
         self.assertIn("absent or empty", json.loads(output.getvalue())["reason"])
         self.assertEqual(calls, [{"store_may_be_absent": True}] * 2)

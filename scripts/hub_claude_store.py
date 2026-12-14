@@ -713,24 +713,47 @@ def _quarantine_verdict(
         path.lstat()
     except FileNotFoundError:
         return False
+    except OSError:
+        return None  # a lookup that failed is no evidence of absence
     try:
         record = _read_json(path)
     except (OSError, ValueError, StoreRefused):
         return None
-    if record.get("scope") != "predecessor":
-        return True
+    if "scope" not in record:
+        return True if _release_wide(record, hub_git_sha, digest) else None
+    if record["scope"] != "predecessor":
+        return None
     previous = record.get("previous_sha256")
     if not isinstance(previous, str) or _HEX.fullmatch(previous) is None:
         return None
     return previous == after
 
 
+def _release_wide(record: dict[str, Any], hub_git_sha: str, digest: str) -> bool:
+    """Only the two writers of unscoped records: an abandoned switch, an ADR 0113 gate."""
+    if record.get("failure") == "abandoned_by_switch":
+        return record.get("outcome") in ("success", "revert")
+    failure = record.get("failure")
+    # An ADR 0129 verdict that lost its scope still carries its baseline run.
+    return (
+        "baseline" not in record
+        and "confirmation" not in record
+        and record.get("passed") is False
+        and isinstance(failure, str)
+        and bool(failure)
+        and record.get("hub_git_sha") == hub_git_sha
+        and record.get("sha256") == digest
+    )
+
+
 def quarantined(store: Path, hub_git_sha: str, digest: str, *, after: str | None = None) -> bool:
     """Whether this release refuses the CLI when it would follow ``after``.
 
     A gate verdict binds only the predecessor it was measured against (ADR 0129);
-    every other record, including ADR 0113 verdicts, refuses for the release.
-    A damaged record is not evidence that the refusal is absent, so it refuses.
+    an unscoped record of an abandoned switch or a failed ADR 0113 gate refuses
+    for the release. Any other shape is damaged: it is not evidence that the
+    refusal is absent, so it refuses, but it is no verdict for ``prune`` to
+    delete a build on.
     """
     return _quarantine_verdict(store, hub_git_sha, digest, after=after) is not False
 

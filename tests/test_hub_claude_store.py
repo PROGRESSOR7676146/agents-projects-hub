@@ -483,6 +483,113 @@ class ReviewRegressionTests(StoreFixture):
                     )
                 )
 
+    def test_a_record_of_unknown_shape_is_damaged_not_a_release_verdict(self) -> None:
+        # Only a record without a scope that names its failure is an ADR 0113
+        # verdict; prune once deleted a candidate, its receipt and another
+        # release's evidence on any other shape (external backup consumer,
+        # 2026-12-14).
+        shapes: dict[str, Any] = {
+            "empty": {},
+            "null scope": {"scope": None, "failure": "x"},
+            "misspelt scope": {"scope": "predecesor", "previous_sha256": "f" * 64},
+            "list scope": {"scope": ["predecessor"], "failure": "x"},
+            "null failure": {"failure": None},
+            "empty failure": {"failure": ""},
+            "numeric failure": {"failure": 7},
+            "bare failure": {"failure": "timeout"},
+            "passed gate": {"failure": "x", "passed": True, "hub_git_sha": OTHER_HUB},
+            "other identity": {"failure": "x", "passed": False, "hub_git_sha": HUB},
+            "switch without outcome": {"failure": "abandoned_by_switch"},
+            "list outcome": {"failure": "abandoned_by_switch", "outcome": []},
+            "object outcome": {"failure": "abandoned_by_switch", "outcome": {}},
+        }
+        for name, shape in shapes.items():
+            with self.subTest(name):
+                self.setUp()
+                first = self.seed()
+                newer = self.admit("2.1.330", self.now - 5 * DAY)
+                digest = newer["sha256"]
+                evidence = {"hub_git_sha": HUB, "sha256": digest, "passed": True}
+                store_mod._record(self.store, "pairs", HUB, digest, evidence)
+                store_mod._record(self.store, "quarantine", OTHER_HUB, digest, shape)
+                store_mod.prune(self.store, now=self.now)
+                self.assertTrue(store_mod.object_path(self.store, digest).exists())
+                self.assertTrue((self.store / "candidates" / f"{digest}.json").exists())
+                self.assertTrue(store_mod.has_pair(self.store, HUB, digest))
+                self.assertIsNone(
+                    store_mod._quarantine_verdict(
+                        self.store, OTHER_HUB, digest, after=first["sha256"]
+                    )
+                )
+                self.assertTrue(
+                    store_mod.quarantined(self.store, OTHER_HUB, digest, after=first["sha256"])
+                )
+                self.assertEqual(
+                    store_mod.damaged_quarantine(self.store)["names"],
+                    [f"{OTHER_HUB}-{digest}.json"],
+                )
+
+    def test_a_predecessor_verdict_without_its_scope_is_damaged(self) -> None:
+        # Its baseline run tells it from an ADR 0113 gate (review, 2026-12-14).
+        for name in ("scoped", "scope removed"):
+            with self.subTest(name):
+                self.setUp()
+                active = self.seed()
+                bad = self.admit("2.1.330", self.now - 5 * DAY)
+                self.gate_failures.add("2.1.330")
+                verdict = store_mod.run_pair_gate(
+                    self.store, self.gate, HUB, bad, active, now=self.now
+                )
+                self.assertEqual(verdict["scope"], "predecessor")
+                path = self.store / "quarantine" / f"{HUB}-{bad['sha256']}.json"
+                if name == "scope removed":
+                    record = json.loads(path.read_text())
+                    del record["scope"]
+                    store_mod._write_json(path, record)
+                store_mod.prune(self.store, now=self.now)
+                kept = store_mod.object_path(self.store, bad["sha256"]).exists()
+                self.assertEqual(kept, name == "scope removed")
+                self.assertEqual(store_mod.damaged_quarantine(self.store)["count"], int(kept))
+
+    def test_a_record_that_cannot_be_looked_up_is_damaged(self) -> None:
+        self.seed()
+        newer = self.admit("2.1.330", self.now - 5 * DAY)
+        store_mod._record(self.store, "quarantine", OTHER_HUB, newer["sha256"], {})
+        quarantine = self.store / "quarantine"
+        quarantine.chmod(0o600)  # names are listed, entries cannot be looked up
+        self.addCleanup(quarantine.chmod, 0o700)
+        self.assertEqual(store_mod.damaged_quarantine(self.store)["count"], 1)
+        self.assertTrue(store_mod.quarantined(self.store, OTHER_HUB, newer["sha256"]))
+        store_mod.prune(self.store, now=self.now)
+        self.assertTrue(store_mod.object_path(self.store, newer["sha256"]).exists())
+
+    def test_release_wide_verdicts_of_any_release_delete_their_candidate(self) -> None:
+        # Retention follows every release's valid refusal, not only the active
+        # one's; prune has no Hub revision (ADR 0129).
+        for name in ("gate verdict", "abandoned switch", "beside a damaged record"):
+            with self.subTest(name):
+                self.setUp()
+                self.seed()
+                newer = self.admit("2.1.330", self.now - 5 * DAY)
+                digest = newer["sha256"]
+                shape: dict[str, Any] = {"failure": "abandoned_by_switch", "outcome": "revert"}
+                if name != "abandoned switch":
+                    shape = {
+                        "failure": "resume_failed",
+                        "passed": False,
+                        "hub_git_sha": OTHER_HUB,
+                        "sha256": digest,
+                    }
+                if name == "beside a damaged record":
+                    store_mod._record(self.store, "quarantine", HUB, digest, {})
+                store_mod._record(self.store, "quarantine", OTHER_HUB, digest, shape)
+                store_mod.prune(self.store, now=self.now)
+                self.assertFalse(store_mod.object_path(self.store, digest).exists())
+                self.assertEqual(
+                    store_mod.damaged_quarantine(self.store)["count"],
+                    1 if name == "beside a damaged record" else 0,
+                )
+
     def test_reverse_legs_need_an_exact_check_entry(self) -> None:
         self.seed()
         store_mod.ensure_pair(self.store, self.gate, HUB, now=self.now)

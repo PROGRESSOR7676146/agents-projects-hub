@@ -207,6 +207,8 @@ class SliceTests(CaptureFixture):
             "short": ("abc", "quarantined"),
             "upper case": ("F" * 64, "quarantined"),
             "list": (["f" * 64], "quarantined"),
+            "empty record": ("empty", "quarantined"),
+            "misspelt scope": ("misspelt", "quarantined"),
         }
         for name, (previous, disposition) in cases.items():
             with self.subTest(name):
@@ -214,7 +216,16 @@ class SliceTests(CaptureFixture):
                 active, seeded = self.promoted()
                 record: dict[str, Any] = {"scope": "predecessor", "failure": "x"}
                 if previous == "legacy":
-                    record = {"failure": "x"}
+                    record = {
+                        "failure": "x",
+                        "passed": False,
+                        "hub_git_sha": HUB,
+                        "sha256": seeded["sha256"],
+                    }
+                elif previous == "empty":
+                    record = {}
+                elif previous == "misspelt":
+                    record = {"scope": "predecesor", "previous_sha256": "f" * 64}
                 elif previous == "active":
                     record["previous_sha256"] = active["sha256"]
                 elif previous is not missing:
