@@ -1,11 +1,14 @@
-# Next session: integrate stop fixes, then Claude developer workflow
+# Next session: project routing and recovery
+
+[One executor per project](../decisions/0132-one-project-recipient.md): qualify
+two topics and rollback separately before rollout. No new pairs.
 
 ## Model-free nightly release selection
 
 Qualify the [nightly selector](../decisions/0123-model-free-nightly-release-selection.md),
 sealed kit and archive runner together: interruption, monitor overlap, rollback,
 re-pin and [paired handoff safety](../decisions/0131-paired-handoff-rollback.md).
-Close after one backup-bound install with independent observation and archive adoption.
+Require one independently observed install and archive adoption.
 
 ## Next: checks of models in use (ADR 0120 layer C, 2026-12-02)
 

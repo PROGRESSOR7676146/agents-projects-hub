@@ -67,6 +67,7 @@ def deliver_final_part(
     now: datetime | None = None,
     clock: Callable[[], datetime] = utc_now,
     choice_telegram: FinalDeliveryTelegram | None = None,
+    choose_agent: bool = False,
 ) -> FinalDeliveryResult:
     # Buttons are answered through the bot that sent them. The Controller polls
     # the Hub bot, so choice buttons use it rather than the provider bot.
@@ -143,14 +144,13 @@ def deliver_final_part(
             # Never turn a legacy button into two-turn authority. If a participant
             # changed before send, deliver a reason instead of an unusable control.
             if handoff[1] == handoff_binding(outbox.job_id):
-                prompt, markup = HANDOFF_PROMPT_HTML, handoff_keyboard(*handoff)
-            elif not artifact_capabilities.PAIRED_HANDOFF_WRITES:
-                # An older writer may already have saved this part before the switch.
-                prompt, markup = BRIDGE_NOTICE, None
-            elif pair := delivery.handoff_pair(outbox.job_id, bool(handoff[0]), handoff[1]):
-                prompt, markup = pair.question(), pair.keyboard()
+                prompt, markup = (
+                    HANDOFF_PROMPT_HTML,
+                    handoff_keyboard(*handoff, choose_agent=choose_agent),
+                )
             else:
-                prompt, markup = "Сессии изменились. Запросите новое резюме.", None
+                # A queued pair from an earlier writer grants no new work.
+                prompt, markup = BRIDGE_NOTICE, None
             message_id = (choice_telegram or telegram).send_html(
                 outbox.chat_id, outbox.thread_id, prompt, reply_markup=markup
             )

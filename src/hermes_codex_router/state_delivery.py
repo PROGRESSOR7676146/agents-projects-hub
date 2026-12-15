@@ -9,7 +9,6 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import TYPE_CHECKING, Callable, Literal, Sequence
 
-from . import artifact_capabilities
 from .artifacts import ValidatedArtifact
 from .delivery_control_predicates import final_control_reconciled, progress_control_reconciled
 from .delivery_hold_predicates import nonblocking_execution_notice, outbox_delivery_hold_released
@@ -350,15 +349,8 @@ class DeliveryStateFacade:
             return HANDOFF_TOO_LONG_NOTICE_HTML
         pair = snapshot(self._connection, str(row[0]), bool(labels))
         if pair is not None:
-            if not artifact_capabilities.PAIRED_HANDOFF_WRITES:
-                return BRIDGE_NOTICE
-            # Keep the v1 envelope. A pre-pair reader rejects the unfamiliar binding.
-            return handoff_part_html(labels, pair.token[:12])
+            return BRIDGE_NOTICE
         return handoff_part_html(labels, handoff_binding(str(row[0])))
-
-    def handoff_pair(self, job_id: str, options: bool, binding: str):
-        pair = snapshot(self._connection, job_id, options)
-        return pair if pair and pair.token[:12] == binding else None
 
     def get_outbox(self, outbox_id: str) -> TelegramOutboxRecord:
         row = self._connection.execute(

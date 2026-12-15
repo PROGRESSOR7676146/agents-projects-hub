@@ -38,7 +38,7 @@ without losing local control or incurring surprise model spend.
 
 1. Each project group holds one project's durable conversation and history; owner-configured
     agent mail (REQ-CTX-008) is the only cross-project flow.
-2. Local deterministic code chooses recipients; provider identities stay directly addressable.
+2. One explicitly selected executor serves a project; topics keep separate contexts.
 3. One coherent input normally creates one turn; passive observation MUST NOT spend model tokens.
 4. A provider session MUST have one writer, across Telegram and local frontends.
 5. Telegram MUST NOT select paths, relax sandboxes or grant approvals.
@@ -53,8 +53,8 @@ without losing local control or incurring surprise model spend.
 
 ### In scope
 
-Private forum groups bind to allowlisted Git roots. Topics have persistent sessions,
-an active agent and explicitly addressed satellites, with bounded visible context.
+Private forum groups bind to allowlisted Git roots. Each project selects one agent.
+Its topics have independent persistent sessions and bounded visible context.
 Codex, Claude Code, Hermes, OpenCode and Antigravity retain their own identities,
 credentials and provider boundaries.
 
@@ -76,8 +76,8 @@ unsupported tlive semantic integration, or Hub-managed lead/advisor orchestratio
 | --- | --- |
 | Project / project group | Immutable local project ID and allowlisted Git root / its private forum group. |
 | Topic | Work stream keyed by numeric chat and thread IDs; its title is display only. |
-| Agent / provider session | Addressable runtime / its own conversation in a topic. |
-| Active / satellite agent | Default topic recipient / explicitly addressed agent without changing that default. |
+| Agent / provider session | Selectable runtime / its own conversation in a topic. |
+| Project executor | The sole current recipient across the project’s topics, changed by explicit selection. |
 | Visible topic journal | Bounded completed user/agent dialogue available for explicit sharing. |
 | Writer lease | Persisted Telegram, local or tmux writing authority for one session. |
 | Project Hub | Deterministic router/control plane. |

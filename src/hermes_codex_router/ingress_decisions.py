@@ -4,14 +4,14 @@ import re
 from dataclasses import dataclass
 from typing import Literal, Mapping
 
-from .routing import Command, decide_targets, is_emergency_stop, mentioned_targets, parse_command
+from .routing import Command, is_emergency_stop, parse_command
 from .telegram import TopicMessage
 
 Admission = Literal[
     "accept",
     "reject_material",
     "reject_material_inline",
-    "reject_multiple_queue_targets",
+    "reject_old_address",
     "reject_empty_request",
     "reject_native_goal",
 ]
@@ -43,18 +43,16 @@ CONTROL_COMMANDS = frozenset(
 @dataclass(frozen=True, slots=True)
 class IngressDecisionContext:
     active_agent_id: str
-    pending_batch_agent_id: str | None
     usernames: Mapping[str, str]
     hub_username: str | None
     managed_external_agent_ids: frozenset[str]
     queue_enabled_agent_ids: frozenset[str]
-    primary_agent_id: str
     claude_agent_ids: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
 class PassiveForwardDecision:
-    targets: tuple[str, ...] = ()
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,20 +69,14 @@ class ControlCommandDecision:
 @dataclass(frozen=True, slots=True)
 class IgnoreDecision:
     reason: Literal["managed_external_only"]
-    pending_batch_eligible: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class ProductiveRouteDecision:
-    targets: tuple[str, ...]
-    local_targets: tuple[str, ...]
-    external_targets: tuple[str, ...]
     prompt_target_id: str
-    routing_text: str
     prompt_text: str
     admission: Admission
     requires_inline_root: bool
-    pending_batch_eligible: bool
     parsed_command: Command | None = None
 
 
@@ -101,7 +93,7 @@ def _remove_mention(text: str, username: str | None) -> str:
     if not username:
         return text.strip()
     return re.sub(
-        rf"(?i)(?<![A-Za-z0-9_])@{re.escape(username.removeprefix('@'))}\b",
+        rf"(?i)^\s*@{re.escape(username.removeprefix('@'))}\b",
         "",
         text,
     ).strip()
@@ -109,6 +101,11 @@ def _remove_mention(text: str, username: str | None) -> str:
 
 def _clean_provider_mention(text: str, target: str, usernames: Mapping[str, str]) -> str:
     return _remove_mention(text, usernames.get(target))
+
+
+def gateway_foreign_address(text: str, own_username: str | None) -> bool:
+    """Gateway has no Hub bot directory. Both pollers use exactly this address rule."""
+    return bool(re.match(r"@[a-zA-Z0-9_]+\b", _remove_mention(text, own_username)))
 
 
 def decide_ingress(message: TopicMessage, context: IngressDecisionContext) -> IngressDecision:
@@ -133,55 +130,33 @@ def decide_ingress(message: TopicMessage, context: IngressDecisionContext) -> In
         return ControlCommandDecision(command=command, admission=admission)
 
     routing_text = _remove_mention(message.text, context.hub_username)
-    known_mentions = mentioned_targets(routing_text, usernames=context.usernames)
-    pending_batch_eligible = message.reply_to_username is None and not known_mentions
-    active_agent_id = context.active_agent_id
-    if (
-        pending_batch_eligible
-        and context.pending_batch_agent_id is not None
-        and context.pending_batch_agent_id in context.queue_enabled_agent_ids
-    ):
-        active_agent_id = context.pending_batch_agent_id
-
-    targets = decide_targets(
-        routing_text,
-        active_agent=active_agent_id,
-        usernames=context.usernames,
-        reply_to_username=message.reply_to_username,
-    )
-    local_targets = tuple(
-        target for target in targets if target not in context.managed_external_agent_ids
-    )
-    external_targets = tuple(
-        target for target in targets if target in context.managed_external_agent_ids
-    )
-    if not local_targets:
-        return IgnoreDecision(
-            reason="managed_external_only",
-            pending_batch_eligible=pending_batch_eligible,
-        )
-
-    requires_inline_root = any(
-        target not in context.queue_enabled_agent_ids for target in local_targets
-    )
-    first_local_target = next(iter(local_targets))
-    prompt_target_id = (
-        context.primary_agent_id
-        if context.primary_agent_id in local_targets
-        else first_local_target
+    # Reply, provider names in prose and a batch saved by an earlier release
+    # are never routing authority. A leading old address must not silently
+    # send a request intended for another agent to the project recipient.
+    prompt_target_id = context.active_agent_id
+    if prompt_target_id in context.managed_external_agent_ids:
+        if gateway_foreign_address(message.text, context.usernames.get(prompt_target_id)):
+            return ProductiveRouteDecision(prompt_target_id, "", "reject_old_address", False)
+        return IgnoreDecision(reason="managed_external_only")
+    requires_inline_root = prompt_target_id not in context.queue_enabled_agent_ids
+    old_address = any(
+        agent != prompt_target_id
+        and username
+        and re.match(rf"@{re.escape(username.removeprefix('@'))}\b", routing_text, re.IGNORECASE)
+        for agent, username in context.usernames.items()
     )
     if (
         command is not None
         and command.name == "goal"
-        and any(target in context.claude_agent_ids for target in local_targets)
+        and prompt_target_id in context.claude_agent_ids
     ):
         # Streamed Claude input would run /goal as a native session Stop hook
         # whose continuations the Hub cannot own; refuse before admission.
         route_admission: Admission = "reject_native_goal"
     elif has_material and requires_inline_root:
         route_admission = "reject_material_inline"
-    elif context.primary_agent_id in context.queue_enabled_agent_ids and len(local_targets) > 1:
-        route_admission = "reject_multiple_queue_targets"
+    elif old_address:
+        route_admission = "reject_old_address"
     elif (
         not _clean_provider_mention(routing_text, prompt_target_id, context.usernames)
         and not has_material
@@ -195,14 +170,9 @@ def decide_ingress(message: TopicMessage, context: IngressDecisionContext) -> In
         prompt_text = "Review the attached Telegram material."
 
     return ProductiveRouteDecision(
-        targets=targets,
-        local_targets=local_targets,
-        external_targets=external_targets,
         prompt_target_id=prompt_target_id,
-        routing_text=routing_text,
         prompt_text=prompt_text,
         admission=route_admission,
         requires_inline_root=requires_inline_root,
-        pending_batch_eligible=pending_batch_eligible,
         parsed_command=command,
     )

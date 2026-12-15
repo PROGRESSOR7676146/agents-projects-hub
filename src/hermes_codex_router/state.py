@@ -16,7 +16,6 @@ from .artifacts import ValidatedArtifact
 from .assessment_inputs import OutcomeAssessmentInput
 from .batch_part_state import BatchPartState
 from .claude_correction_state import ClaudeCorrectionState
-from .codex_control_predicates import control_owner_for_topic
 from .codex_failure import UNCERTAIN_PAUSE_NOTICE
 from .codex_ingress_assessments import CodexIngressAssessments
 from .codex_ingress_control import CodexIngressControl
@@ -42,6 +41,7 @@ from .incoming_materials import (
 from .migrations import LATEST_SCHEMA_VERSION, migrate_connection, migrate_database
 from .model_evidence import ModelOutcome, read_model_outcomes
 from .outcome_assessment_state import OutcomeAssessmentDisposition, record_assessment
+from .project_agent import require_dispatch_slot, require_recipient
 from .provider_queue_capacity import QueueCapacityConfig
 from .queue_visibility import QueueVisibilityState
 from .release_identity import CURRENT_RELEASE, ReleaseIdentity
@@ -995,10 +995,8 @@ class HubState(HubStateFacade):
     ) -> tuple[ProviderJobRecord, bool]:
         """Durably collect one compatible Telegram burst into one queued turn.
 
-        Every Telegram message remains independently idempotent in
-        ``provider_job_inputs``.  Only an unleased job inside both the quiet and
-        absolute batch windows can be extended; otherwise a new FIFO job is
-        created.  Provider context/handoffs belong to the first part only.
+        Only unleased jobs inside both windows accept individually idempotent
+        parts. Provider context/handoffs belong to the first part only.
         """
         from .session_adoption_state import CodexSessionOrigins
 
@@ -1040,6 +1038,8 @@ class HubState(HubStateFacade):
             ).fetchone()
             if existing is not None:
                 return self._provider_job(existing), False
+            if ingress is not None and chat_id < 0:
+                require_recipient(self._connection, topic_id, agent_id, session_id)
             CodexSessionOrigins(self).require_admission(session_id, message_id)
             session = self.get_session(session_id)
             if (
@@ -2708,8 +2708,7 @@ class HubState(HubStateFacade):
         dispatch_id = str(uuid.uuid4())
         now = _now()
         with self._immediate_transaction():
-            if control_owner_for_topic(self._connection, topic_id) is not None:
-                raise StateError("native control operation has not confirmed quiescence")
+            require_dispatch_slot(self, topic_id, agent_id)
             self._connection.execute(
                 """INSERT INTO turn_dispatches
                    (dispatch_id, chat_id, message_id, topic_id, agent_id, status,

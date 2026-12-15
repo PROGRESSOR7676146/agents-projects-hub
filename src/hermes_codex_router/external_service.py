@@ -26,9 +26,9 @@ from .provider_catalog import (
 )
 from .provider_catalog_cache import CatalogSnapshot, ProviderCatalogCache
 from .registry import ExecutionRootError, load_registry, validate_execution_root
-from .routing import decide_targets, parse_command, parse_context_request
+from .routing import parse_command, parse_context_request
 from .served_models import launch_check, route_ids
-from .state import HubState
+from .state import HubState, StateError
 from .telegram import (
     TELEGRAM_HEALTH_FAILURE_THRESHOLD,
     TelegramBotApi,
@@ -42,6 +42,7 @@ from .telegram import (
 from .telegram_activity import telegram_activity
 from .telegram_interaction import telegram_contract_version, telegram_turn_prompt
 from .telegram_multipart import send_telegram_html_parts
+from .telegram_quoted_context import with_quoted_context
 from .topic_execution import require_inline_topic
 
 
@@ -568,17 +569,7 @@ class ExternalAgentService:
             if active
             else (self.agent.agent_id if self.direct_messages_only else "codex")
         )
-        targets = (
-            {self.agent.agent_id}
-            if self.direct_messages_only
-            else decide_targets(
-                message.text,
-                active_agent=active_agent,
-                usernames=self.usernames,
-                reply_to_username=message.reply_to_username,
-            )
-        )
-        if self.agent.agent_id not in targets:
+        if not self.direct_messages_only and active_agent != self.agent.agent_id:
             return False
         if not self.state.claim_message(
             message.chat_id,
@@ -600,15 +591,9 @@ class ExternalAgentService:
                 self.agent.default_model,
                 self.agent.default_effort,
             )
-        if active is not None and active.agent_id == self.agent.agent_id:
-            session = active
-        else:
-            session = self.state.ensure_satellite(
-                topic.topic_id,
-                self.agent.agent_id,
-                self.agent.default_model,
-                self.agent.default_effort,
-            )
+        if active is None or active.agent_id != self.agent.agent_id:
+            return False
+        session = active
         if session.writer_mode == "local":
             self.telegram.send_html(
                 message.chat_id,
@@ -668,16 +653,22 @@ class ExternalAgentService:
                 self.telegram, message.chat_id, message.thread_id, exc.public_message
             )
             return True
-        artifact_job_id, staging_dir = create_job_staging(
-            Path(project.root), prefix=f"{self.agent.agent_id}-inline"
-        )
-        dispatch_id = self.state.start_dispatch(
-            chat_id=message.chat_id,
-            message_id=message.message_id,
-            topic_id=topic.topic_id,
-            agent_id=self.agent.agent_id,
-        )
         try:
+            dispatch_id = self.state.start_dispatch(
+                chat_id=message.chat_id,
+                message_id=message.message_id,
+                topic_id=topic.topic_id,
+                agent_id=self.agent.agent_id,
+            )
+        except StateError as exc:
+            send_telegram_html_parts(
+                self.telegram, message.chat_id, message.thread_id, html.escape(str(exc))
+            )
+            return True
+        try:
+            artifact_job_id, staging_dir = create_job_staging(
+                Path(project.root), prefix=f"{self.agent.agent_id}-inline"
+            )
             with telegram_activity(
                 self.telegram,
                 chat_id=message.chat_id,
@@ -688,7 +679,7 @@ class ExternalAgentService:
                     cwd=project.root,
                     project_id=project.project_id,
                     prompt=telegram_turn_prompt(
-                        prompt,
+                        with_quoted_context(prompt, message, limit=20_000),
                         runtime=self.agent.runtime,
                         staging_dir=staging_dir,
                         new_session=(

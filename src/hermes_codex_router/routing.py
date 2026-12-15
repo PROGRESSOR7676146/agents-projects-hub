@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Mapping
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,38 +43,3 @@ def parse_context_request(text: str) -> tuple[str | None, int] | None:
         return None
     source = match.group(1)
     return (source.casefold() if source else None, int(match.group(2) or "8"))
-
-
-def decide_targets(
-    text: str,
-    *,
-    active_agent: str,
-    usernames: Mapping[str, str],
-    reply_to_username: str | None = None,
-) -> tuple[str, ...]:
-    """Route a real Telegram reply, then mentions, then the active agent."""
-    if reply_to_username is not None:
-        replied = reply_to_username.removeprefix("@").casefold()
-        for agent_id, username in usernames.items():
-            if username.removeprefix("@").casefold() == replied:
-                return (agent_id,)
-    mentioned = mentioned_targets(text, usernames=usernames)
-    return mentioned or (active_agent,)
-
-
-def mentioned_targets(text: str, *, usernames: Mapping[str, str]) -> tuple[str, ...]:
-    """Return only explicit provider mentions, preserving their text order."""
-    positions: list[tuple[int, str]] = []
-    for agent_id, username in usernames.items():
-        pattern = re.compile(rf"(?<![A-Za-z0-9_])@{re.escape(username)}\b", re.IGNORECASE)
-        match = pattern.search(text)
-        if match:
-            positions.append((match.start(), agent_id))
-    positions.sort()
-    seen: set[str] = set()
-    targets: list[str] = []
-    for _, agent_id in positions:
-        if agent_id not in seen:
-            seen.add(agent_id)
-            targets.append(agent_id)
-    return tuple(targets)

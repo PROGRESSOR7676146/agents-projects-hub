@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Sequence
 from .codex_control_predicates import control_owner_for_topic
 from .delivery_control_predicates import result_ready_control_reconciled
 from .incoming_materials import IncomingMaterialDraft
+from .project_agent import require_recipient
 from .provider_queue_capacity import QueueCapacityConfig
 from .root_blockers import persistent_root_blocker
 from .state_errors import StateError
@@ -55,6 +56,7 @@ class ProviderAdmissionState:
         attach_forwarded_materials: bool = True,
         telegram_ingress_identity: str | None = None,
         session_handoff: HandoffAdmission | None = None,
+        retained_pair: bool = False,
     ) -> tuple[ProviderJobRecord, bool]:
         """Admit one input without committing or opening a nested transaction."""
 
@@ -83,17 +85,21 @@ class ProviderAdmissionState:
 
         if not self.state._connection.in_transaction:
             raise StateError("provider admission requires its owner transaction")
-        existing = self.state._connection.execute(
-            "SELECT * FROM provider_jobs WHERE idempotency_key = ?", (key,)
-        ).fetchone()
+        existing = self._existing_message(key, chat_id, message_id)
         if existing is not None:
-            if int(existing["chat_id"]) != chat_id or int(existing["message_id"]) != message_id:
-                raise StateError("idempotency key belongs to another Telegram message")
-            return self.state._provider_job(existing), False
+            return existing, False
 
         if session_handoff is not None:
             successor = self._prepare_handoff(topic_id, target_session, session_handoff)
             target_session, session_generation = successor.session_id, successor.generation
+            if session_handoff.destination is not None:
+                target_agent, selected_model, selected_effort = session_handoff.destination
+        if (
+            chat_id < 0
+            and not retained_pair
+            and (ingress is not None or session_handoff is not None)
+        ):
+            require_recipient(self.state._connection, topic_id, target_agent, target_session)
         session = self._require_binding_in_transaction(
             topic_id=topic_id,
             chat_id=chat_id,
@@ -118,25 +124,7 @@ class ProviderAdmissionState:
                VALUES (?, ?, 'hub', ?)""",
             (chat_id, message_id, now),
         )
-        self.state._connection.execute(
-            """INSERT INTO topic_queue_counters(topic_id, next_sequence, updated_at)
-               VALUES (?, 1, ?)
-               ON CONFLICT(topic_id) DO NOTHING""",
-            (topic_id, now),
-        )
-        counter = self.state._connection.execute(
-            "SELECT next_sequence FROM topic_queue_counters WHERE topic_id = ?",
-            (topic_id,),
-        ).fetchone()
-        if counter is None:
-            raise StateError("failed to allocate provider job sequence")
-        topic_sequence = int(counter["next_sequence"])
-        self.state._connection.execute(
-            """UPDATE topic_queue_counters
-               SET next_sequence = next_sequence + 1, updated_at = ?
-               WHERE topic_id = ?""",
-            (now, topic_id),
-        )
+        topic_sequence = self._next_sequence(topic_id, now)
         job_id = str(uuid.uuid4())
         try:
             self.state._connection.execute(
@@ -227,17 +215,56 @@ class ProviderAdmissionState:
             )
         return job, True
 
+    def _next_sequence(self, topic_id: int, now: str) -> int:
+        self.state._connection.execute(
+            """INSERT INTO topic_queue_counters(topic_id, next_sequence, updated_at)
+               VALUES (?, 1, ?)
+               ON CONFLICT(topic_id) DO NOTHING""",
+            (topic_id, now),
+        )
+        counter = self.state._connection.execute(
+            "SELECT next_sequence FROM topic_queue_counters WHERE topic_id = ?",
+            (topic_id,),
+        ).fetchone()
+        if counter is None:
+            raise StateError("failed to allocate provider job sequence")
+        topic_sequence = int(counter["next_sequence"])
+        self.state._connection.execute(
+            """UPDATE topic_queue_counters
+               SET next_sequence = next_sequence + 1, updated_at = ?
+               WHERE topic_id = ?""",
+            (now, topic_id),
+        )
+        return topic_sequence
+
+    def _existing_message(
+        self, key: str, chat_id: int, message_id: int
+    ) -> ProviderJobRecord | None:
+        existing = self.state._connection.execute(
+            "SELECT * FROM provider_jobs WHERE idempotency_key = ?", (key,)
+        ).fetchone()
+        if existing is not None:
+            if int(existing["chat_id"]) != chat_id or int(existing["message_id"]) != message_id:
+                raise StateError("idempotency key belongs to another Telegram message")
+            return self.state._provider_job(existing)
+
+        return None
+
     def _prepare_handoff(
         self, topic_id: int, session_id: str, handoff: HandoffAdmission
     ) -> SessionRecord:
         """Validate the source and reserve the successor's first input atomically."""
-        if has_later_handoff_input(self.state._connection, topic_id, handoff):
+        if has_later_handoff_input(
+            self.state._connection, topic_id, handoff, whole_topic=handoff.destination is not None
+        ):
             raise StateError("later input reached the session")
         if handoff.source_session_id == session_id:
             successor = self.state._sessions_state.rotate_active_session_in_transaction(
-                topic_id, expected_session_id=session_id
+                topic_id, expected_session_id=session_id, destination=handoff.destination
             )
         else:
+            if handoff.destination is not None:
+                raise StateError("cannot redirect a model successor")
             self.state._require_control_snapshot(topic_id, session_id)
             source = self.state.get_session(handoff.source_session_id)
             successor = self.state.get_session(session_id)

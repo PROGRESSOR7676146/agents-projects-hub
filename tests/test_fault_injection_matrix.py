@@ -23,6 +23,7 @@ class ProcessBoundaryFaultInjectionTests(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.base = Path(self.tempdir.name)
         self.harness = FaultMatrixHarness(self.base)
+        self.harness.select_project_agent("opencode")
         self.children: list[subprocess.Popen[str]] = []
 
     def tearDown(self) -> None:
@@ -335,7 +336,35 @@ class ProcessBoundaryFaultInjectionTests(unittest.TestCase):
 
     def test_hung_provider_holds_root_but_not_controller_and_resolution_releases_it(self) -> None:
         hung_job_id = self.admit(205, 805, "example_opencode_bot", "hung provider task")
-        healthy_job_id = self.admit(206, 806, "example_antigravity_bot", "healthy provider task")
+        # Pre-upgrade queue: a second provider had already accepted work on the same root.
+        service = self.harness.controller()
+        try:
+            topic = service.state.observe_topic(
+                project_id="example-project",
+                chat_id=self.harness.chat_id,
+                thread_id=806,
+                title="Legacy",
+                execution_root=self.harness.registry.projects[0].root,
+            )
+            peer = self.harness.config.require_agent("antigravity")
+            session = service.state.ensure_satellite(
+                topic.topic_id, peer.agent_id, peer.default_model, peer.default_effort
+            )
+            job, _ = service.state.enqueue_provider_job(
+                idempotency_key="old-peer",
+                chat_id=topic.chat_id,
+                message_id=206,
+                topic_id=topic.topic_id,
+                agent_id=session.agent_id,
+                session_id=session.session_id,
+                session_generation=session.generation,
+                model=session.model,
+                effort=session.effort,
+                payload_text="healthy provider task",
+            )
+            healthy_job_id = job.job_id
+        finally:
+            service.close()
         hung_marker = self.base / "hung-provider.marker"
         hung = self.spawn("worker-block-in-adapter", "opencode", hung_marker)
         self.wait_marker(hung, hung_marker)
@@ -351,7 +380,7 @@ class ProcessBoundaryFaultInjectionTests(unittest.TestCase):
             self.assertEqual(state.get_provider_job(hung_job_id).status, "executing")
             self.assertEqual(state.get_provider_job(healthy_job_id).status, "queued")
             self.assertIsNone(state.lease_provider_job("antigravity", "blocked-peer"))
-            self.assertIn("No active agent session", status_marker.read_text(encoding="utf-8"))
+            self.assertIn("OpenCode", status_marker.read_text(encoding="utf-8"))
         finally:
             state.close()
         self.terminate(hung)

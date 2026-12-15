@@ -178,9 +178,9 @@ explicit operator control.
    silent. Test an externally managed provider such as the recovery agent
    separately through its native Gateway: Hub must not claim or enqueue that
    productive request, and no local worker may consume it.
-3. Verify ordinary active-provider routing, explicit mention routing, and a
-   real Telegram Reply to a provider response. A quoted message must remain
-   commentary for the active provider rather than change its addressee.
+3. In an isolated project, explicitly switch provider across two test topics. Reply to
+   the first provider’s old message: only the current provider may receive the quote.
+   A mention must never reselect the old provider. Read back both topic histories.
 4. Verify that idle providers produce no invocation or token use during another
    provider's turn and that the Controller receives the visible result through
    durable state rather than passive model observation.

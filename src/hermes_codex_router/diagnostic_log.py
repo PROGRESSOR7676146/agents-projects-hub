@@ -139,7 +139,6 @@ SITES = frozenset(
         "reply_choice.markup",
         "session_handoff.markup",
         "session_handoff.legacy",
-        "handoff.pair_answer",
         "handoff.pair_edit",
         "handoff.pair_notice",
         "handoff.settle",

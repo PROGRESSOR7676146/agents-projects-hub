@@ -972,7 +972,6 @@ class ExecutionScopeTests(unittest.TestCase):
                 execution_root=root,
             )
             local = state.activate_agent(old.topic_id, "codex", "fictional", "high")
-            state.set_writer_mode(local.session_id, "local")
             with state._connection:
                 state._connection.execute(
                     "UPDATE topics SET execution_scope=? WHERE topic_id=?",
@@ -998,6 +997,13 @@ class ExecutionScopeTests(unittest.TestCase):
                 effort=session.effort,
                 payload_text="fictional legacy scope task",
             )
+            # The prior release could admit work across mismatched scopes. Restore that
+            # old snapshot directly: a new admission must already see the project writer.
+            with state._connection:
+                state._connection.execute(
+                    "UPDATE agent_sessions SET writer_mode='local' WHERE session_id=?",
+                    (local.session_id,),
+                )
             adapter = RecordingAdapter("opencode")
             worker = harness.worker("opencode", adapter)
             try:

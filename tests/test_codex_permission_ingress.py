@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import unittest
-from contextlib import closing
 from dataclasses import replace
 from typing import Any, cast
 from unittest.mock import Mock, patch
@@ -165,7 +164,7 @@ class ManagedPermissionIngressTests(unittest.TestCase):
         ) as download:
             self.assertTrue(self.service.handle_update(incoming))
         download.assert_not_called()
-        self.assert_refusal()
+        self.assertIn("/agent", self.telegram.sent[-1])
         self.assertTrue(self.service.handle_update(fixtures.update(2, "/agent codex")))
         active = self.service.state.active_session(self.topic.topic_id)
         assert active is not None
@@ -472,12 +471,9 @@ class ManagedPermissionIngressTests(unittest.TestCase):
         self.assertTrue(self.service.handle_update(incoming))
         self.assertEqual(self.service.state.get_provider_job(job.job_id), before)
         self.assertEqual(len(self.service.state.provider_jobs_for_topic(self.topic.topic_id)), 1)
-        notice = self.service.state._connection.execute(
-            "SELECT event_key FROM hub_blocker_outbox"
-        ).fetchone()
-        self.assertTrue(notice["event_key"].startswith("codex_permission_selection_changed:"))
+        self.assertIn("альбом", self.telegram.sent[-1])
 
-    def test_valid_claude_album_does_not_use_provisional_stale_codex_refusal(self) -> None:
+    def test_legacy_claude_album_cannot_fall_through_to_stale_codex(self) -> None:
         job, incoming = self.album("claude", active_agent_id="codex")
         self.assertTrue(self.service.handle_update(incoming))
         self.assertEqual(
@@ -488,9 +484,11 @@ class ManagedPermissionIngressTests(unittest.TestCase):
         )
         jobs = self.service.state.provider_jobs_for_topic(self.topic.topic_id)
         self.assertTrue(all(item.agent_id == "claude" for item in jobs))
-        self.assertTrue(any("second part" in item.payload_text for item in jobs))
+        self.assertEqual(len(jobs), 1)
+        self.assertNotIn("second part", jobs[0].payload_text)
+        self.assertIn("альбом", self.telegram.sent[-1])
 
-    def test_satellite_created_by_other_profile_after_early_gate_keeps_input_retryable(
+    def test_inactive_codex_address_cannot_create_a_different_profile(
         self,
     ) -> None:
         claude = AgentDefinition(
@@ -515,27 +513,16 @@ class ManagedPermissionIngressTests(unittest.TestCase):
                 (self.session.session_id,),
             )
         self.change_profile()
-        original = self.service.state.ensure_satellite
-
-        def create_from_other_config(*args, **kwargs):
-            with closing(
-                HubState.open(
-                    self.service.config.state_path, codex_permission_profile="example-other-policy"
-                )
-            ) as other:
-                other.ensure_satellite(self.topic.topic_id, "codex", "example-model", "low")
-            return original(*args, **kwargs)
-
         incoming = fixtures.update(1, "@example_codex_bot Example task")
         with patch.object(
-            self.service.state, "ensure_satellite", side_effect=create_from_other_config
+            self.service.state,
+            "ensure_satellite",
+            side_effect=AssertionError("must never resolve dormant session"),
         ):
-            with self.assertRaises(QueueAcceptanceError):
-                self.service.handle_update(incoming)
-        self.assertFalse(self.service.state.message_already_observed(self.topic.chat_id, 1))
+            self.assertTrue(self.service.handle_update(incoming))
+            self.assertFalse(self.service.handle_update(incoming))
+        self.assertIn("/agent", self.telegram.sent[-1])
         self.assertEqual(self.service.state.provider_jobs_for_topic(self.topic.topic_id), ())
-        self.assertTrue(self.service.handle_update(incoming))
-        self.assert_refusal()
 
 
 if __name__ == "__main__":

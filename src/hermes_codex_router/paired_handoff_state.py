@@ -150,6 +150,7 @@ def _enqueue(
         payload_text=text,
         control_input=owner_input,
         attach_forwarded_materials=False,
+        retained_pair=True,
         prepare_task_notices=admission.prepare_task_notices,
         queue_capacity=admission.queue_capacity,
         telegram_ingress_identity=admission.telegram_ingress_identity,

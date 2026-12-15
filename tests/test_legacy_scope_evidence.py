@@ -345,13 +345,15 @@ class LegacyScopeEvidenceTests(unittest.TestCase):
                         effort=peer.effort,
                         payload_text="Fictional peer task",
                     )
-                    if number == 72 and ownership in ("local", "terminal", "indeterminate"):
+                    # The alias still shares the historical root; the replacement
+                    # still shares the project. Neither is an independent writer.
+                    if ownership in ("local", "terminal", "indeterminate"):
                         with self.assertRaisesRegex(StateError, "persistent local writer"):
                             state.enqueue_provider_job(**request)
                     else:
                         state.enqueue_provider_job(**request)
-                self.assertTrue(worker.run_cycle())
-                self.assertEqual(adapter.cwds, [replacement])
+                self.assertFalse(worker.run_cycle())
+                self.assertEqual(adapter.cwds, [])
                 if ownership not in ("local", "terminal"):
                     self.assertEqual(
                         state.provider_jobs_for_topic(old.topic_id)[0].status, ownership

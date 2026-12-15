@@ -15,24 +15,24 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#identity-and-interaction).
   change its identity.
   The displayed title MUST follow an authorized owner rename in a bound group and MAY start from
   the topic's creation name; it never selects a session or route.
-- **REQ-ID-005 (Implemented):** Projects and topics MUST keep sessions, context, routing and writer
-  state separate.
+- **REQ-ID-005 (Implemented):** Topics MUST keep separate histories and sessions; the recipient is
+  shared within a project, never across projects.
 - **REQ-ID-006 (Implemented):** Unknown, disabled, mismatched or unbound identities MUST refuse work
   until local confirmation; Telegram MUST NOT rebind roots.
-- **REQ-ID-007 (Accepted):** Each agent MAY have its own topic session; switching MUST NOT merge
-  native sessions silently.
+- **REQ-ID-007 (Accepted):** Saved sessions MAY be resumed on explicit switching; Hub MUST NOT merge
+  native histories or allow direct input to a dormant session.
 
 Real deployment names, roots and numeric identities MUST stay outside this repository.
 Published examples MUST be fictional.
 
 ## 7. Routing and agent behavior
 
-### Active and satellite routing
+### Project routing
 
-- **REQ-ROUTE-001 (Implemented):** Each topic MUST have one active recipient for ordinary human
-  messages.
-- **REQ-ROUTE-002 (Implemented):** Calling a satellite MUST NOT change that recipient without the
-  owner's explicit choice.
+- **REQ-ROUTE-001 (Implemented):** One executor MUST receive ordinary group input across a
+  project’s topics. New topics inherit it; mixed old selections require explicit resolution.
+- **REQ-ROUTE-002 (Implemented):** Only explicit selection MAY switch the project. Session
+  changes across its topics MUST commit together and MUST NOT retarget accepted work.
 - **REQ-ROUTE-003 (Implemented):** One central group ingress MUST route allowlisted human input
   using local code.
 - **REQ-ROUTE-004 (Implemented):** OpenCode and Antigravity group pollers MUST stay disabled; their
@@ -42,8 +42,9 @@ Published examples MUST be fictional.
 
 ### Message semantics
 
-Routing follows this order: real Reply to a known bot author, explicit provider
-mention, then ordinary input to the active agent. A topic-root reply is only an anchor.
+A real Reply supplies context to the project executor, regardless of author. A topic-root
+reply is only an anchor. Mentions MUST NOT select a recipient. Hub refuses an obsolete
+leading address to another known provider instead of silently redirecting it (ADR 0132).
 Forwards are passive quoted context and never commands, stops, mentions or productive
 input; selected/pasted quotations and the replied-to message's text are context, not Reply
 addressing (ADR 0111).
@@ -52,10 +53,10 @@ addressing (ADR 0111).
 - **REQ-ROUTE-007 (Implemented):** Accidental transport delivery to an idle bot MUST stop before
   provider invocation.
 - **REQ-ROUTE-008 (Accepted):** Agent switches MUST NOT toggle Privacy Mode; ingress must see
-  ordinary messages, while non-polling satellites SHOULD retain privacy.
+  ordinary messages, while non-polling providers SHOULD retain privacy.
 - **REQ-ROUTE-009 (Implemented behind queue mode):** Compatible consecutive messages MAY form one
-  bounded turn, but MUST each be saved. Continuations inherit the open target; commands, routing
-  changes and batch limits close it.
+  bounded turn, but MUST each be saved. Only the same active session may extend an open batch;
+  commands, binding changes and batch limits close it.
 - **REQ-ROUTE-010 (Implemented for socket-backed Codex; opt-in Claude source, live acceptance
   pending; deterministic fallback elsewhere):** Later Codex input SHOULD use safe native steering;
   explicit rejection returns it to FIFO and ambiguity MUST remain uncertain. Unsupported steering
@@ -184,7 +185,7 @@ addressing (ADR 0111).
 
 ## 8. Shared visible context and spend policy
 
-- **REQ-CTX-001 (Implemented):** Completed active and satellite dialogue MUST remain in a bounded
+- **REQ-CTX-001 (Implemented):** Completed dialogue with current and previous executors MUST remain in a bounded
   per-topic journal.
 - **REQ-CTX-002 (Implemented; supersedes automatic handoff):** Sharing MUST be explicit through the
   unadvertised `/context [agent_id] [1..20]` command using a bounded repeatable current-topic
@@ -200,8 +201,7 @@ addressing (ADR 0111).
 - **REQ-CTX-006 (Implemented):** Requested history MUST retain speaker/addressee attribution as
   lower-priority context; forwarded quotes reach the still-collecting or next addressed turn as
   data, never commands.
-- **REQ-CTX-007 (Accepted):** One request SHOULD produce one turn unless the owner explicitly
-  addresses several agents.
+- **REQ-CTX-007 (Accepted):** A request MUST NOT fan out to multiple providers.
 - **REQ-CTX-008 (Implemented, ADR 0112; default-off; owner live-accepted 2026-11-24):** With the Hub
   bot, external queue/outbox and owner-configured directed routes between exact numeric topics,
   an agent MAY send one bounded text letter per final answer to a routed topic.
@@ -242,22 +242,14 @@ addressing (ADR 0111).
     running work or while a local writer owns the target MUST refuse. A repeat MUST report the
     first use. The marker, delivery, retries and restarts MUST NOT admit input. The control
     grants no approval, stop, writer or implicit routing authority.
-  - A reader-only bridge release (ADR 0131) MUST preserve previously accepted paired
-    decisions but refuse new paired actions, including old buttons, and show a notice
-    instead of offering a new pair. A writer needs a compatible rollback reader.
-  - On a writer release, when a satellite wrote the answer, a new card MUST identify the author and current
-    primary, and offer either as the next primary. It MUST explain that the other agent first
-    closes its current session under project rules, preserves important work and open checks,
-    removes only its own unnecessary temporary resources and reports. If options exist, select
-    the agent first, then the task. A custom choice waits for the selecting owner's plain text.
-    No model, routing or session change is allowed before that final decision.
-  - Only that explicit decision authorizes two ordered jobs: the fixed closeout, then, only after
-    a confirmed and fully delivered report, one first input built from the saved answer and
-    owner choice. Both sessions MUST still match, be Telegram-owned and have no intervening
-    work. Archive both without deleting history and start the chosen primary atomically with its
-    first input. Leave other sessions alone. An old card MUST NOT gain two-agent authority.
-    Failure, unknown execution or delivery, or lost proof MUST NOT imply success. Surface the
-    reason in the card or topic; a repeat or restart MUST NOT repeat either job.
+  - When another eligible external worker is configured, the owner MAY select it on the
+    original delivered card. Opening and leaving the picker MUST NOT start work or change
+    sessions. Only the exact final selection MAY atomically switch the project, archive this
+    topic’s source and any saved destination session, open a fresh destination session and
+    admit the visible summary once. No prior dialogue, files or closeout job are sent.
+    Same-provider options and custom choices remain independent of provider selection.
+  - New paired handoffs and old pair buttons MUST be refused. A compatibility reader MUST
+    preserve already accepted decisions, including waits and delivered closeouts (ADR 0131).
 
 ### Explicit Claude Code/Codex collaboration
 

@@ -474,7 +474,7 @@ class EmbeddedQueueServiceTests(unittest.TestCase):
         finally:
             service.close()
 
-    def test_satellite_mention_keeps_its_target_for_the_rest_of_the_burst(self) -> None:
+    def test_explicit_project_choice_keeps_its_target_for_the_rest_of_the_burst(self) -> None:
         client = QueueClient()
         service, _ = self.service(client)
         satellite = AgentDefinition(
@@ -500,6 +500,7 @@ class EmbeddedQueueServiceTests(unittest.TestCase):
             "antigravity": "example_antigravity_bot",
         }
 
+        self.assertTrue(service.handle_update(update(21, "/agent antigravity")))
         arrival = datetime(2026, 1, 1, tzinfo=timezone.utc)
         try:
             with frozen_queue_clock(arrival):
@@ -768,10 +769,10 @@ class EmbeddedQueueServiceTests(unittest.TestCase):
         service.usernames[external.agent_id] = external.telegram_username
         self.assertTrue(
             service.handle_update(
-                update(1, "@example_codex_bot @example_open_bot compare approaches")
+                update(1, "@example_open_bot @example_codex_bot compare approaches")
             )
         )
-        self.assertTrue(any("one explicit provider target" in item for item in telegram.sent))
+        self.assertTrue(any("/agent" in item for item in telegram.sent))
         topic = service.state.find_topic(-1001234567890, 77)
         assert topic is not None
         self.assertEqual(service.state.provider_jobs_for_topic(topic.topic_id), ())

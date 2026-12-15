@@ -29,16 +29,15 @@ Hermes native Gateway owns Telegram/session; Hub plugin/hook checks admission/ex
 
 ### REQ-ROUTE-006
 
-Precedence: real known-bot Reply, explicit mention, passive forward, selected/pasted
-quote, ordinary input. Protocol reply to topic root is only an anchor. Modern/
-legacy forward metadata bypasses command/stop/mention/productive parsing.
+Modern/legacy forwards bypass command, stop and productive parsing. Reply authors,
+mentions and selected or pasted quotes never select another agent. A topic-root
+reply is only an anchor. One group recipient per project; see ADR 0132.
 
 ### REQ-ROUTE-009
 
 Batch key: admitted user + numeric topic + agent/session/model/effort. Quiet window
-collects separately saved inputs; commands, explicit Reply/mention route change,
-maximum window or payload cap close it. Unaddressed continuation inherits satellite
-target without switching active agent.
+collects separately saved inputs; commands, binding changes, maximum window or
+payload cap close it. A batch never overrides project selection.
 
 ### REQ-ROUTE-010
 
@@ -209,7 +208,7 @@ because text color is not reliably portable.
 
 Exact normalized case-insensitive utterances: stop, halt, стоп, стой, остановись,
 прекрати; embedded prose never matches. Topic-wide unstarted cancellation and
-one running native/process-group interruption include satellites, preserve holds.
+one running native/process-group interruption include retained work, preserve holds.
 Ignored graceful termination can be forced. Legacy inline OpenCode/Antigravity DMs
 do not advertise stop until interruptible workers.
 
@@ -260,7 +259,7 @@ titles are trustworthy; owner status offers return/release, anonymous monitor no
 bot tokens or migration. CLI-closed assertion + external Codex/outbox required.
 Atomic fresh Hub identity/immutable origin/local writer; replacement pins prior
 active Codex ID and checks same-root prior registrations. Only old binding archives;
-idle satellites/history remain.
+saved sessions/history remain.
 
 ### REQ-WRITER-010
 
@@ -594,7 +593,7 @@ delayed-outcome ownership. Aggregates use retained eligible records.
 
 Schema45 fields: task/participant-model-effort/result-artifact/accepted-rework-unknown
 reason/observed time-usage. Reserve non-forwarded
-`/assess accepted|rework|unknown REASON` before Reply/mention/session/material.
+`/assess accepted|rework|unknown REASON` before routing/session/material.
 Configured owner/registered topic/external queue-outbox. Any part can target final,
 but every part incl documents needs strict version1 receipt; historical generation valid.
 Fingerprint before bounded parsing includes canonical original-message digest before

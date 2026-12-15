@@ -140,6 +140,10 @@ class CodexSessionOrigins:
         topic = self.state.find_topic(request.chat_id, request.thread_id)
         if topic is None or topic.project_id != request.project_id:
             raise StateError("topic_mismatch")
+        from .project_agent import project_agent
+
+        if project_agent(self.connection, request.project_id) not in (None, "codex"):
+            raise StateError("select Codex for this project before connecting")
         requested_scope = f"root:{request.canonical_root}"
         require_control_scope_clear(self.connection, requested_scope)
         if topic.execution_scope.startswith("root:") and topic.execution_scope != requested_scope:

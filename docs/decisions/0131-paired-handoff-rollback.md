@@ -1,5 +1,7 @@
 # ADR 0131 — Ship a paired handoff reader before enabling its writer
 
+Current routing: [ADR 0132](0132-one-project-recipient.md) retires new pairs; retained decisions still require a reader.
+
 2026-12-15. Amends [ADR 0114](0114-one-tap-new-session-with-handoff.md) and
 [ADR 0123](0123-model-free-nightly-release-selection.md). REQ-CTX-009, REQ-OPS-010.
 

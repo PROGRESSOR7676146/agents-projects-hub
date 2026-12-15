@@ -20,11 +20,9 @@ class PairTests(unittest.TestCase):
     def setUp(self) -> None:
         # Exercise the writer contract of the preceding release. BridgeTests
         # separately exercise the actual artifact and inherited records.
-        from unittest.mock import patch
+        from tests.legacy_pair_writer import previous_writer
 
-        from hermes_codex_router import artifact_capabilities
-
-        self.enterContext(patch.object(artifact_capabilities, "PAIRED_HANDOFF_WRITES", True))
+        self.enterContext(previous_writer())
         self.set_up_state()
 
     press = fixture.PressTests.press

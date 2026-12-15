@@ -4,16 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sqlite3
 from dataclasses import dataclass
 
-from .session_handoff import NEW_SESSION_LABEL
-
-BRIDGE_NOTICE = (
-    "Парная передача временно недоступна: версия для отката может не поддерживать её. "
-    "Новая сессия не создана."
-)
+BRIDGE_NOTICE = "Парная передача больше не поддерживается. Новая сессия не создана."
 CLOSE_PREFIX = "handoff-close:"
 CONFIRMED = "Завершение подтверждаю."
 CLOSE_REQUEST = (
@@ -27,7 +21,6 @@ CLOSE_REQUEST = (
     f"отчёт отдельной строкой без оформления: {CONFIRMED} При отказе, ошибке или сомнении "
     "объясни причину без этой строки: новая сессия не будет запущена."
 )
-ACTION = re.compile(r"ho:p:([0-9a-f]{24}):([01]):([p0-6])")
 
 
 def name(agent: str) -> str:
@@ -43,30 +36,6 @@ class Pair:
 
     def parties(self, side: int) -> tuple[str, str]:
         return (self.author, self.primary) if side else (self.primary, self.author)
-
-    def keyboard(self, side: int | None = None, labels: tuple[str, ...] = ()) -> dict[str, object]:
-        buttons = []
-        if side is None:
-            for i, role in enumerate(("оставить основным", "сделать основным")):
-                agent, _ = self.parties(i)
-                buttons.append((f"{name(agent)} · {role}", f"{i}:{'p' if self.options else '0'}"))
-        else:
-            buttons.append((NEW_SESSION_LABEL, f"{side}:0"))
-            buttons.extend((f"▶ {label}", f"{side}:{i}") for i, label in enumerate(labels, 1))
-        return {
-            "inline_keyboard": [
-                [{"text": label, "callback_data": f"ho:p:{self.token}:{action}"}]
-                for label, action in buttons
-            ]
-        }
-
-    def question(self) -> str:
-        return (
-            f"Резюме от {name(self.author)}. Сейчас основной — {name(self.primary)}.\n"
-            "Кто станет основным и получит резюме в новой сессии? Второй агент сначала "
-            "завершит работу по правилам проекта и отчитается."
-            + (" Сначала выберите агента, затем задачу." if self.options else "")
-        )
 
 
 def snapshot(

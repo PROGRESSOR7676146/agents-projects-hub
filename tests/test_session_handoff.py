@@ -340,6 +340,7 @@ class PressTests(unittest.TestCase):
                 outbox,
                 state_path=self.service.config.state_path,
                 choice_telegram=cast(Any, self.hub),
+                choose_agent=len(self.service.config.external_worker_agent_ids) > 1,
             )
         return job.job_id, self.hub.next_id
 
@@ -581,9 +582,7 @@ class PressTests(unittest.TestCase):
         )
 
         def productive(command: Any = None) -> ProductiveRouteDecision:
-            return ProductiveRouteDecision(
-                ("codex",), ("codex",), (), "codex", "t", "t", "accept", False, False, command
-            )
+            return ProductiveRouteDecision("codex", "t", "accept", False, command)
 
         service = cast(Any, self.service)
         service._send_text = lambda m, t: self.hub.send_html(m.chat_id, m.thread_id, t)

@@ -28,13 +28,13 @@ class RootBlocker:
 
 
 def persistent_root_blocker(connection: sqlite3.Connection, *, topic_id: int) -> RootBlocker | None:
-    """Find a durable writer/uncertainty on this exact execution scope.
+    """Find a durable writer/uncertainty on this project or execution root.
 
     The caller owns an immediate transaction. Topic titles are deliberately not
     returned: old rows can contain synthetic fallback names.
     """
     topic = connection.execute(
-        """SELECT chat_id,thread_id,COALESCE(execution_scope, 'project:' || project_id) AS scope
+        """SELECT chat_id,thread_id,project_id,COALESCE(execution_scope, 'project:' || project_id) AS scope
            FROM topics WHERE topic_id = ?""",
         (topic_id,),
     ).fetchone()
@@ -73,9 +73,9 @@ def persistent_root_blocker(connection: sqlite3.Connection, *, topic_id: int) ->
            JOIN topics ON topics.topic_id = sessions.topic_id
            WHERE sessions.status IN ('active', 'satellite')
              AND sessions.writer_mode IN ('local', 'terminal')
-             AND COALESCE(topics.execution_scope, 'project:' || topics.project_id) = ?
+             AND (topics.project_id=? OR COALESCE(topics.execution_scope, 'project:' || topics.project_id) = ?)
            ORDER BY sessions.updated_at, sessions.session_id LIMIT 1""",
-        (scope,),
+        (topic["project_id"], scope),
     ).fetchone()
     if writer is not None:
         return RootBlocker(
@@ -92,13 +92,13 @@ def persistent_root_blocker(connection: sqlite3.Connection, *, topic_id: int) ->
            FROM provider_jobs jobs
            JOIN topics ON topics.topic_id = jobs.topic_id
            WHERE jobs.status = 'indeterminate'
-             AND COALESCE(topics.execution_scope, 'project:' || topics.project_id) = ?
+             AND (topics.project_id=? OR COALESCE(topics.execution_scope, 'project:' || topics.project_id) = ?)
              AND NOT EXISTS (SELECT 1 FROM provider_job_resolutions r
                              WHERE r.job_id = jobs.job_id)
              AND NOT EXISTS (SELECT 1 FROM provider_turn_terminal_evidence e
                              WHERE e.job_id = jobs.job_id)
            ORDER BY jobs.created_at, jobs.job_id LIMIT 1""",
-        (scope,),
+        (topic["project_id"], scope),
     ).fetchone()
     if uncertain is None:
         return None
@@ -521,8 +521,8 @@ class RootBlockerState:
                       topics.thread_id FROM provider_jobs jobs
                JOIN topics ON topics.topic_id=jobs.topic_id
                JOIN topics owner ON owner.topic_id=?
-               WHERE COALESCE(topics.execution_scope,'project:'||topics.project_id)=
-                     COALESCE(owner.execution_scope,'project:'||owner.project_id)
+               WHERE (topics.project_id=owner.project_id OR COALESCE(topics.execution_scope,'project:'||topics.project_id)=
+                     COALESCE(owner.execution_scope,'project:'||owner.project_id))
                  AND jobs.status IN ('queued','retry_wait')
                  AND NOT EXISTS (SELECT 1 FROM provider_job_holds holds
                                  WHERE holds.job_id=jobs.job_id)""",
