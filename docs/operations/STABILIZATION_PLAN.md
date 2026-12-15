@@ -199,7 +199,9 @@ accounts; the owner accepts what depends on intent, such as the widget's look
 - [One project recipient](../decisions/0132-one-project-recipient.md): verify a switch across
   two isolated topics, Reply to a former author, refusal during sibling work, preserved
   histories and one fresh first input after handoff. No paired writer pilot. Keep archive
-  and release qualification separate; rehearse rollback with inherited waits and closeouts.
+  and release qualification separate. With the exact sealed kit, verify
+  [entry refusal](../decisions/0133-project-routing-entry.md) for inherited and late waits,
+  recovery on the previous reader, then successful entry after closeouts settle.
 - One-tap new session with handoff (ADR 0114, v0.11.32): installed and enabled.
   Owner acceptance from a phone in a Claude topic at revision `6080628`
   (2026-11-26): the control appeared after an answer ending with

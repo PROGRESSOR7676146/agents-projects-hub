@@ -1,4 +1,4 @@
-"""Read-only guard for the schema-63 two-agent protocol (ADR 0131).
+"""Read-only guard for the schema-63 handoff transitions (ADR 0131/0132).
 
 Standalone: a stopped or broken candidate cannot be our state inspector.
 No provider input, session text or deployment path is returned to the journal.
@@ -12,6 +12,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+PROJECT = "project-reader"
+
 
 def mode(info: dict) -> str:
     """Only after checking the release's exact clean runtime identity."""
@@ -23,34 +25,54 @@ def mode(info: dict) -> str:
         if version in ("0.11.50", "0.11.51", "0.11.52", "0.11.53"):
             return "legacy"
     value = info.get("paired_handoff")
-    if value not in ("reader", "writer"):
+    if value not in ("reader", "writer", PROJECT):
         raise ValueError("unknown paired handoff capability")
     return value
 
 
-def require_transition(path: Path, previous: str, candidate: str) -> None:
+def require_transition(
+    path: Path, previous: str, candidate: str, *, migrating: bool = False
+) -> None:
+    # In a migration previous denotes the rollback build, not the live source.
+    # Never infer that routing has already changed from that build's capability.
+    if migrating and PROJECT in (previous, candidate):
+        raise ValueError("project routing requires a separate same-schema transition")
+    if previous == PROJECT and candidate != PROJECT:
+        raise ValueError("use the verified rollback window to leave project routing")
     if candidate == "writer" and previous == "legacy":
         raise ValueError("paired handoff writer needs a compatible rollback reader")
-    if "legacy" in (previous, candidate):
+    if candidate == PROJECT and previous != PROJECT:
+        _require_clear(path, legacy=previous == "legacy", project_entry=True)
+    elif "legacy" in (previous, candidate):
         require_readable(path, "legacy")
 
 
 def require_readable(path: Path, reader: str) -> None:
-    if reader in ("reader", "writer"):
+    if reader in ("reader", "writer", PROJECT):
         return
+    if reader != "legacy":
+        raise ValueError("unknown paired handoff capability")
+    _require_clear(path, legacy=True, project_entry=False)
+
+
+def _require_clear(path: Path, *, legacy: bool, project_entry: bool) -> None:
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
-            if reader == "legacy" and db.execute("PRAGMA user_version").fetchone() == (63,):
-                if _clear(db):
+            if db.execute("PRAGMA user_version").fetchone() == (63,):
+                if _clear(db, legacy=legacy, project_entry=project_entry):
                     return
     except (sqlite3.Error, TypeError, ValueError, OverflowError):
         pass
+    if project_entry:
+        raise ValueError(
+            "pending or unverified handoff before project routing; settle on the previous reader"
+        )
     raise ValueError("pending or unverified paired handoff; compatible reader required")
 
 
-def _clear(db: sqlite3.Connection) -> bool:
+def _clear(db: sqlite3.Connection, *, legacy: bool, project_entry: bool) -> bool:
     if (
         db.execute(
             "SELECT 1 FROM runtime_checkpoints WHERE checkpoint_key GLOB 'handoff-close:*' LIMIT 1"
@@ -72,9 +94,11 @@ def _clear(db: sqlite3.Connection) -> bool:
     seen = set()
     historical = set()
     for (key,) in db.execute(
-        "SELECT callback_id FROM observed_callbacks WHERE callback_id GLOB 'hwait:*' ORDER BY rowid DESC"
+        "SELECT callback_id FROM observed_callbacks WHERE callback_id LIKE 'hwait:%' ORDER BY rowid DESC"
     ):
-        match = re.fullmatch(r"hwait:(-?[0-9]+):([0-9]+):([0-9]+):([0-9]+)", key)
+        match = re.fullmatch(
+            r"hwait:(-?[1-9][0-9]*):(0|[1-9][0-9]*):([1-9][0-9]*):(0|[1-9][0-9]*)", key
+        )
         if not match:
             return False
         chat, thread, card, _ = match.groups()
@@ -87,7 +111,7 @@ def _clear(db: sqlite3.Connection) -> bool:
             ).fetchone()
         ):
             historical.add(pair)
-        elif pair in rows or not _ordinary(db, chat, thread, card):
+        elif project_entry or pair in rows or not _ordinary(db, chat, thread, card):
             return False
         seen.add(topic)
     for key, value in rows.items():
@@ -97,13 +121,13 @@ def _clear(db: sqlite3.Connection) -> bool:
             continue
         if not re.fullmatch(r"pair-choice:-?[0-9]+:[0-9]+", key) or key + ":owner" not in rows:
             return False
-        # An unresolved side choice (0/1) is not a text wait. It still needs
-        # a reader for its second button. Accepted decisions remove both rows.
+        # A side selection (0/1) alone is not a text wait. It only bars a
+        # legacy fallback: both readers refuse the obsolete second button.
         if type(value) is not int:
             return False
         if value in (0, 1):
             _, chat, card = key.split(":")
-            if not _archived_source(db, chat, card):
+            if legacy and not _archived_source(db, chat, card):
                 return False
         elif value not in (2, 3) or key not in historical:
             return False

@@ -28,6 +28,6 @@ EXPLICIT_ARTIFACT_LOSS_DECLARATION = True
 # rejects letters not yet shown and keeps settling, and presses refuse.
 AGENT_MAIL = True
 
-# ADR 0131: this bridge can settle earlier pairs, but must never create one
-# while a pre-pair reader can be its fallback. No configuration override.
-PAIRED_HANDOFF_WRITES = False
+# ADR 0131/0132: settle old pairs, never create one. A distinct mode makes
+# the topic-only bridge deployer refuse an entry it cannot check.
+PAIRED_HANDOFF_MODE = "project-reader"

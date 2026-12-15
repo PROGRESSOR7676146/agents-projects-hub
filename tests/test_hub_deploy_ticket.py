@@ -1,6 +1,9 @@
 import hashlib
 import json
+import shutil
+import sqlite3
 import unittest
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -123,6 +126,38 @@ class TicketTests(TicketFixture):
         self.assertNotEqual(result["before"]["consumers"], result["after"]["consumers"])
         self.assertNotIn("manifest", result["after"])
         self.assertNotIn("snapshot", result["after"])
+
+    def test_first_project_routing_ticket_refuses_before_archive_on_a_pending_wait(self):
+        for tag, sha in (("v1.0.0", self.old_sha), ("v2.0.0", self.new_sha)):
+            shutil.rmtree(self.assets / tag)
+            self.make_assets(tag, sha, schema=63, explicit_artifact_loss_declaration=True)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("PRAGMA user_version=63")
+            db.execute(
+                "CREATE TABLE runtime_checkpoints (checkpoint_key TEXT, integer_value INTEGER)"
+            )
+            db.execute("CREATE TABLE provider_jobs (idempotency_key TEXT, status TEXT)")
+            db.execute("CREATE TABLE observed_callbacks (callback_id TEXT)")
+            db.execute("INSERT INTO observed_callbacks VALUES ('hwait:-1:0:33:0')")
+        self.old_state = deploy.discover_installation(self.install, self.runner, lambda *_: True)
+        new = deploy.prepare_stage(self.install, self.old_state, "v2.0.0", self.runner)
+        plan = deploy.create_plan(
+            self.install, self.old_state, new, self.read_command, nightly=True
+        )
+        digest = json.loads((plan / "plan.json").read_bytes())["sha256"]
+
+        def read(argv):
+            result = self.read_command(argv)
+            if "release-info" in argv:
+                value = json.loads(result.stdout)
+                value["paired_handoff"] = (
+                    "reader" if value["git_sha"] == self.old_sha else "project-reader"
+                )
+                result.stdout = json.dumps(value)
+            return result
+
+        with self.assertRaisesRegex(ValueError, "project routing"):
+            ticket.project(self.install, plan, digest, read)
 
     def test_no_accepted_baseline_refuses(self):
         self.snapshot.unlink()

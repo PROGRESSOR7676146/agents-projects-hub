@@ -86,6 +86,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
   - Paired handoff compatibility MUST cover retained decisions and new input from first
     startup through rollback, including interrupted recovery. Unknown evidence MUST NOT
     authorize an incompatible reader, even with an idle queue and equal schemas (ADR 0131).
+  - First entry into project routing MUST refuse outstanding handoff text waits, pending
+    paired closeouts or unverified evidence at admission and again after quiescence. It MUST
+    NOT consume or withdraw an owner's choice. Compatible return remains available (ADR 0133).
   - Generated migration rollback releases MUST reproduce the exact reviewed compatibility
     patch on the previous sealed release source, including explicit classification of every new
     table and refusal of new document-loss declarations and receipt-bound cleanup. A prepared

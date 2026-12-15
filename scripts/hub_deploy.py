@@ -2837,6 +2837,7 @@ def apply_window(
                     Path(installation["state_db"]),
                     handoff_modes["old_runtime" if same_schema else "rollback_runtime"],
                     handoff_modes["new_runtime"],
+                    migrating=not same_schema,
                 )
 
         check_handoff()
