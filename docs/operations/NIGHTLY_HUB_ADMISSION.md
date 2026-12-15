@@ -194,6 +194,12 @@ installed baseline for the next unattended update: install a later declared
 baseline with attendance, never amend a published catalog. Ordinary tagging and the evening
 timer require no per-release attestation. The installed, candidate and kit releases
 must all agree on the semantic epochs, schema, packaged services and dependency lock.
+In v0.11.57 the default recipient changes from a topic selection to a project
+selection (feature-defaults epoch 4). The first transition from topic routing
+requires attendance on schema 63 with the project-aware deployer. Do not use the
+previous kit or combine that entry with a migration. Later unattended updates
+require a matching baseline and joint kit qualification.
+
 A new epoch requires qualification of a new kit. Repeating capsule activation after
 a lost observation verifies the same generation before recording the outcome. Keep the
 recovery checkout and archived rollback wheels for retained plans.

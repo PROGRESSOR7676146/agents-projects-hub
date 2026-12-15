@@ -5,6 +5,17 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.57] - 2026-12-15
+
+- One executor now serves the whole project. Each topic keeps its own history.
+  Replies quote the original author without switching agents. If old topics
+  disagree, choose the project executor explicitly with `/agent`.
+- On an eligible handoff card, choosing another agent switches the project and
+  starts one fresh session with just this topic’s summary. No second agent runs.
+- First entry requires an attended update on schema 63 with a `project-reader`
+  deployer. Finish open handoff replies and paired closeouts before switching.
+  This release starts a new compatibility baseline, not a scheduled upgrade.
+
 ## [0.11.56] - 2026-12-15
 
 - This bridge finishes previously accepted two-agent handoffs but refuses new
