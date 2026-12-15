@@ -70,6 +70,12 @@ class BridgeTests(unittest.TestCase):
         o.restart()
         config = o.service.config
         o.service.config = replace(config, session_handoff=False)
+        # Neither a delayed older update nor material that cannot answer
+        # the question may disarm the protection for the next plain text.
+        self.assertIsNone(o.variant(o.variant_message("Earlier", o.card_id - 1)))
+        self.assertEqual(pending_card(o.state, fixture.CHAT, fixture.THREAD), o.card_id)
+        self.assertIsNone(o.variant(o.variant_message("", 699), plain_text=False))
+        self.assertEqual(pending_card(o.state, fixture.CHAT, fixture.THREAD), o.card_id)
         self.assertTrue(o.variant(o.variant_message("Never route to the primary")))
         self.assertEqual(pending_card(o.state, fixture.CHAT, fixture.THREAD), o.card_id)
         o.service.config = config
