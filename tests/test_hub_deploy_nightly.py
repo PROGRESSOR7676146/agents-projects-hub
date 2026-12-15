@@ -638,6 +638,43 @@ class NightlyTests(admission_fixture.TicketFixture):
         self.assertEqual(self.observe(request)["outcome"], "ROLLED_BACK")
         self.assertNotIn(("stop", "worker.service"), self.manager.calls)
 
+    def test_early_recovery_does_not_reopen_an_incompatible_reader(self):
+        request = self.publish()
+        real = self.manager.stop
+
+        def interrupted(unit):
+            real(unit)
+            if unit == "controller.service":
+                raise ProcessLost
+
+        with (
+            patch.object(self.manager, "stop", side_effect=interrupted),
+            self.assertRaises(ProcessLost),
+        ):
+            self.execute(request)
+        calls = list(self.manager.calls)
+        fresh = SimulatedMaintenance(self.combined_runner, self.manager)
+        with patch.object(deploy, "_guard_rollback", side_effect=ValueError("paired wait")):
+            result = nightly.recover(self.install, request, self.budget, fresh)
+        self.assertEqual(result["outcome"], "INSPECTION_REQUIRED")
+        self.assertEqual(self.manager.calls, calls)
+
+    def test_early_compensation_rechecks_before_restoring_admission(self):
+        request = self.publish()
+        real = self.manager.stop
+
+        def interrupted(unit):
+            real(unit)
+            if unit == "controller.service":
+                self.budget.request_stop(None, None)
+
+        with (
+            patch.object(self.manager, "stop", side_effect=interrupted),
+            patch.object(deploy, "_guard_rollback", side_effect=ValueError("paired wait")),
+        ):
+            self.assertEqual(self.execute(request)["outcome"], "INSPECTION_REQUIRED")
+        self.assertNotIn(("start", "controller.service"), self.manager.calls)
+
     def test_hard_loss_after_switch_can_restore_files_and_preserve_new_database_rows(self):
         request = self.publish()
         real = self.manager.reload

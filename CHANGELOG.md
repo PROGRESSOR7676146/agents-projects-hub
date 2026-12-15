@@ -5,6 +5,14 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.56] - 2026-12-15
+
+- This bridge finishes previously accepted two-agent handoffs but refuses new
+  paired choices, including old buttons. Single-session handoff is unchanged.
+- Deployment and recovery check the actual rollback reader and retained work
+  before a legacy controller can misroute a custom reply or strand a closeout.
+  Use the matching deploy scripts, including `hub_handoff_compat.py`.
+
 ## [0.11.55] - 2026-12-15
 
 - The nightly executor now waits up to 120 seconds for a slow monitor start without

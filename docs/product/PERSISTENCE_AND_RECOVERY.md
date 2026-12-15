@@ -83,6 +83,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
   artifacts, configuration, consistent backup and target schema; both executables MUST support
   retained state and use the candidate's hash-locked dependencies. Manifest preparation/checking
   MUST remain read-only, without migration, services or provider calls.
+  - Paired handoff compatibility MUST cover retained decisions and new input from first
+    startup through rollback, including interrupted recovery. Unknown evidence MUST NOT
+    authorize an incompatible reader, even with an idle queue and equal schemas (ADR 0131).
   - Generated migration rollback releases MUST reproduce the exact reviewed compatibility
     patch on the previous sealed release source, including explicit classification of every new
     table and refusal of new document-loss declarations and receipt-bound cleanup. A prepared

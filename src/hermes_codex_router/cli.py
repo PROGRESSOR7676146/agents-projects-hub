@@ -681,6 +681,7 @@ def _release_info_command(args: argparse.Namespace) -> int:
             "receipt_bound_artifact_cleanup": artifact_capabilities.RECEIPT_BOUND_ARTIFACT_CLEANUP,
             "explicit_artifact_loss_declaration": artifact_capabilities.EXPLICIT_ARTIFACT_LOSS_DECLARATION,
             "agent_mail": artifact_capabilities.AGENT_MAIL,
+            "paired_handoff": "writer" if artifact_capabilities.PAIRED_HANDOFF_WRITES else "reader",
         }
     )
     return 0 if CURRENT_RELEASE.verified else 1

@@ -2,12 +2,10 @@
 
 ## Model-free nightly release selection
 
-The approved [nightly selection design](../decisions/0123-model-free-nightly-release-selection.md)
-extends the prepared-plan executor present at `d7c17f5`. The Hub publisher and planner,
-an expiring handoff, and the archive runner's sealed toolchain and morning readback require
-joint qualification. Exercise interruption, monitor overlap, rollback and successful re-pin on
-the isolated stand before enabling the schedule. Close after one real backup-bound install
-with independent observation and a confirmed archive check.
+Qualify the [nightly selector](../decisions/0123-model-free-nightly-release-selection.md),
+sealed kit and archive runner together: interruption, monitor overlap, rollback,
+re-pin and [paired handoff safety](../decisions/0131-paired-handoff-rollback.md).
+Close after one backup-bound install with independent observation and archive adoption.
 
 ## Next: checks of models in use (ADR 0120 layer C, 2026-12-02)
 

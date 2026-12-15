@@ -27,3 +27,7 @@ EXPLICIT_ARTIFACT_LOSS_DECLARATION = True
 # artifact ships it off: configured routes are then ignored, the sender
 # rejects letters not yet shown and keeps settling, and presses refuse.
 AGENT_MAIL = True
+
+# ADR 0131: this bridge can settle earlier pairs, but must never create one
+# while a pre-pair reader can be its fallback. No configuration override.
+PAIRED_HANDOFF_WRITES = False

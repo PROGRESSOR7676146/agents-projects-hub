@@ -32,8 +32,12 @@ an expiring handoff, and the archive runner's sealed toolchain and morning readb
 joint qualification. For the v0.11.55 executor, exercise slow monitor starts in both phases,
 monitor overlap, late completion after timeout, interrupted and repeated recovery, lost executor
 output, rollback and successful re-pin on the isolated stand before enabling the schedule.
-Verify the forward and recovery budgets separately and check that restored services stay up. Close after one real backup-bound install
-with independent observation and a confirmed archive check.
+Verify forward and recovery budgets separately and check restored services stay up.
+For the v0.11.56 [reader bridge](../decisions/0131-paired-handoff-rollback.md),
+verify recipient and session across controller startup, interrupted return, old
+buttons, retained waits and delivered closeouts with the exact sealed kit.
+Close after one real backup-bound install with independent observation and
+confirmed archive adoption ([ADR 0123](../decisions/0123-model-free-nightly-release-selection.md)).
 
 ## Trusted-installation execution
 

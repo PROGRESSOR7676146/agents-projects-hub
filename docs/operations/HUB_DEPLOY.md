@@ -114,6 +114,15 @@ The selected artifact, runtime identity and pin are rechecked, and the choice is
 journaled. Neither automatic nor explicit rollback restores a database backup.
 Window records and backups remain in the private ops directory.
 
+For schema 63 use the [reader-first protocol](../decisions/0131-paired-handoff-rollback.md).
+Keep `hub_handoff_compat.py` beside the deployer. Do not use an earlier deployer
+for a new window. An unresolved paired transfer can refuse admission or return
+`RECOVERY_REQUIRED` on recovery. Inspect the window before further effects;
+keep any working compatible reader running. If it is down, use independent
+recovery with a verified compatible runtime. Never start a legacy controller
+on a pending pair, clear checkpoints or replay the owner's input. A new writer
+must not be installed until its actual rollback artifact can finish pairs.
+
 ```text
 python3.12 -I scripts/hub_deploy.py deploy --installation /home/example/private/installation.json --release v1.2.3
 python3.12 -I scripts/hub_deploy.py apply --installation /home/example/private/installation.json --plan /home/example/private/ops/plan-example

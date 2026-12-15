@@ -242,7 +242,10 @@ addressing (ADR 0111).
     running work or while a local writer owns the target MUST refuse. A repeat MUST report the
     first use. The marker, delivery, retries and restarts MUST NOT admit input. The control
     grants no approval, stop, writer or implicit routing authority.
-  - When a satellite wrote the answer, a new card MUST instead identify the author and current
+  - A reader-only bridge release (ADR 0131) MUST preserve previously accepted paired
+    decisions but refuse new paired actions, including old buttons, and show a notice
+    instead of offering a new pair. A writer needs a compatible rollback reader.
+  - On a writer release, when a satellite wrote the answer, a new card MUST identify the author and current
     primary, and offer either as the next primary. It MUST explain that the other agent first
     closes its current session under project rules, preserves important work and open checks,
     removes only its own unnecessary temporary resources and reports. If options exist, select

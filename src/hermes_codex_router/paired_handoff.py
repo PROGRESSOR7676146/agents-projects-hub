@@ -10,6 +10,10 @@ from dataclasses import dataclass
 
 from .session_handoff import NEW_SESSION_LABEL
 
+BRIDGE_NOTICE = (
+    "Парная передача временно недоступна: версия для отката может не поддерживать её. "
+    "Новая сессия не создана."
+)
 CLOSE_PREFIX = "handoff-close:"
 CONFIRMED = "Завершение подтверждаю."
 CLOSE_REQUEST = (

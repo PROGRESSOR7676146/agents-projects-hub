@@ -292,19 +292,22 @@ def handle_custom_variant(
     card_id = pending_card(state, message.chat_id, message.thread_id)
     if card_id is None:
         return None
-    if not getattr(service.config, "session_handoff", False):
-        # The feature was switched off while the mark was open: it can no longer act.
-        close_wait(state, message.chat_id, message.thread_id, card_id, observer=observer)
-        return None
     if message.message_id < card_id:
         # Sent before the owner saw this card, so it cannot be the answer to it.
         return None
+    enabled = getattr(service.config, "session_handoff", False)
     if not plain_text or not message.text.strip():
-        if remind_once(state, message.chat_id, message.thread_id, card_id, observer=observer):
+        if enabled and remind_once(
+            state, message.chat_id, message.thread_id, card_id, observer=observer
+        ):
             service._send_text(message, VARIANT_NEEDS_TEXT)
         return None
     if (handled := pair_variant(service, message, topic, card_id)) is not None:
         return handled
+    if not enabled:
+        # Only an ordinary wait can be retired by falling through to the primary.
+        close_wait(state, message.chat_id, message.thread_id, card_id, observer=observer)
+        return None
     card, refusal = _resolve(
         state, message.chat_id, message.thread_id, card_id, topic, topic.topic_id, project_id, None
     )

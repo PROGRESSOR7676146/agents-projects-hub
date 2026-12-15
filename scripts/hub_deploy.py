@@ -27,6 +27,7 @@ from typing import Any, Callable
 try:
     from scripts import hub_claude_restore as store_restore
     from scripts import hub_claude_store as claude_store
+    from scripts import hub_handoff_compat as handoff
 except ImportError:  # run as `python3.12 -I scripts/hub_deploy.py`: no script dir on sys.path
     import importlib.util
 
@@ -40,6 +41,7 @@ except ImportError:  # run as `python3.12 -I scripts/hub_deploy.py`: no script d
 
     claude_store = _sibling("hub_claude_store")  # first: the restore module imports it
     store_restore = _sibling("hub_claude_restore")
+    handoff = _sibling("hub_handoff_compat")
 
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -2543,7 +2545,7 @@ def _start(
     return monitor_ok
 
 
-def _check_runtime(runner: Callable[..., Any], runtime: dict[str, Any], message: str) -> None:
+def _check_runtime(runner: Callable[..., Any], runtime: dict[str, Any], message: str) -> dict:
     info = _json_command(runner, [_runtime_cli(runtime), "release-info"])
     need(
         info.get("git_sha") == runtime["git_sha"]
@@ -2556,6 +2558,18 @@ def _check_runtime(runner: Callable[..., Any], runtime: dict[str, Any], message:
     )
     if runtime["tree_sha256"] is not None:
         _runtime_command(Path(runtime["root"]), "verify", runner, runtime["tree_sha256"])
+    return info
+
+
+def _guard_rollback(plan, runner):
+    """Before stopping a compatible reader or restoring a pre-cutover cycle."""
+    if plan["state_schema"] < 63:
+        return
+    live = _live_schema(plan["installation"])
+    role, _, _ = _rollback_target(plan, live)
+    if live >= 63:
+        info = _check_runtime(runner, plan[role], "rollback runtime identity changed")
+        handoff.require_readable(Path(plan["installation"]["state_db"]), handoff.mode(info))
 
 
 def _preflight(
@@ -2692,6 +2706,7 @@ def _recover(
         )
         _check_recovery_inventory(plan, amended)
         _check_window_dependencies(plan, manager)
+        _guard_rollback(plan, runner)
         _journal(window, "rollback_started")
         if maintenance is None:
             _stop(window, plan, manager, fault)
@@ -2707,7 +2722,9 @@ def _recover(
             "rollback artifact changed",
         )
         runtime = plan[role]
-        _check_runtime(runner, runtime, "rollback runtime identity changed")
+        info = _check_runtime(runner, runtime, "rollback runtime identity changed")
+        if live >= 63:
+            handoff.require_readable(Path(plan["installation"]["state_db"]), handoff.mode(info))
         # The quiesced schema is authoritative, even if it changed since preflight.
         _check_store_pairs(plan["installation"], plan_dir, plan, (role,))
         _install_files(window, plan_dir, plan, file_role, fault, amended)
@@ -2721,6 +2738,8 @@ def _recover(
         _effect(window, "daemon-reload", manager.reload, fault)
         _check_window_dependencies(plan, manager)
         _verify_config_only(plan, manager, baseline, role)
+        if live >= 63:
+            handoff.require_readable(Path(plan["installation"]["state_db"]), handoff.mode(info))
         if maintenance is None:
             _start(window, plan, manager, sleep, fault)
         else:
@@ -2795,30 +2814,32 @@ def apply_window(
                 "release artifact changed",
             )
         need(plan["installation"] == installation, "installation changed since planning")
+        handoff_modes = {}
         for label in (
             "old_runtime",
             "new_runtime",
             *(["rollback_runtime"] if "rollback_runtime" in plan else []),
         ):
             runtime = plan[label]
-            info = _json_command(runner, [_runtime_cli(runtime), "release-info"])
-            need(
-                info.get("git_sha") == runtime["git_sha"]
-                and info.get("clean_tree") is True
-                and (
-                    "package_version" not in runtime
-                    or info.get("package_version") == runtime["package_version"]
-                ),
-                "runtime identity changed",
-            )
+            info = _check_runtime(runner, runtime, "runtime identity changed")
             if label == "old_runtime" and previous_rollback:
                 need(
                     type(info.get(DECLARATION)) is bool
                     and info[DECLARATION] == runtime[DECLARATION],
                     "previous runtime declaration capability changed",
                 )
-            if runtime["tree_sha256"] is not None:
-                _runtime_command(Path(runtime["root"]), "verify", runner, runtime["tree_sha256"])
+            if plan["state_schema"] >= 63 and (label != "old_runtime" or same_schema):
+                handoff_modes[label] = handoff.mode(info)
+
+        def check_handoff():
+            if handoff_modes:
+                handoff.require_transition(
+                    Path(installation["state_db"]),
+                    handoff_modes["old_runtime" if same_schema else "rollback_runtime"],
+                    handoff_modes["new_runtime"],
+                )
+
+        check_handoff()
         _check_store_pairs(
             installation, plan_dir, plan, ("new_runtime", "old_runtime", "rollback_runtime")
         )
@@ -2878,6 +2899,7 @@ def apply_window(
             else:
                 nightly.maintenance.stop(window, plan)
             need(not _busy(installation), "provider jobs appeared while stopping")
+            check_handoff()
             verify_saved_plan(plan_dir)
             backup = window / "state.db"
             manifest = window / MANIFEST
