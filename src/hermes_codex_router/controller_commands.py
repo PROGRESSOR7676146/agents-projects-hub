@@ -288,7 +288,7 @@ class ControllerCommandOrchestrator:
             marker = "✓ " if active and active.agent_id == candidate.agent_id else ""
             values.append((f"{marker}{candidate.display_name}", f"provider:{candidate.agent_id}"))
         return HtmlCommandDecision(
-            "Provider → model → effort",
+            "Provider → model → effort. Выбор исполнителя действует на весь проект.",
             self._inline_grid(bind_controls(self.state, topic.topic_id, values)),
         )
 
@@ -542,7 +542,7 @@ class ControllerCommandOrchestrator:
                 )
             return TextCommandDecision(
                 f"{agent.display_name} is now active (generation {replacement.generation}). "
-                "No prior agent history was injected; use /context when you explicitly want it."
+                "The selection applies to the whole project. No prior agent history was injected; use /context when you explicitly want it."
             )
         if (active.model, active.effort) == (model, effort):
             return TextCommandDecision("This provider, model, and effort are already active.")

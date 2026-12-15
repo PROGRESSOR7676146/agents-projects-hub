@@ -16,6 +16,7 @@ class HandoffAdmission:
     source_sequence: int
     # The delivered source job. Without it every later job counts as later input.
     source_job_id: str | None = None
+    destination: tuple[str, str, str] | None = None
 
 
 def _prefix(topic_id: int) -> str:

@@ -216,14 +216,15 @@ class ReplyForwardProviderInputTests(unittest.TestCase):
             worker.close()
         return adapter.calls
 
-    def test_plain_reply_text_reaches_the_replied_agent(self) -> None:
+    def test_plain_reply_text_reaches_the_selected_agent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = self._harness(directory)
+            harness.select_project_agent("opencode")
             controller = harness.controller()
             update = harness.update(701, 971, "do what this summary says next")
             _message(update)["reply_to_message"] = {
                 "message_id": 700,
-                "from": BOT,
+                "from": {**BOT, "username": "example_codex_bot"},
                 "text": "summary-marker /new is quoted data",
             }
             try:

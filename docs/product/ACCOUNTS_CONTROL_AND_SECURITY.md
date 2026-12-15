@@ -100,7 +100,7 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   use portable status symbols.
 - **REQ-CMD-007 (Implemented for queued project-group providers):** Stop controls MUST bypass
   models, cancel not-started jobs and interrupt the running provider within the numeric topic,
-  including satellites; held work and other topics remain untouched. Only complete recognized
+  including retained jobs; held work and other topics remain untouched. Only complete recognized
   emergency utterances count, and owned CLI groups MUST remain force-stoppable; unsupported legacy
   endpoints MUST NOT advertise stop.
 - **REQ-CMD-008 (Implemented; live Telegram acceptance pending):** Topic, owner-private and local
@@ -113,8 +113,8 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
 
 ### Current behavior
 
-- **REQ-WRITER-001 (Implemented):** Each session MUST have one writer, and each canonical root at
-  most one Hub-owned productive writer across topics.
+- **REQ-WRITER-001 (Implemented):** Each session MUST have one writer, and each project and canonical root
+  at most one Hub-owned productive writer across topics.
 - **REQ-WRITER-002 (Implemented for Codex tmux takeover):** Terminal takeover/release MUST transfer
   the writer between Telegram and named tmux without changing the thread.
 - **REQ-WRITER-003 (Implemented):** Telegram MUST refuse productive input while the terminal owns
@@ -149,7 +149,7 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   the exact saved thread/root without inference, transcript import, tokens or migration; apply
   requires CLI-closed assertion and external workers/outbox. Replacement MUST atomically create a
   fresh Hub identity with immutable origin and local ownership, match the prior session and refuse
-  busy, uncertain, delivery or known-writer conflicts while preserving history and idle satellites.
+  busy, uncertain, delivery or known-writer conflicts while preserving history and saved sessions.
 - **REQ-WRITER-010 (Implemented):** First return MUST atomically activate adopted ownership with an
   input/context boundary; earlier input, delayed quotes and stale controls MUST NOT affect the new
   generation. Repeated apply MUST NOT create generations or reset ownership; explicit context

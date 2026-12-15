@@ -139,6 +139,28 @@ class FaultMatrixHarness:
             encoding="utf-8",
         )
 
+    def select_project_agent(self, agent_id: str) -> None:
+        """Seed a separate existing topic. Subject topics must inherit the project agent."""
+        agent = self.config.require_agent(agent_id)
+        state = HubState.open(self.config.state_path, codex_permission_profile=None)
+        try:
+            topic = state.observe_topic(
+                project_id=self.registry.projects[0].project_id,
+                chat_id=CHAT_ID,
+                thread_id=1,
+                title="General",
+                execution_root=self.registry.projects[0].root,
+            )
+            state.activate_agent(
+                topic.topic_id,
+                agent.agent_id,
+                agent.default_model,
+                agent.default_effort,
+                expected_session_id="",
+            )
+        finally:
+            state.close()
+
     def controller(
         self,
         *,

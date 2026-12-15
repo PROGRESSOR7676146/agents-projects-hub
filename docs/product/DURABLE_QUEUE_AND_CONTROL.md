@@ -32,14 +32,15 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#durable-queue-and-co
   - One worker's failure, exhaustion or restart MUST NOT block local commands or eligible work on
     independent roots.
 - **REQ-QUEUE-003 (Implemented for Hub-owned queue consumers):** Topics MUST execute strict FIFO,
-  with one Hub-owned productive writer per canonical root across topics/providers.
+  with at most one Hub-owned productive writer per project and per canonical root across
+  topics/providers. Separate worktrees do not authorize parallel work in one project.
   - Independent worktrees require explicit idle-topic binding and immediate allowlisted Git-root
     validation; bind/archive MUST refuse pending, active, provider-bound, local or unresolved work.
   - Lease, local transfer and adoption MUST claim the same scope atomically; accepted
     provider/session/model/effort selections MUST remain immutable.
   - Capacity reduction MUST drain existing work; durable fair service MUST exclude stale workers
     after a bounded interval.
-  - Expired unstarted leases free capacity; uncertain execution MUST block its root without
+  - Expired unstarted leases free capacity; uncertain execution MUST block its project and root without
     occupying global capacity or exposing private identity through monitoring.
   - Blocked new input MUST receive a durable disposition, not silently queue; previously accepted
     work MUST keep history/FIFO, remain held and require exact owner confirmation/cancellation after

@@ -1136,6 +1136,10 @@ class ExternalQueueWorkerTests(unittest.TestCase):
         controller.usernames = {agent.agent_id: agent.telegram_username for agent in config.agents}
         controller.external_services = {"opencode": ForbiddenExternal()}
         controller._codex_client = None
+        selected = controller.state.observe_topic(
+            project_id="example-project", chat_id=-1001234567890, thread_id=107, title="Example"
+        )
+        controller.state.activate_agent(selected.topic_id, "opencode", "provider-selected", "high")
         try:
             self.assertTrue(
                 controller.handle_update(
@@ -1201,6 +1205,10 @@ class ExternalQueueWorkerTests(unittest.TestCase):
         controller.usernames = {agent.agent_id: agent.telegram_username for agent in config.agents}
         controller.external_services = {}
         controller._codex_client = None
+        selected = controller.state.observe_topic(
+            project_id="example-project", chat_id=-1001234567890, thread_id=108, title="Example"
+        )
+        controller.state.activate_agent(selected.topic_id, "hermes", "provider-selected", "high")
         try:
             self.assertFalse(controller._queue_enabled("hermes"))
             self.assertFalse(controller._embedded_consumer_owns_agent("hermes"))
@@ -1350,48 +1358,17 @@ class ExternalQueueWorkerTests(unittest.TestCase):
                 controller.state.claim_message(-1001234567890, 11, observer_agent_id="audit")
             )
 
-            self.assertTrue(
-                controller.handle_update(
-                    incoming(12, 112, "@example_hermes_bot @example_open_bot mixed request")
-                )
-            )
-            mixed_topic = controller.state.find_topic(-1001234567890, 112)
-            assert mixed_topic is not None
-            self.assertEqual(
-                [
-                    job.agent_id
-                    for job in controller.state.provider_jobs_for_topic(mixed_topic.topic_id)
-                ],
-                ["opencode"],
-            )
-
-            codex_topic = controller.state.observe_topic(
-                project_id="example-project",
-                chat_id=-1001234567890,
-                thread_id=114,
-                title="Example",
-            )
-            controller.state.activate_agent(
-                codex_topic.topic_id,
-                "antigravity",
-                "provider-selected",
-                "high",
-            )
-            self.assertTrue(
-                controller.handle_update(
-                    incoming(14, 114, "@example_codex_bot answer as a satellite")
-                )
-            )
-            active_after = controller.state.active_session(codex_topic.topic_id)
-            assert active_after is not None
-            self.assertEqual(active_after.agent_id, "antigravity")
-            self.assertEqual(
-                [
-                    job.agent_id
-                    for job in controller.state.provider_jobs_for_topic(codex_topic.topic_id)
-                ],
-                ["codex"],
-            )
+            for mid, text in (
+                (12, "@example_hermes_bot @example_open_bot mixed request"),
+                (14, "@example_codex_bot answer as a satellite"),
+            ):
+                self.assertFalse(controller.handle_update(incoming(mid, 100 + mid, text)))
+                topic = controller.state.find_topic(-1001234567890, 100 + mid)
+                assert topic is not None
+                selected = controller.state.active_session(topic.topic_id)
+                assert selected is not None
+                self.assertEqual(selected.agent_id, "hermes")
+                self.assertFalse(controller.state.provider_jobs_for_topic(topic.topic_id))
         finally:
             controller.state.close()
 

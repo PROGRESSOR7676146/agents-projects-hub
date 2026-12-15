@@ -1,5 +1,7 @@
 # ADR 0114: One-tap new session with the previous answer as handoff
 
+Current routing: [ADR 0132](0132-one-project-recipient.md) retires new pairs; retained decisions still require a reader.
+
 Status: accepted policy (owner decisions, 2026-11-23, 2026-11-25 and 2026-11-27);
 implemented in source. Release, enabling and live Telegram acceptance are
 separate.

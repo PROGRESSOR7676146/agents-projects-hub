@@ -82,10 +82,9 @@ _ELIGIBLE_PROVIDER_JOB_SQL = f"""SELECT candidate.* FROM provider_jobs candidate
           OR NOT EXISTS (
        SELECT 1 FROM provider_jobs earlier
        JOIN topics earlier_topic ON earlier_topic.topic_id=earlier.topic_id
-       WHERE COALESCE(earlier_topic.execution_scope,
-                      'project:' || earlier_topic.project_id)=
-             COALESCE(candidate_topic.execution_scope,
-                      'project:' || candidate_topic.project_id)
+       WHERE (earlier_topic.project_id=candidate_topic.project_id OR
+             COALESCE(earlier_topic.execution_scope, 'project:' || earlier_topic.project_id) =
+             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
          AND (earlier.created_at < candidate.created_at
               OR (earlier.created_at=candidate.created_at
                   AND earlier.job_id<candidate.job_id))
@@ -97,8 +96,9 @@ _ELIGIBLE_PROVIDER_JOB_SQL = f"""SELECT candidate.* FROM provider_jobs candidate
        SELECT 1 FROM provider_jobs active
        JOIN topics active_topic ON active_topic.topic_id = active.topic_id
        WHERE active.job_id != candidate.job_id
-         AND COALESCE(active_topic.execution_scope, 'project:' || active_topic.project_id) =
-             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id)
+         AND (active_topic.project_id=candidate_topic.project_id OR
+             COALESCE(active_topic.execution_scope, 'project:' || active_topic.project_id) =
+             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
          AND (
            active.status = 'executing'
            OR (active.status = 'leased' AND active.lease_expires_at > ?)
@@ -116,15 +116,17 @@ _ELIGIBLE_PROVIDER_JOB_SQL = f"""SELECT candidate.* FROM provider_jobs candidate
        JOIN topics writer_topic ON writer_topic.topic_id = writer.topic_id
        WHERE writer.status IN ('active', 'satellite')
          AND writer.writer_mode != 'telegram'
-         AND COALESCE(writer_topic.execution_scope, 'project:' || writer_topic.project_id) =
-             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id)
+         AND (writer_topic.project_id=candidate_topic.project_id OR
+             COALESCE(writer_topic.execution_scope, 'project:' || writer_topic.project_id) =
+             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
      )
      AND NOT EXISTS (
        SELECT 1 FROM turn_dispatches dispatch
        JOIN topics dispatch_topic ON dispatch_topic.topic_id = dispatch.topic_id
        WHERE dispatch.status = 'running'
-         AND COALESCE(dispatch_topic.execution_scope, 'project:' || dispatch_topic.project_id) =
-             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id)
+         AND (dispatch_topic.project_id=candidate_topic.project_id OR
+             COALESCE(dispatch_topic.execution_scope, 'project:' || dispatch_topic.project_id) =
+             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
      )
    ORDER BY candidate.created_at, candidate.topic_id, candidate.topic_sequence
    LIMIT 1"""
@@ -313,10 +315,9 @@ class ProviderJobsStateFacade:
                        JOIN provider_job_holds held ON held.job_id = earlier.job_id
                        WHERE held.decision = 'pending'
                          AND earlier.status IN ('queued', 'retry_wait')
-                         AND COALESCE(earlier_topic.execution_scope,
-                                      'project:' || earlier_topic.project_id) =
-                             COALESCE(candidate_topic.execution_scope,
-                                      'project:' || candidate_topic.project_id)
+                         AND (earlier_topic.project_id=candidate_topic.project_id OR
+                             COALESCE(earlier_topic.execution_scope, 'project:' || earlier_topic.project_id) =
+                             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
                          AND (earlier.created_at < candidate.created_at
                               OR (earlier.created_at = candidate.created_at
                                   AND earlier.job_id < candidate.job_id))
@@ -331,10 +332,10 @@ class ProviderJobsStateFacade:
                        JOIN topics uncertain_topic
                          ON uncertain_topic.topic_id = uncertain.topic_id
                        WHERE uncertain.status = 'indeterminate'
-                         AND COALESCE(uncertain_topic.execution_scope,
+                         AND (uncertain_topic.project_id=candidate_topic.project_id OR COALESCE(uncertain_topic.execution_scope,
                                       'project:' || uncertain_topic.project_id) =
                              COALESCE(candidate_topic.execution_scope,
-                                      'project:' || candidate_topic.project_id)
+                                      'project:' || candidate_topic.project_id))
                          AND NOT EXISTS (
                            SELECT 1 FROM provider_job_resolutions resolutions
                            WHERE resolutions.job_id = uncertain.job_id
@@ -349,19 +350,17 @@ class ProviderJobsStateFacade:
                        JOIN topics writer_topic ON writer_topic.topic_id = writer.topic_id
                        WHERE writer.status IN ('active', 'satellite')
                          AND writer.writer_mode != 'telegram'
-                         AND COALESCE(writer_topic.execution_scope,
-                                      'project:' || writer_topic.project_id) =
-                             COALESCE(candidate_topic.execution_scope,
-                                      'project:' || candidate_topic.project_id)
+                         AND (writer_topic.project_id=candidate_topic.project_id OR
+                             COALESCE(writer_topic.execution_scope, 'project:' || writer_topic.project_id) =
+                             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
                      )
                      AND NOT EXISTS (
                        SELECT 1 FROM turn_dispatches dispatch
                        JOIN topics dispatch_topic ON dispatch_topic.topic_id = dispatch.topic_id
                        WHERE dispatch.status = 'running'
-                         AND COALESCE(dispatch_topic.execution_scope,
-                                      'project:' || dispatch_topic.project_id) =
-                             COALESCE(candidate_topic.execution_scope,
-                                      'project:' || candidate_topic.project_id)
+                         AND (dispatch_topic.project_id=candidate_topic.project_id OR
+                             COALESCE(dispatch_topic.execution_scope, 'project:' || dispatch_topic.project_id) =
+                             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
                      )""",
                 (stale_before, stale_before, stale_before, timestamp),
             ).fetchone()[0]

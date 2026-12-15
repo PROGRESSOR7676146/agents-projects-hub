@@ -200,9 +200,12 @@ class ServiceIntegrationTests(unittest.TestCase):
                     title="Example",
                 )
                 service.state.activate_agent(
-                    topic.topic_id, agent.agent_id, agent.default_model, agent.default_effort
+                    topic.topic_id,
+                    agent.agent_id,
+                    agent.default_model,
+                    agent.default_effort,
+                    expected_session_id="",
                 )
-            for thread, agent in ((77, CODEX), (78, ANTIGRAVITY)):
                 with self.subTest(thread=thread):
                     self.assertTrue(
                         service.handle_update(update(thread, "/menu", thread_id=thread))
@@ -485,7 +488,7 @@ class ServiceIntegrationTests(unittest.TestCase):
         self.assertIn("/stop", client.prompts[0])
         self.assertIn("What does that quote mean?", client.prompts[0])
 
-    def test_central_ingress_dispatches_reply_to_external_agent_without_codex_turn(self) -> None:
+    def test_reply_to_other_provider_is_context_for_the_current_agent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             project_root = base / "Project"
@@ -560,8 +563,9 @@ class ServiceIntegrationTests(unittest.TestCase):
             self.assertTrue(value.handle_update(incoming))
             value.state.close()
 
-        self.assertEqual(external.updates, [incoming])
-        self.assertEqual(client.started, 0)
+        self.assertEqual(external.updates, [])
+        self.assertEqual(client.started, 1)
+        self.assertIn("previous response", client.prompts[0])
 
     def test_authorized_unknown_group_is_discoverable_without_storing_message_text(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

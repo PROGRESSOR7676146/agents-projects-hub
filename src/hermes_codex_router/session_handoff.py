@@ -118,12 +118,18 @@ def split_handoff_suffix(response_html: str) -> tuple[str, tuple[str, ...] | Non
     return response_html[:position], parsed[0]
 
 
-def keyboard(labels: tuple[str, ...], binding: str) -> dict[str, object]:
+def keyboard(
+    labels: tuple[str, ...], binding: str, *, choose_agent: bool = False
+) -> dict[str, object]:
     rows = [[{"text": NEW_SESSION_LABEL, "callback_data": f"ho:0:{binding}"}]]
     rows.extend(
         [{"text": f"▶ {label}", "callback_data": f"ho:{index}:{binding}"}]
         for index, label in enumerate(labels, start=1)
     )
+    if choose_agent:
+        rows.append(
+            [{"text": "🔄 Выбрать другого агента", "callback_data": f"ho:agents:{binding}"}]
+        )
     return {"inline_keyboard": rows}
 
 

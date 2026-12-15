@@ -1,12 +1,11 @@
 """A reader-first release cannot produce a wait that its predecessor would misroute."""
 
 import unittest
-from unittest.mock import patch
 
-from hermes_codex_router import artifact_capabilities as caps
 from hermes_codex_router.custom_choice_wait import pending_card
 from tests import test_paired_handoff as pairs
 from tests import test_session_handoff as fixture
+from tests.legacy_pair_writer import previous_writer
 
 REPORT = "Saved files.\nЗавершение подтверждаю."
 
@@ -19,35 +18,35 @@ class BridgeTests(unittest.TestCase):
 
     def test_published_policy_sends_notice_not_an_action(self):
         self.o.legacy_card()
-        self.assertIn("откат", self.o.provider.sent[-1][-1])
+        self.assertIn("больше не поддерживается", self.o.provider.sent[-1][-1])
         self.assertFalse(self.o.keys)
 
     def test_stale_controls_refuse_before_selection_or_immediate_closeout(self):
         o = self.o
-        with patch.object(caps, "PAIRED_HANDOFF_WRITES", True):
+        with previous_writer():
             o.card("")
         o.restart()
         for side in (0, 1):
             o.click(side, first=True)
-            self.assertIn("откат", o.hub.callbacks[-1][1])
+            self.assertIn("больше не поддерживается", o.hub.callbacks[-1][1])
         self.assertEqual(o.count(), 1)
         self.assertIsNone(pending_card(o.state, fixture.CHAT, fixture.THREAD))
 
     def test_second_step_survives_restart_but_cannot_open_a_new_wait(self):
         o = self.o
-        with patch.object(caps, "PAIRED_HANDOFF_WRITES", True):
+        with previous_writer():
             o.card()
             o.click(1, first=True)
         o.restart()
         for step in (-1, 1):
             o.click(step)
-            self.assertIn("откат", o.hub.callbacks[-1][1])
+            self.assertIn("больше не поддерживается", o.hub.callbacks[-1][1])
         self.assertIsNone(pending_card(o.state, fixture.CHAT, fixture.THREAD))
         self.assertEqual(o.count(), 1)
 
     def test_prior_wait_and_delivered_closeout_finish_once_without_enabling_new_pairs(self):
         o = self.o
-        with patch.object(caps, "PAIRED_HANDOFF_WRITES", True):
+        with previous_writer():
             o.card()
             o.click(1, first=True)
             o.click(-1)
@@ -63,7 +62,7 @@ class BridgeTests(unittest.TestCase):
         from dataclasses import replace
 
         o = self.o
-        with patch.object(caps, "PAIRED_HANDOFF_WRITES", True):
+        with previous_writer():
             o.card()
             o.click(1, first=True)
             o.click(-1)
@@ -89,8 +88,8 @@ class BridgeTests(unittest.TestCase):
 
     def test_control_queued_by_a_previous_writer_sends_only_a_notice(self):
         o = self.o
-        with patch.object(caps, "PAIRED_HANDOFF_WRITES", True):
+        with previous_writer():
             o.legacy_card(deliver=False)
         o.deliver("claude")
-        self.assertIn("откат", o.hub.sent[-1][-1])
+        self.assertIn("больше не поддерживается", o.hub.sent[-1][-1])
         self.assertIsNone(o.hub.markups[-1])

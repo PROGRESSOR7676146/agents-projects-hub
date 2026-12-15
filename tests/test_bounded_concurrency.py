@@ -244,6 +244,24 @@ class BoundedConcurrencyTests(unittest.TestCase):
             self.state.lease_provider_job("codex", "codex-worker-2", max_parallel_roots=3)
         )
 
+    def test_two_roots_of_one_project_still_have_one_productive_agent(self) -> None:
+        for index in (1, 2):
+            topic, session = self.topic_session(
+                project_id="example-project",
+                thread_id=1400 + index,
+                agent_id="codex",
+                root=self.base / f"worktree-{index}",
+            )
+            self.enqueue(topic, session, 1000 + index)
+
+        def take(worker: str):
+            return self.state.lease_provider_job(
+                "codex", worker, max_parallel_roots=3, agent_capacities={"codex": 3}
+            )
+
+        self.assertIsNotNone(take("codex-worker"))
+        self.assertIsNone(take("codex-worker-2"))
+
     def test_codex_slots_still_exclude_the_same_root(self) -> None:
         for index in range(1, 3):
             topic, session = self.topic_session(

@@ -273,6 +273,7 @@ class ExecutionRootTests(unittest.TestCase):
                     init_git_root(root)
                     controller = harness.controller()
                     stack.callback(controller.state.close)
+                    harness.select_project_agent(agent)
                     adapter = RecordingAdapter(agent)
                     client = WorkerClient()
                     supervisor = WorkerSupervisor(client)

@@ -67,13 +67,13 @@ private SQLite database.
 
 ### Routing and explicit context
 
-Each topic has one active agent. A single hub poller receives allowlisted group
-updates and deterministically dispatches them; provider bot identities send
-their own replies but do not run competing group pollers. Normal text is
-admitted only by the active agent; a real Telegram Reply goes to the author bot,
-and explicit mentions can address another runtime without silently changing the
-active route. `/agent` changes the active runtime deterministically. It does not
-summarize prior dialogue, inject unseen messages, or invoke another provider.
+One executor is selected for the project. Each topic keeps its own conversation.
+A single Hub poller admits group input; providers keep their own response identities.
+Replying to an old answer quotes it to the current executor, not its author.
+A mention never switches providers. Use `/agent` to switch the project, `/new`
+to start fresh in one topic, or a delivered handoff to start a new session with
+the saved summary. On supported cards the owner can choose a different executor
+without calling the old one. [Routing decision](docs/decisions/0132-one-project-recipient.md).
 
 Private bot chats are opt-in through `direct_message_project_id`. Codex polls
 its private chat in the main router, while external provider services run
@@ -448,8 +448,8 @@ Install them using the Hermes user-plugin/hook mechanism, and provide:
 - `HERMES_PROJECT_HUB_STATE` — the same SQLite state path used by the hub;
 - `HERMES_PROJECT_HUB_OWNER_IDS` — comma-separated allowed Telegram user IDs.
 
-Admission fails closed when the database or binding is unavailable. Explicit
-Hermes mentions remain on Hermes's native exclusive-mention path.
+Admission fails closed when the database or binding is unavailable. In Hub groups a
+mention is not an alternative to selecting Hermes for the project.
 
 Hub doctor reports `hermes:hub_plugin_compatibility` from the running gateway's
 configured import root, clean revision and read-only state schema. Treat a

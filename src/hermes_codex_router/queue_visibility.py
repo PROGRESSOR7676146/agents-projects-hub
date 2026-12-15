@@ -66,7 +66,7 @@ class QueueVisibilityState:
 
     def _job(self, job_id: str) -> sqlite3.Row:
         row = self.db.execute(
-            "SELECT job.*, topic.thread_id, "
+            "SELECT job.*, topic.thread_id, topic.project_id, "
             "COALESCE(topic.execution_scope, 'project:' || topic.project_id) AS scope "
             "FROM provider_jobs job JOIN topics topic ON topic.topic_id=job.topic_id "
             "WHERE job.job_id=?",
@@ -230,10 +230,10 @@ class QueueVisibilityState:
                 "JOIN topics topic ON topic.topic_id=earlier.topic_id "
                 "JOIN provider_job_holds held ON held.job_id=earlier.job_id "
                 "WHERE held.decision='pending' AND earlier.status IN ('queued','retry_wait') "
-                "AND COALESCE(topic.execution_scope,'project:' || topic.project_id)=? "
+                "AND (topic.project_id=? OR COALESCE(topic.execution_scope,'project:' || topic.project_id)=?) "
                 "AND (earlier.created_at<? OR (earlier.created_at=? AND earlier.job_id<?)) "
                 "ORDER BY earlier.created_at,earlier.job_id LIMIT 1",
-                (job["scope"], job["created_at"], job["created_at"], job_id),
+                (job["project_id"], job["scope"], job["created_at"], job["created_at"], job_id),
             ).fetchone()
             if held is not None:
                 return QueueWaitSnapshot(
@@ -246,13 +246,13 @@ class QueueVisibilityState:
             "SELECT other.status, topic.chat_id, topic.thread_id FROM provider_jobs other "
             "JOIN topics topic ON topic.topic_id=other.topic_id "
             "WHERE other.job_id!=? "
-            "AND COALESCE(topic.execution_scope,'project:' || topic.project_id)=? "
+            "AND (topic.project_id=? OR COALESCE(topic.execution_scope,'project:' || topic.project_id)=?) "
             "AND (other.status='executing' OR (other.status='leased' AND other.lease_expires_at>?) "
             "OR (other.status='indeterminate' "
             "AND NOT EXISTS (SELECT 1 FROM provider_job_resolutions r WHERE r.job_id=other.job_id) "
             "AND NOT EXISTS (SELECT 1 FROM provider_turn_terminal_evidence e "
             "WHERE e.job_id=other.job_id))) ORDER BY other.created_at,other.job_id LIMIT 1",
-            (job_id, job["scope"], timestamp),
+            (job_id, job["project_id"], job["scope"], timestamp),
         ).fetchone()
         if active is not None:
             uncertain = active["status"] == "indeterminate"
@@ -268,9 +268,12 @@ class QueueVisibilityState:
             "SELECT session.writer_mode, topic.chat_id, topic.thread_id FROM agent_sessions session "
             "JOIN topics topic ON topic.topic_id=session.topic_id "
             "WHERE session.status IN ('active','satellite') AND session.writer_mode!='telegram' "
-            "AND COALESCE(topic.execution_scope,'project:' || topic.project_id)=? "
+            "AND (topic.project_id=? OR COALESCE(topic.execution_scope,'project:' || topic.project_id)=?) "
             "ORDER BY session.updated_at,session.session_id LIMIT 1",
-            (job["scope"],),
+            (
+                job["project_id"],
+                job["scope"],
+            ),
         ).fetchone()
         if writer is not None:
             command = "/return" if writer["writer_mode"] == "local" else "/release"
@@ -283,9 +286,12 @@ class QueueVisibilityState:
         dispatch = self.db.execute(
             "SELECT topic.chat_id,topic.thread_id FROM turn_dispatches dispatch "
             "JOIN topics topic ON topic.topic_id=dispatch.topic_id WHERE dispatch.status='running' "
-            "AND COALESCE(topic.execution_scope,'project:' || topic.project_id)=? "
+            "AND (topic.project_id=? OR COALESCE(topic.execution_scope,'project:' || topic.project_id)=?) "
             "ORDER BY dispatch.created_at LIMIT 1",
-            (job["scope"],),
+            (
+                job["project_id"],
+                job["scope"],
+            ),
         ).fetchone()
         if dispatch is not None:
             return QueueWaitSnapshot(

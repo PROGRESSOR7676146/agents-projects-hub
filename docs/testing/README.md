@@ -767,10 +767,10 @@ restart scenario; an undrained worker pool is unsupported.
 
 The `model_menu` check selects the first provider, model and effort through the
 complete callback ladder, then requires the deterministic final confirmation.
-It changes only the canary topic's active session, without a productive prompt.
-The `reply_route` check first obtains a response through an explicit provider
-mention, then sends a real Telegram Reply without another mention and requires
-the response to come from the original provider identity.
+Provider selection applies to the whole project: use an isolated canary project.
+A leading address is not a switch. Run a targeted text check only with its provider
+already selected. A Reply reaches the current executor; test a former author separately
+with the [two-topic scenario](../operations/LIVE_CANARY.md).
 The `forwarded_quote` check forwards a harmless provider marker back into the
 topic, observes a bounded quiet window, then checks the explicit context reply.
 See [failure handling and evidence limits](ACCEPTANCE_FORWARD_SILENCE.md).
@@ -778,11 +778,8 @@ See [failure handling and evidence limits](ACCEPTANCE_FORWARD_SILENCE.md).
 The `burst_route` check sends one harmless instruction as three consecutive
 Telegram API requests without an intentional delay and checks a coherent provider
 answer. That marker does not establish the number of native invocations. The
-`stop_route` check must appear after `model_menu`: it mentions the first
-provider selected there, starts a harmless wait, sends deterministic `stop`,
-requires the Hub acknowledgement, and proves that a new turn works afterward.
-The stop applies to the whole topic, so it interrupts the mentioned provider
-even when an earlier check left another agent active.
+`stop_route` check needs the tested provider explicitly selected first. The stop
+applies to the topic, not a mention.
 
 ## Carried tlive source regressions
 

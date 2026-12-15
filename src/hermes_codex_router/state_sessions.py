@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Callable, Mapping, TypedDict
 
 from .codex_control_predicates import control_owner_for_topic
 from .delivery_control_predicates import result_ready_control_reconciled
+from .project_agent import project_agent, select_project
 from .state_errors import CodexPermissionSelectionChanged
 from .state_handoff import (
     clear_model_handoff,
@@ -215,7 +216,7 @@ class SessionsStateFacade:
                 self._require_writer_transfer_snapshot(expected_transfer)
             session = self._connection.execute(
                 """SELECT sessions.session_id, sessions.writer_mode,
-                          sessions.topic_id, sessions.generation,
+                          sessions.topic_id, sessions.generation, topics.project_id,
                           COALESCE(topics.execution_scope, 'project:' || topics.project_id)
                             AS execution_scope
                    FROM agent_sessions sessions
@@ -235,16 +236,16 @@ class SessionsStateFacade:
                        WHERE other.session_id != ?
                          AND other.status IN ('active', 'satellite')
                          AND other.writer_mode != 'telegram'
-                         AND COALESCE(topics.execution_scope,
-                                      'project:' || topics.project_id) = ?
+                         AND (topics.project_id=? OR COALESCE(topics.execution_scope,
+                                      'project:' || topics.project_id) = ?)
                        LIMIT 1""",
-                    (session_id, scope),
+                    (session_id, session["project_id"], scope),
                 ).fetchone()
                 conflicting_job = self._connection.execute(
                     f"""SELECT 1 FROM provider_jobs jobs
                        JOIN topics ON topics.topic_id = jobs.topic_id
-                       WHERE COALESCE(topics.execution_scope,
-                                      'project:' || topics.project_id) = ?
+                       WHERE (topics.project_id=? OR COALESCE(topics.execution_scope,
+                                      'project:' || topics.project_id) = ?)
                          AND (
                            jobs.status IN (
                              'queued', 'leased', 'executing', 'retry_wait', 'result_ready'
@@ -261,16 +262,16 @@ class SessionsStateFacade:
                            ))
                          )
                        LIMIT 1""",
-                    (scope,),
+                    (session["project_id"], scope),
                 ).fetchone()
                 conflicting_dispatch = self._connection.execute(
                     """SELECT 1 FROM turn_dispatches dispatches
                        JOIN topics ON topics.topic_id = dispatches.topic_id
                        WHERE dispatches.status = 'running'
-                         AND COALESCE(topics.execution_scope,
-                                      'project:' || topics.project_id) = ?
+                         AND (topics.project_id=? OR COALESCE(topics.execution_scope,
+                                      'project:' || topics.project_id) = ?)
                        LIMIT 1""",
-                    (scope,),
+                    (session["project_id"], scope),
                 ).fetchone()
                 if any(
                     conflict is not None
@@ -488,61 +489,83 @@ class SessionsStateFacade:
         expected_session_id: str | None = None,
         control_only: bool = False,
     ) -> SessionRecord:
-        self._get_topic(topic_id)
-        now = self._now()
         with self._transaction():
             if control_only and expected_session_id is None:
                 raise self._state_error("control activation requires an explicit session snapshot")
             if agent_id == "codex":
                 self._selected_codex_profile()  # Missing context cannot enable control recovery.
             self._require_control_snapshot(topic_id, expected_session_id)
-            current = self._connection.execute(
-                "SELECT * FROM agent_sessions WHERE topic_id = ? AND status = 'active'",
-                (topic_id,),
-            ).fetchone()
-            target = self._connection.execute(
-                "SELECT * FROM agent_sessions WHERE topic_id = ? AND agent_id = ? "
-                "AND status = 'satellite'",
-                (topic_id, agent_id),
-            ).fetchone()
-            if current is not None and current["agent_id"] == agent_id:
-                if not control_only:
-                    self.require_codex_selection(self.record(current))
-                session_id = str(current["session_id"])
-            else:
-                clear_model_handoff(self._connection, topic_id)
-                if current is not None:
-                    # Switching away and back must not resurrect a two-agent card.
-                    self._connection.execute(
-                        """INSERT INTO runtime_checkpoints VALUES (?,1,?) ON CONFLICT(checkpoint_key)
-                           DO UPDATE SET integer_value=integer_value+1,updated_at=excluded.updated_at""",
-                        (f"pair-epoch:{topic_id}", now),
-                    )
-                    self._connection.execute(
-                        "UPDATE agent_sessions SET status = 'satellite', updated_at = ? "
-                        "WHERE session_id = ?",
-                        (now, current["session_id"]),
-                    )
-                if target is not None:
-                    if target["writer_mode"] != "telegram" and not control_only:
-                        raise self._state_error(
-                            "return the local writer before changing session settings"
-                        )
-                    if not control_only:
-                        self.require_codex_selection(self.record(target))
-                    session_id = str(target["session_id"])
-                    self._connection.execute(
-                        "UPDATE agent_sessions SET status = 'active', updated_at = ? "
-                        "WHERE session_id = ?",
-                        (now, session_id),
-                    )
-                else:
-                    session = self._insert_session(topic_id, agent_id, model, effort, "active")
-                    session_id = session.session_id
-            self._connection.execute(
-                "UPDATE topics SET active_agent_id = ?, updated_at = ? WHERE topic_id = ?",
-                (agent_id, now, topic_id),
+            if expected_session_id is not None:
+                select_project(self, topic_id, agent_id, model, effort)
+            return self._select_session(
+                topic_id, agent_id, model, effort, control_only=control_only
             )
+
+    def inherit_project(
+        self, topic_id: int, agent_id: str, model: str, effort: str
+    ) -> SessionRecord:
+        """Create or resume only this topic's own session under the current project selection."""
+        with self._transaction():
+            topic = self._get_topic(topic_id)
+            if topic.chat_id < 0 and project_agent(self._connection, topic.project_id) not in (
+                None,
+                agent_id,
+            ):
+                raise self._state_error("Исполнитель проекта изменился. Проверьте /status.")
+            self._require_control_snapshot(topic_id, "")
+            return self._select_session(topic_id, agent_id, model, effort, control_only=True)
+
+    def _select_session(
+        self, topic_id: int, agent_id: str, model: str, effort: str, *, control_only: bool
+    ) -> SessionRecord:
+        now = self._now()
+        current = self._connection.execute(
+            "SELECT * FROM agent_sessions WHERE topic_id = ? AND status = 'active'",
+            (topic_id,),
+        ).fetchone()
+        target = self._connection.execute(
+            "SELECT * FROM agent_sessions WHERE topic_id = ? AND agent_id = ? "
+            "AND status = 'satellite'",
+            (topic_id, agent_id),
+        ).fetchone()
+        if current is not None and current["agent_id"] == agent_id:
+            if not control_only:
+                self.require_codex_selection(self.record(current))
+            session_id = str(current["session_id"])
+        else:
+            clear_model_handoff(self._connection, topic_id)
+            if current is not None:
+                # Switching away and back must not resurrect a two-agent card.
+                self._connection.execute(
+                    """INSERT INTO runtime_checkpoints VALUES (?,1,?) ON CONFLICT(checkpoint_key)
+                       DO UPDATE SET integer_value=integer_value+1,updated_at=excluded.updated_at""",
+                    (f"pair-epoch:{topic_id}", now),
+                )
+                self._connection.execute(
+                    "UPDATE agent_sessions SET status = 'satellite', updated_at = ? "
+                    "WHERE session_id = ?",
+                    (now, current["session_id"]),
+                )
+            if target is not None:
+                if target["writer_mode"] != "telegram" and not control_only:
+                    raise self._state_error(
+                        "return the local writer before changing session settings"
+                    )
+                if not control_only:
+                    self.require_codex_selection(self.record(target))
+                session_id = str(target["session_id"])
+                self._connection.execute(
+                    "UPDATE agent_sessions SET status = 'active', updated_at = ? "
+                    "WHERE session_id = ?",
+                    (now, session_id),
+                )
+            else:
+                session = self._insert_session(topic_id, agent_id, model, effort, "active")
+                session_id = session.session_id
+        self._connection.execute(
+            "UPDATE topics SET active_agent_id = ?, updated_at = ? WHERE topic_id = ?",
+            (agent_id, now, topic_id),
+        )
         return self.get_session(session_id)
 
     def ensure_satellite(
@@ -579,7 +602,11 @@ class SessionsStateFacade:
         return self.get_session(replacement.session_id)
 
     def rotate_active_session_in_transaction(
-        self, topic_id: int, *, expected_session_id: str | None
+        self,
+        topic_id: int,
+        *,
+        expected_session_id: str | None,
+        destination: tuple[str, str, str] | None = None,
     ) -> SessionRecord:
         """Archive the active session and open its successor inside the caller's transaction."""
         if not self._connection.in_transaction:
@@ -590,13 +617,32 @@ class SessionsStateFacade:
             raise self._state_error("topic has no active session")
         if previous.writer_mode != "telegram":
             raise self._state_error("return the local writer before changing session settings")
+        if destination is not None:
+            agent, model, effort = destination
+            if agent == previous.agent_id:
+                raise self._state_error("handoff target did not change")
+            select_project(self, topic_id, agent, model, effort)
+            saved = self.retained_session(topic_id, agent)
+            if saved is not None:
+                if saved.writer_mode != "telegram":
+                    raise self._state_error("return the local writer first")
+                self._connection.execute(
+                    "UPDATE agent_sessions SET status='archived', updated_at=? WHERE session_id=?",
+                    (self._now(), saved.session_id),
+                )
+            self._connection.execute(
+                "UPDATE topics SET active_agent_id=?,updated_at=? WHERE topic_id=?",
+                (agent, self._now(), topic_id),
+            )
         clear_model_handoff(self._connection, topic_id)
         self._connection.execute(
             "UPDATE agent_sessions SET status = 'archived', updated_at = ? WHERE session_id = ?",
             (self._now(), previous.session_id),
         )
         return self._insert_session(
-            topic_id, previous.agent_id, previous.model, previous.effort, "active"
+            topic_id,
+            *(destination or (previous.agent_id, previous.model, previous.effort)),
+            "active",
         )
 
     def finish_pair_in_transaction(

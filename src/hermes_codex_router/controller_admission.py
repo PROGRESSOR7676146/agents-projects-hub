@@ -13,6 +13,7 @@ from .incoming_materials import (
     IncomingMaterialDraft,
     receive_incoming_materials,
 )
+from .project_agent import RecipientChanged
 from .provider_queue_capacity import QueueCapacityConfig
 from .state import (
     HubState,
@@ -256,6 +257,8 @@ class DurableProviderAdmission:
                     queue_capacity=self.queue_capacity,
                     telegram_ingress_identity=self.telegram_ingress_identity,
                 )
+        except RecipientChanged:
+            return self._changed_recipient(request)
         except CodexPermissionSelectionChanged as exc:
             if model_handoff:
                 return RejectedAdmission("codex_permission_selection_changed")
@@ -297,6 +300,18 @@ class DurableProviderAdmission:
         if not created:
             return DuplicateAdmission()
         return CommittedAdmission(job)
+
+    def _changed_recipient(
+        self, request: DurableAdmissionRequest
+    ) -> DuplicateAdmission | RejectedAdmission:
+        # An ordinary update must not be redelivered to the new provider;
+        # a stale handoff card, by contrast, is not an ordinary message.
+        message = request.message
+        if request.session_handoff is None and not self.state.claim_message(
+            message.chat_id, message.message_id, observer_agent_id=self.observer_agent_id
+        ):
+            return DuplicateAdmission()
+        return RejectedAdmission("session_changed")
 
     def _permission_refusal(
         self,

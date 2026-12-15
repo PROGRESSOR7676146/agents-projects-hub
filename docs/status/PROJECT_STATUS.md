@@ -36,7 +36,7 @@ Offline evidence only; live checks: [backlog](../operations/STABILIZATION_PLAN.m
 | Topic status panel, read-only first delivery | Install target v0.11.29 with schema-60 rollback artifact v0.11.28, same code, behind the default-off `topic_panel` flag: `/panel`, `/panel off`, owner «Обновить», low-priority sender edits with per-operation evidence | Owner live-accepted on 0.11.29 (2026-11-23); compact text and idle last-result fix installed with 0.11.31 | [REQ-UX-010](../product/IDENTITY_AND_INTERACTION.md), [ADR 0110](../decisions/0110-read-only-topic-status-panel.md) |
 | Agent mail between topics (schema 61) | Install target v0.11.31 with schema-61 rollback artifact v0.11.30 (mail off by capability), same code, behind default-off `agent_mail` routes: per-turn addresses, one staged text letter per answer committed with the result, Hub-bot display with owner-only «Обработать», failure notice to the source, no passive delivery or wake | Installed on 0.11.31 with the first route enabled; owner live-accepted both directions (2026-11-24); a second press on a used button not exercised live | [REQ-CTX-008](../product/IDENTITY_AND_INTERACTION.md), [ADR 0112](../decisions/0112-agent-mail-between-topics.md) |
 | Custom reply and handoff choices | v0.11.51: «Свой вариант» asks for text without starting a model. Only the handoff card stores a pending choice (schema 63 unchanged). | Technical Telegram E2E check passed for both paths on v0.11.51 (2026-12-13, ADR 0121); owner intent look open | [REQ-UX-006 and REQ-CTX-009](../product/IDENTITY_AND_INTERACTION.md) |
-| Two-agent handoff | v0.11.56 is a [reader bridge](../decisions/0131-paired-handoff-rollback.md): finish earlier decisions, refuse new pair controls; ordinary handoffs continue. v0.11.54–55 writers require a compatible rollback reader. | Offline coverage; controlled Telegram check and owner acceptance pending. | [REQ-CTX-009](../product/IDENTITY_AND_INTERACTION.md) |
+| Project executor and single-job handoff | Source: project-wide selection and separate topic histories. No new pairs; read prior decisions as in v0.11.56. | Telegram acceptance, release and rollback qualification pending. | [ADR 0132](../decisions/0132-one-project-recipient.md) |
 | One-tap new session with handoff | Released in v0.11.32 behind default-off `session_handoff`, no schema change: `[[handoff]]` marker, Hub-bot control after the answer, owner press archives the session and admits the answer as its successor's first input in one transaction, stale and repeated presses refused. From v0.11.35, the original card also works after Codex `/model`, using the empty session created by the selection | Installed and enabled in the acceptance installation. Claude accepted. Direct Codex continuation and stale-session refusal observed on earlier releases. Codex handoff after model selection awaits Telegram acceptance | [REQ-CTX-009](../product/IDENTITY_AND_INTERACTION.md), [ADR 0114](../decisions/0114-one-tap-new-session-with-handoff.md), [acceptance backlog](../operations/STABILIZATION_PLAN.md#live-acceptance-backlog) |
 | Evening release selection | Model-free selection of the highest stable tag on main, workflow-bound catalog, declared compatible transition, rollback rehearsal and one expiring backup window | Joint sealed-kit and archive-runner qualification and scheduled installation pending | [ADR 0123](../decisions/0123-model-free-nightly-release-selection.md) |
 | Backup-bound nightly Hub release | Read-only admission plus source executor and independent observation for same-schema plans. Offline fault tests cover admission, exact run binding, interrupted recovery and snapshot readback. In v0.11.55 the executor bounds monitor startup by the current phase and refuses unsafe repeat recovery before stopping restored services | Compatible Base-produced receipt, topology timing and scheduler acceptance pending | [REQ-OPS-010](../product/PERSISTENCE_AND_RECOVERY.md), [ADR 0117](../decisions/0117-nightly-hub-admission-evidence.md), [runbook](../operations/NIGHTLY_HUB_ADMISSION.md) |
@@ -195,11 +195,8 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   Direct-provider pollers share the contract without becoming required health
   components; best-effort chat actions do not block execution. See
   [REQ-OPS-006](../product/PERSISTENCE_AND_RECOVERY.md).
-- Central Telegram ingress with deterministic ordinary, Reply, mention, and
-  quote routing; forwarded messages are passive durable context and bypass all
-  command/stop/provider parsing. Non-target providers are not invoked merely to observe. An
-  explicit Codex mention while another provider is active uses a satellite
-  Codex session and does not silently change the active provider.
+- Central Telegram ingress routes ordinary group input and Replies to the selected
+  project executor. Mentions do not route. Forwarded messages remain passive.
 - Versioned provider-neutral Telegram interaction instructions now seed new
   Codex, OpenCode, Antigravity, Gemini-compatible, and Hermes sessions. Codex
   receives Contract v2 through native app-server `developerInstructions` on
@@ -213,7 +210,7 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   language materially changes the requested deliverable. Provider-specific notes tune
   presentation without changing safety authority. Local `doctor` diagnostics
   list the acknowledged version and binding state for at most 100 current
-  active/satellite provider sessions, identified by their Hub session ID;
+  active/retained provider sessions, identified by their Hub session ID;
   archived sessions and raw provider thread IDs are omitted. This provenance is
   informational and does not expand the ordinary mobile `/status`. Private-chat
   queue admission and external sender refresh use Telegram's native ephemeral
@@ -370,7 +367,7 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   safe action.
 - Declarative Telegram command-menu synchronization.
 - Durable bounded Telegram burst collection keeps an unaddressed continuation
-  with the first part's provider, including a satellite provider; socket-backed
+  within the same active provider session; socket-backed
   Codex steering and deterministic FIFO fallback; see [REQ-ROUTE-010](../product/IDENTITY_AND_INTERACTION.md).
   Exact-utterance stop uses provider/process interruption.
 - Schema version 21 bounds diagnostic `runtime_events` to 30 days and the newest

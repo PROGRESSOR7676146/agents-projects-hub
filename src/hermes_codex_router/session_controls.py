@@ -27,7 +27,9 @@ def _stamp(topic_id: int, session_id: str) -> str:
 def bind_controls(
     state: HubState, topic_id: int, values: list[tuple[str, str]]
 ) -> list[tuple[str, str]]:
-    if not requires_bound_controls(state, topic_id):
+    if not any(data.startswith("agent:") for _, data in values) and not requires_bound_controls(
+        state, topic_id
+    ):
         return values
     current = state.active_session(topic_id)
     stamp = _stamp(topic_id, current.session_id if current else "")
@@ -49,6 +51,8 @@ def validate_control(state: HubState, topic_id: int, data: str) -> tuple[str, st
         if stamp != _stamp(topic_id, session_id):
             raise StateError("active session changed; open controls again")
         return action, session_id
-    if requires_bound_controls(state, topic_id) and not data.startswith("new:"):
+    if data.startswith("agent:") or (
+        requires_bound_controls(state, topic_id) and not data.startswith("new:")
+    ):
         raise StateError("old controls cannot change this session; open controls again")
     return data, session_id

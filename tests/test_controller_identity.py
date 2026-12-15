@@ -299,6 +299,13 @@ class ControllerIdentityTests(unittest.TestCase):
         config = load_controller_config(path)
         with patch("hermes_codex_router.service.TelegramBotApi", FakeTelegram):
             service = ProjectHubService(config)
+        topic = service.state.observe_topic(
+            project_id=config.projects[0].project_id,
+            chat_id=-1001234567890,
+            thread_id=77,
+            title="Example",
+        )
+        service.state.activate_agent(topic.topic_id, "opencode", "provider-selected", "high")
         try:
             self.assertTrue(
                 service.handle_update(

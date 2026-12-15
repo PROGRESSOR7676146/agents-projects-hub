@@ -25,7 +25,10 @@ from .controller_admission import (
 )
 from .custom_choice_wait import close_wait, open_wait, pending_card, remind_once
 from .diagnostic_log import survived
-from .paired_handoff_controller import handle_pair, pair_variant
+from .handoff_recipient import picker_markup, recipient_choices
+from .paired_handoff import BRIDGE_NOTICE
+from .paired_handoff_controller import pair_variant
+from .project_agent import project_agent
 from .reply_choices import CUSTOM_CHOICE_LABEL
 from .session_handoff import (
     HANDOFF_DONE_CALLBACK,
@@ -86,8 +89,12 @@ def handle_session_handoff(
         _answer(service, callback.callback_id, "Кнопка новой сессии выключена в настройках Hub")
         return True
     if callback.data.startswith("ho:p:"):
-        return handle_pair(service, callback, project_id, topic_id)
-    parsed = parse_handoff_callback(callback.data)
+        _answer(service, callback.callback_id, BRIDGE_NOTICE)
+        return True
+    picker = callback.data.startswith(("ho:agents:", "ho:back:", "ho:to:"))
+    parsed = parse_handoff_callback(
+        "ho:0:" + callback.data.split(":")[2] if picker else callback.data
+    )
     topic = state.find_topic(callback.chat_id, callback.thread_id)
     card, refusal = (
         (None, STALE)
@@ -118,6 +125,38 @@ def handle_session_handoff(
         return True
     index = parsed[0] if parsed is not None else 0
     job, source, target, body, labels = (card.job, card.source, card.target, card.body, card.labels)
+    destination = None
+    if picker:
+        choices = recipient_choices(service, callback, card)
+        if not choices:
+            _answer(service, callback.callback_id, STALE)
+            return True
+        if callback.data.startswith(("ho:agents:", "ho:back:")):
+            back = callback.data.startswith("ho:back:")
+            try:
+                service.telegram.call(
+                    "editMessageReplyMarkup",
+                    chat_id=callback.chat_id,
+                    message_id=callback.message_id,
+                    reply_markup=json.dumps(
+                        picker_markup(card, choices, back=back), ensure_ascii=False
+                    ),
+                )
+                _answer(
+                    service,
+                    callback.callback_id,
+                    ""
+                    if back
+                    else "Выберите нового исполнителя проекта. Ему перейдёт только резюме.",
+                )
+            except TelegramError as error:
+                survived("session_handoff.markup", error)
+            return True
+        chosen = choices.get(callback.data)
+        if chosen is None:
+            _answer(service, callback.callback_id, STALE)
+            return True
+        destination = (chosen.agent_id, chosen.default_model, chosen.default_effort)
     label = labels[index - 1] if index else None
     if label == CUSTOM_CHOICE_LABEL:
         if target.session_id != job.session_id:
@@ -126,6 +165,9 @@ def handle_session_handoff(
             return True
         return _await_variant(service, callback, record)
     text = request_text(body, label)
+    if destination is not None:
+        text = f"Автор резюме: {source.agent_id}.\n{text}"
+        label = f"Передано: {destination[0]}"
     message = TopicMessage(
         update_id=0,
         # The pressed Hub message id is unique in the chat and never a user
@@ -144,7 +186,9 @@ def handle_session_handoff(
             topic=topic,
             session=target,
             prompt=text,
-            session_handoff=HandoffAdmission(source.session_id, job.topic_sequence, job.job_id),
+            session_handoff=HandoffAdmission(
+                source.session_id, job.topic_sequence, job.job_id, destination
+            ),
         )
     )
     if isinstance(result, DuplicateAdmission):
@@ -239,6 +283,11 @@ def _resolve(
     if job.topic_id != topic_id or extracted is None:
         return None, STALE
     target = state.active_session(topic_id)
+    try:
+        if target and project_agent(state._connection, project_id) != target.agent_id:
+            return None, STALE
+    except StateError as exc:
+        return None, str(exc)
     refusal = _session_refusal(state, topic_id, job)
     if refusal is not None or target is None or not fits(extracted[0], labels):
         return None, refusal or STALE

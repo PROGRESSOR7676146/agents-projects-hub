@@ -172,7 +172,9 @@ def register(ctx: Any) -> None:
             if identity is None or not is_hub_chat(_state_path(), identity[0]):
                 return
             await menu.clear(identity[0])
-            if adapter._message_mentions_bot(message):
+            if adapter._message_mentions_bot(message) and is_active_agent(
+                _state_path(), *identity, agent_id="hermes"
+            ):
                 return
             raise ApplicationHandlerStop
 
@@ -182,17 +184,12 @@ def register(ctx: Any) -> None:
             if identity is None:
                 return
 
-            # Explicit bot mentions stay on Hermes' native exclusive-mention
-            # path. This handler governs only ordinary unmentioned topic text.
-            mentions = adapter._extract_bot_mention_usernames(
-                message, adapter._current_bot_username()
-            )
-            if mentions:
-                return
-
             chat_id, thread_id = identity
             if is_hub_chat(_state_path(), chat_id):
+                # Never fall through to native @mention/Reply routing in a Hub group.
                 await menu.clear(chat_id)
+            elif adapter._extract_bot_mention_usernames(message, adapter._current_bot_username()):
+                return
             if is_active_agent(_state_path(), chat_id, thread_id, agent_id="hermes"):
                 await _dispatch_active_text(
                     adapter,

@@ -125,7 +125,9 @@ def is_active_agent(
             return False
         connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.2)
         row = connection.execute(
-            "SELECT active_agent_id FROM topics WHERE chat_id = ? AND thread_id = ?",
+            """SELECT t.active_agent_id FROM topics t WHERE t.chat_id=? AND t.thread_id=?
+               AND NOT EXISTS (SELECT 1 FROM topics peer WHERE peer.project_id=t.project_id
+               AND peer.chat_id<0 AND peer.active_agent_id!=t.active_agent_id)""",
             (chat_id, thread_id),
         ).fetchone()
         return row is not None and row[0] == agent_id

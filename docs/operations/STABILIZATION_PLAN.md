@@ -196,11 +196,10 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   reports tlive switched off before the service stops, a monitor run raises no
   tlive alert, the next owner-initiated Codex turn completes, and the way back
   is rehearsed.
-- Two-agent handoff (ADR 0114 amendment, v0.11.54): pending a controlled Telegram
-  check in an isolated test topic. Exercise each primary choice, a typed variant,
-  an unconfirmed closeout and a repeated press. Read back the closeout delivery,
-  both old sessions, new default recipient, sole first input and final receipt.
-  Do not use a working topic or real cleanup targets for this check.
+- [One project recipient](../decisions/0132-one-project-recipient.md): verify a switch across
+  two isolated topics, Reply to a former author, refusal during sibling work, preserved
+  histories and one fresh first input after handoff. No paired writer pilot. Keep archive
+  and release qualification separate; rehearse rollback with inherited waits and closeouts.
 - One-tap new session with handoff (ADR 0114, v0.11.32): installed and enabled.
   Owner acceptance from a phone in a Claude topic at revision `6080628`
   (2026-11-26): the control appeared after an answer ending with
@@ -345,7 +344,7 @@ acceptance.
 
 | Capability | Requirement | Scenario |
 | --- | --- | --- |
-| Routing baseline: ordinary, mention, Reply, forward, burst, stop | AC-F-002, AC-F-011 | Acceptance actor bounded baseline |
+| Routing baseline: project switch, ordinary, Reply, forward, burst, stop | AC-F-002, AC-F-011 | Acceptance actor bounded baseline |
 | Inbound materials and context/quota labels | REQ-UX-009, REQ-QUEUE-010, REQ-CMD-001 | Acceptance actor `p0_p1_live` in a maintenance window |
 | Restart continuity and exactly-once processing | AC-F-005, AC-F-010 | Controlled restart during queued and active work |
 | Summary-free Codex `/local` → `/return` | REQ-WRITER-006, REQ-WRITER-007 | Telegram → native CLI → Telegram on the same thread |

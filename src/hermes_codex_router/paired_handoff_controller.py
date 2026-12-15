@@ -1,4 +1,4 @@
-"""Explicit two-agent handoff. Only Controller consumes the owner's frozen second leg."""
+"""Compatibility reader only: finish already accepted waits and closeouts (ADR 0131)."""
 
 from __future__ import annotations
 
@@ -7,11 +7,10 @@ import re
 import sqlite3
 from typing import Any
 
-from . import artifact_capabilities
 from .controller_admission import controller_provider_admission
 from .custom_choice_wait import mark_wait_in_transaction
 from .diagnostic_log import survived
-from .paired_handoff import ACTION, BRIDGE_NOTICE, CLOSE_PREFIX, name
+from .paired_handoff import CLOSE_PREFIX, name
 from .paired_handoff_state import (
     Card,
     Refusal,
@@ -20,14 +19,12 @@ from .paired_handoff_state import (
     choice_key,
     delivered_pair,
     finish,
-    remember,
     resolve,
 )
 from .project_resolution import ProjectResolutionError, resolve_project_context
-from .reply_choices import CUSTOM_CHOICE_LABEL
 from .state_errors import StateError
 from .state_values import _now
-from .telegram import TelegramError, TopicCallback, TopicMessage
+from .telegram import TelegramError, TopicMessage
 
 _REASONS = {
     "changed": "Сессии или настройки изменились. Запросите новое резюме.",
@@ -58,13 +55,6 @@ def _edit(
         )
     except TelegramError as exc:
         survived("handoff.pair_edit", exc)
-
-
-def _answer(service: Any, callback: TopicCallback, text: str) -> None:
-    try:
-        service.telegram.answer_callback(callback.callback_id, text)
-    except TelegramError as exc:
-        survived("handoff.pair_answer", exc)
 
 
 def _refuse(service: Any, topic: Any, card_id: int, code: str, *, terminal: bool = False) -> None:
@@ -119,89 +109,6 @@ def _admission(service: Any, topic: Any, owner: int, card_id: int, session: Any)
 def _stage(card: Card, side: int) -> str:
     chosen, closer = card.pair.parties(side)
     return f"{name(closer)} завершает работу. После подтверждения — новая сессия {name(chosen)}, основного агента темы."
-
-
-def handle_pair(service: Any, cb: TopicCallback, project_id: str, topic_id: int) -> bool:
-    state = service.state
-    topic = state.find_topic(cb.chat_id, cb.thread_id)
-    action = ACTION.fullmatch(cb.data)
-    if (
-        not action
-        or not topic
-        or topic.topic_id != topic_id
-        or topic.project_id != project_id
-        or cb.sender_id not in service.config.owner_user_ids
-    ):
-        _answer(service, cb, "Кнопка недоступна")
-        return True
-    # Only new decisions. Never disable the reader of an already accepted wait
-    # or the settlement of its closeout (including after a restart).
-    if not artifact_capabilities.PAIRED_HANDOFF_WRITES:
-        _answer(service, cb, BRIDGE_NOTICE)
-        return True
-    token, side, step = action[1], int(action[2]), action[3]
-    key = choice_key(topic, cb.message_id)
-    keys = None
-    try:
-        with state._immediate_transaction():
-            card = resolve(state, topic, cb.message_id, token)
-            _allowed(service, topic, cb.sender_id, card)
-            chosen, closer = card.sessions(side)
-            if step == "p" and card.labels:
-                remember(state, key, side)
-                remember(state, key + ":owner", cb.sender_id)
-                text = (
-                    f"Автор резюме — {name(card.author.agent_id)}. Основным станет {name(chosen.agent_id)}. "
-                    f"Сначала {name(closer.agent_id)} завершит свою работу. Выберите продолжение:"
-                )
-                keys = card.pair.keyboard(side, card.labels)
-                answer = "Выберите продолжение"
-            else:
-                if (
-                    step == "p"
-                    or int(step) > len(card.labels)
-                    or (
-                        card.labels
-                        and (
-                            checkpoint(state, key) != side
-                            or checkpoint(state, key + ":owner") != cb.sender_id
-                        )
-                    )
-                ):
-                    raise Refusal("choice")
-                index = int(step)
-                if index and card.labels[index - 1] == CUSTOM_CHOICE_LABEL:
-                    remember(state, key, 2 + side)
-                    if not state._connection.execute(
-                        "INSERT OR IGNORE INTO observed_callbacks VALUES (?, 'hub', ?)",
-                        (f"handoff:{cb.chat_id}:{cb.message_id}", _now()),
-                    ).rowcount or not mark_wait_in_transaction(
-                        state, cb.chat_id, cb.thread_id, cb.message_id, opening=True
-                    ):
-                        raise Refusal("used")
-                    answer = "Напишите ваш вариант одним сообщением"
-                    text = f"{answer}. Затем {name(closer.agent_id)} завершит работу, а {name(chosen.agent_id)} продолжит."
-                else:
-                    begin(
-                        _admission(service, topic, cb.sender_id, cb.message_id, closer),
-                        topic,
-                        card,
-                        cb.message_id,
-                        side,
-                        index,
-                        cb.sender_id,
-                    )
-                    answer = "Задание на завершение принято"
-                    text = _stage(card, side)
-        _edit(service, cb.chat_id, cb.message_id, text, keys)
-    except sqlite3.Error:
-        answer = "Не удалось подтвердить приём. Повторное нажатие не продублирует работу."
-    except StateError as exc:
-        code = exc.code if isinstance(exc, Refusal) else "guard"
-        _refuse(service, topic, cb.message_id, code, terminal=code in ("changed", "later"))
-        answer = _REASONS[code]
-    _answer(service, cb, answer)
-    return True
 
 
 def pair_variant(service: Any, message: TopicMessage, topic: Any, card_id: int) -> bool | None:
