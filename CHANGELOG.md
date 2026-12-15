@@ -5,6 +5,15 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.55] - 2026-12-15
+
+- The nightly executor now waits up to 120 seconds for a slow monitor start without
+  spending the rollback reserve during the forward switch. The separate wait for an
+  already running monitor is unchanged.
+- Repeating recovery after an uncertain restoration no longer stops services that
+  may already be back up. The window stays open for inspection instead of replaying
+  the attempt. Both fixes require a newly qualified execution kit.
+
 ## [0.11.54] - 2026-12-14
 
 - After a satellite agent answers, the owner can choose which agent continues in a new

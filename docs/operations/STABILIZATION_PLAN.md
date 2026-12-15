@@ -29,8 +29,10 @@ Keep deployment and live evidence private.
 The approved [nightly selection design](../decisions/0123-model-free-nightly-release-selection.md)
 extends the prepared-plan executor present at `d7c17f5`. The Hub publisher and planner,
 an expiring handoff, and the archive runner's sealed toolchain and morning readback require
-joint qualification. Exercise interruption, monitor overlap, rollback and successful re-pin on
-the isolated stand before enabling the schedule. Close after one real backup-bound install
+joint qualification. For the v0.11.55 executor, exercise slow monitor starts in both phases,
+monitor overlap, late completion after timeout, interrupted and repeated recovery, lost executor
+output, rollback and successful re-pin on the isolated stand before enabling the schedule.
+Verify the forward and recovery budgets separately and check that restored services stay up. Close after one real backup-bound install
 with independent observation and a confirmed archive check.
 
 ## Trusted-installation execution
