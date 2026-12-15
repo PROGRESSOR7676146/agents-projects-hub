@@ -28,7 +28,7 @@ from .provider_catalog_cache import CatalogSnapshot, ProviderCatalogCache
 from .registry import ExecutionRootError, load_registry, validate_execution_root
 from .routing import parse_command, parse_context_request
 from .served_models import launch_check, route_ids
-from .state import HubState
+from .state import HubState, StateError
 from .telegram import (
     TELEGRAM_HEALTH_FAILURE_THRESHOLD,
     TelegramBotApi,
@@ -653,16 +653,22 @@ class ExternalAgentService:
                 self.telegram, message.chat_id, message.thread_id, exc.public_message
             )
             return True
-        artifact_job_id, staging_dir = create_job_staging(
-            Path(project.root), prefix=f"{self.agent.agent_id}-inline"
-        )
-        dispatch_id = self.state.start_dispatch(
-            chat_id=message.chat_id,
-            message_id=message.message_id,
-            topic_id=topic.topic_id,
-            agent_id=self.agent.agent_id,
-        )
         try:
+            dispatch_id = self.state.start_dispatch(
+                chat_id=message.chat_id,
+                message_id=message.message_id,
+                topic_id=topic.topic_id,
+                agent_id=self.agent.agent_id,
+            )
+        except StateError as exc:
+            send_telegram_html_parts(
+                self.telegram, message.chat_id, message.thread_id, html.escape(str(exc))
+            )
+            return True
+        try:
+            artifact_job_id, staging_dir = create_job_staging(
+                Path(project.root), prefix=f"{self.agent.agent_id}-inline"
+            )
             with telegram_activity(
                 self.telegram,
                 chat_id=message.chat_id,

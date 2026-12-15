@@ -307,9 +307,9 @@ class ServiceIntegrationTests(unittest.TestCase):
             self.assertRegex(choose, r"^choose:codex:[a-f0-9]{12}$")
             self.assertTrue(value.handle_update(callback(3, "cb-model", choose)))
             apply = next(
-                item for item in callback_values(telegram.markups[-1]) if item.endswith(":medium")
+                item for item in callback_values(telegram.markups[-1]) if ":medium~" in item
             )
-            self.assertRegex(apply, r"^use:codex:[a-f0-9]{12}:medium$")
+            self.assertRegex(apply, r"^use:codex:[a-f0-9]{12}:medium~[a-f0-9]{16}$")
 
             def forbidden_catalog(*args: object, **kwargs: object) -> CatalogSnapshot:
                 raise AssertionError("final model selection attempted catalog discovery")

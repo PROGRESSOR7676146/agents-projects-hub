@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import os
 from pathlib import Path
@@ -8,12 +9,14 @@ from typing import Any
 from .diagnostic_log import survived
 from .external_admission import (
     acknowledge_visible_context_through,
+    gateway_binding,
     is_active_agent,
     is_hub_chat,
     peek_unseen_forwarded_context,
     read_visible_context_snapshot,
     telegram_contract_required,
 )
+from .ingress_decisions import gateway_foreign_address
 from .routing import parse_context_request
 from .telegram_interaction import telegram_contract_version, telegram_turn_prompt
 
@@ -36,6 +39,26 @@ def _topic_identity(message: Any) -> tuple[int, int] | None:
 def _state_path() -> Path:
     raw = os.getenv("HERMES_PROJECT_HUB_STATE", str(DEFAULT_STATE_PATH))
     return Path(raw)
+
+
+async def _admit_hub_text(adapter: Any, message: Any, chat_id: int, thread_id: int) -> bool:
+    # Never wake Hermes for a passive forward or a request addressed elsewhere.
+    if any(
+        getattr(message, field, None) is not None
+        for field in ("forward_origin", "forward_date", "forward_from", "forward_from_chat")
+    ) or gateway_foreign_address(message.text or "", adapter._current_bot_username()):
+        return False
+    path = _state_path()
+    binding = gateway_binding(path, chat_id, thread_id, agent_id="hermes")
+    if binding == "awaiting_topic" and adapter._is_user_authorized_from_message(message):
+        # Only first input can race Hub. Recheck once, before any model turn.
+        await asyncio.sleep(1)
+        binding = gateway_binding(path, chat_id, thread_id, agent_id="hermes")
+        if binding == "awaiting_topic":
+            await message.reply_text(
+                "Hub ещё не подключил эту тему. Hermes не получил задачу. Проверьте /status и отправьте её заново."
+            )
+    return binding == "active"
 
 
 async def _dispatch_active_text(
@@ -190,7 +213,7 @@ def register(ctx: Any) -> None:
                 await menu.clear(chat_id)
             elif adapter._extract_bot_mention_usernames(message, adapter._current_bot_username()):
                 return
-            if is_active_agent(_state_path(), chat_id, thread_id, agent_id="hermes"):
+            if await _admit_hub_text(adapter, message, chat_id, thread_id):
                 await _dispatch_active_text(
                     adapter,
                     update,

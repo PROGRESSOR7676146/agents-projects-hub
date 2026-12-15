@@ -637,7 +637,8 @@ class TelegramOutboxSender:
             state_path=self.config.state_path,
             now=now,
             choice_telegram=self.telegram_bots.get("hub"),
-            choose_agent=len(self.config.external_worker_agent_ids) > 1,
+            choose_agent=agent_id in self.config.external_worker_agent_ids
+            and len(self.config.external_worker_agent_ids) > 1,
         )
         self._record_delivery_result(result)
         self._publish_health(force=True)

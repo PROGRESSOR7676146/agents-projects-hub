@@ -95,7 +95,7 @@ class _Adapter:
         return []
 
     def _current_bot_username(self) -> str:
-        return "hermes_bot"
+        return "example_hermes_bot"
 
 
 def _message(chat_id: int, thread_id: int = 7) -> Any:
@@ -195,7 +195,7 @@ class HermesPluginTests(unittest.TestCase):
 
     def test_mentions_in_hub_groups_never_bypass_project_selection(self) -> None:
         with mock.patch.object(
-            self.adapter, "_extract_bot_mention_usernames", return_value=["hermes_bot"]
+            self.adapter, "_extract_bot_mention_usernames", return_value=["example_hermes_bot"]
         ):
             with self.assertRaises(_Stop):
                 asyncio.run(
@@ -211,6 +211,81 @@ class HermesPluginTests(unittest.TestCase):
                 asyncio.run(
                     self.handler("TEXT")(types.SimpleNamespace(message=_message(HUB_CHAT)), None)
                 )
+
+    def test_first_text_requires_exact_binding_in_both_poller_orders(self) -> None:
+        with sqlite3.connect(self.state) as db:
+            db.execute("UPDATE topics SET active_agent_id='hermes'")
+        for first in ("gateway", "hub", "timeout", "unselected"):
+            with self.subTest(first=first):
+                topic = {"gateway": 8, "hub": 9, "timeout": 10, "unselected": 11}[first]
+                if first == "unselected":
+                    with sqlite3.connect(self.state) as db:
+                        db.execute(
+                            "INSERT INTO topics VALUES (?, ?, NULL, 'example')", (HUB_CHAT, topic)
+                        )
+                message = _message(HUB_CHAT, topic)
+                message.text = "first request"
+                message.reply_text = mock.AsyncMock()
+
+                async def bind(seconds):
+                    if first == "unselected":
+                        with sqlite3.connect(self.state) as db:
+                            db.execute(
+                                "UPDATE topics SET active_agent_id='hermes' WHERE thread_id=?",
+                                (topic,),
+                            )
+                    elif first != "timeout":
+                        with sqlite3.connect(self.state) as db:
+                            db.execute(
+                                "INSERT INTO topics VALUES (?, ?, 'hermes', 'example')",
+                                (HUB_CHAT, topic),
+                            )
+
+                if first == "hub":
+                    asyncio.run(bind(0))
+                with (
+                    mock.patch.object(
+                        hermes_plugin, "_dispatch_active_text", new_callable=mock.AsyncMock
+                    ) as dispatch,
+                    mock.patch.object(
+                        self.adapter,
+                        "_is_user_authorized_from_message",
+                        return_value=True,
+                        create=True,
+                    ),
+                    mock.patch("asyncio.sleep", side_effect=bind) as wait,
+                    self.assertRaises(_Stop),
+                ):
+                    asyncio.run(self.handler("TEXT")(types.SimpleNamespace(message=message), None))
+                if first == "timeout":
+                    dispatch.assert_not_awaited()
+                    message.reply_text.assert_awaited_once()
+                else:
+                    dispatch.assert_awaited_once()
+                    message.reply_text.assert_not_awaited()
+                    self.assertEqual(wait.await_count, int(first in ("gateway", "unselected")))
+
+    def test_selected_gateway_never_receives_an_obsolete_address_or_forward(self):
+        with sqlite3.connect(self.state) as db:
+            db.execute("UPDATE topics SET active_agent_id='hermes'")
+        for text, forward, allowed in (
+            ("@example_codex_bot fix it", False, False),
+            ("@example_hermes_bot @example_codex_bot fix it", False, False),
+            ("look at @example_codex_bot", False, True),
+            ("old quoted request", True, False),
+        ):
+            message = _message(HUB_CHAT)
+            message.text = text
+            if forward:
+                message.forward_origin = object()
+            with (
+                mock.patch.object(
+                    hermes_plugin, "_dispatch_active_text", new_callable=mock.AsyncMock
+                ) as dispatch,
+                self.assertRaises(_Stop),
+            ):
+                asyncio.run(self.handler("TEXT")(types.SimpleNamespace(message=message), None))
+            self.assertEqual(dispatch.await_count, int(allowed), text)
 
     def test_an_inaccessible_state_still_stops_bare_commands(self) -> None:
         # chmod(0) is not a portable way to create an unreadable directory:

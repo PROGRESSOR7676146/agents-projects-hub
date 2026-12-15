@@ -1297,9 +1297,12 @@ class ExternalQueueWorkerTests(unittest.TestCase):
         )
         config = replace(self.config, agents=(codex,) + self.config.agents + (hermes, native))
 
+        notices = []
+
         class Sender:
-            def send_html(self, *_args: object, **_kwargs: object) -> int:
-                raise AssertionError("externally managed traffic must not be answered by Hub")
+            def send_html(self, chat_id: int, thread_id: int, text: str) -> int:
+                notices.append(text)
+                return 1
 
         controller = cast(Any, ProjectHubService.__new__(ProjectHubService))
         controller.config = config
@@ -1349,20 +1352,15 @@ class ExternalQueueWorkerTests(unittest.TestCase):
                 controller.state.claim_message(-1001234567890, 10, observer_agent_id="audit")
             )
 
-            self.assertFalse(
-                controller.handle_update(
-                    incoming(11, 111, "@example_hermes_bot @example_native_bot native only")
-                )
-            )
-            self.assertTrue(
-                controller.state.claim_message(-1001234567890, 11, observer_agent_id="audit")
-            )
-
+            self.assertFalse(notices)
             for mid, text in (
+                (11, "@example_hermes_bot @example_native_bot native only"),
                 (12, "@example_hermes_bot @example_open_bot mixed request"),
                 (14, "@example_codex_bot answer as a satellite"),
             ):
-                self.assertFalse(controller.handle_update(incoming(mid, 100 + mid, text)))
+                self.assertTrue(controller.handle_update(incoming(mid, 100 + mid, text)))
+                self.assertTrue(controller.state.message_already_observed(-1001234567890, mid))
+                self.assertIn("/agent", notices[-1])
                 topic = controller.state.find_topic(-1001234567890, 100 + mid)
                 assert topic is not None
                 selected = controller.state.active_session(topic.topic_id)

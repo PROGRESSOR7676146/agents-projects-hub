@@ -21,11 +21,17 @@ model, a delivered closeout and a compatible rollback reader.
   inject another topic's dialogue, change the delivery destination of accepted
   work or ask the previous model to summarize. `/new` changes only this topic.
   A provider can obtain independent review under its own project rules.
+- An independent Gateway never acts on chat membership alone. If it sees first
+  text before Hub binds an exact topic of a known Gateway project, it waits
+  once and checks again. A still-unbound topic gets a visible refusal, not
+  a model call. Both pollers refuse a foreign leading address on this path
+  (the Gateway has no directory of other bots).
 - Reuse existing topic selections in one SQLite write transaction. Do not
   introduce a second project pointer, schema migration or background repair.
   New topics inherit the selection. Mixed legacy selections require explicit
   resolution, not a last-write-wins migration. A busy sibling, pending typed
-  choice or local writer blocks switching. Dormant sessions remain readable
+  choice in another topic or local writer blocks switching. In the current
+  topic a new command or button withdraws the wait as in ADR 0114. Dormant sessions remain readable
   and resumable; the old storage label is not a routing mode.
 - Hub productive work excludes both the same project (even separate worktrees)
   and the same canonical root (even different projects). Independent projects
@@ -45,7 +51,9 @@ model, a delivered closeout and a compatible rollback reader.
 No new paired cards or choices. Keep the bounded compatibility reader for
 already accepted waits and closeouts, including interrupted transitions;
 never reinterpret their text as a new ordinary request. Old buttons confer no
-new authority. Do not remove retained evidence, move queued work, or roll back
+new authority. Finishing an already accepted pair may leave different old
+selections: notify the owner to reconcile them via `/agent` after the first
+task. Do not remove retained evidence, move queued work, or roll back
 live data. An older binary can still implement older routing semantics; this
 source change does not qualify a release pair for unattended installation.
 

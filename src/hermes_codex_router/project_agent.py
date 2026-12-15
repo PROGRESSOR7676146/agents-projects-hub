@@ -8,6 +8,7 @@ from typing import Any
 from .custom_choice_wait import pending_card
 from .state_errors import StateError
 from .state_handoff import clear_model_handoff
+from .state_values import _now
 
 CONFLICT = "В темах проекта разные исполнители. Выберите одного через /agent."
 BUSY = "В другой теме проекта есть работа, ожидание ответа или локальная сессия. Завершите её перед сменой агента."
@@ -102,9 +103,9 @@ def require_dispatch_slot(state: Any, topic_id: int, agent: str) -> None:
         or db.execute(
             """SELECT 1 FROM topics t WHERE (t.project_id=? OR t.execution_scope=?) AND (
           EXISTS(SELECT 1 FROM turn_dispatches d WHERE d.topic_id=t.topic_id AND d.status='running')
-          OR EXISTS(SELECT 1 FROM provider_jobs j WHERE j.topic_id=t.topic_id AND j.status IN ('leased','executing'))
+          OR EXISTS(SELECT 1 FROM provider_jobs j WHERE j.topic_id=t.topic_id AND (j.status='executing' OR (j.status='leased' AND j.lease_expires_at>?)))
         ) LIMIT 1""",
-            (topic.project_id, topic.execution_scope),
+            (topic.project_id, topic.execution_scope, _now()),
         ).fetchone()
     ):
         raise StateError("Project or execution root is busy; inspect /status")

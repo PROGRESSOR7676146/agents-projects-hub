@@ -103,6 +103,11 @@ def _clean_provider_mention(text: str, target: str, usernames: Mapping[str, str]
     return _remove_mention(text, usernames.get(target))
 
 
+def gateway_foreign_address(text: str, own_username: str | None) -> bool:
+    """Gateway has no Hub bot directory. Both pollers use exactly this address rule."""
+    return bool(re.match(r"@[a-zA-Z0-9_]+\b", _remove_mention(text, own_username)))
+
+
 def decide_ingress(message: TopicMessage, context: IngressDecisionContext) -> IngressDecision:
     """Classify one Telegram message without consulting state or external services.
 
@@ -130,6 +135,8 @@ def decide_ingress(message: TopicMessage, context: IngressDecisionContext) -> In
     # send a request intended for another agent to the project recipient.
     prompt_target_id = context.active_agent_id
     if prompt_target_id in context.managed_external_agent_ids:
+        if gateway_foreign_address(message.text, context.usernames.get(prompt_target_id)):
+            return ProductiveRouteDecision(prompt_target_id, "", "reject_old_address", False)
         return IgnoreDecision(reason="managed_external_only")
     requires_inline_root = prompt_target_id not in context.queue_enabled_agent_ids
     old_address = any(

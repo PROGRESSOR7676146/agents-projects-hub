@@ -237,3 +237,42 @@ class ProjectAgentTests(unittest.TestCase):
         self.press(mid, data, callback_id="damaged")
         self.assertEqual(self.state.active_session(self.topic_id), self.s1)
         self.assertEqual(len(self.state.provider_jobs_for_topic(self.topic_id)), 1)
+
+    def test_unstamped_old_effort_button_cannot_switch_project(self):
+        from hermes_codex_router.session_controls import bind_controls, validate_control
+
+        action = "use:claude:fixture:high"
+        with self.assertRaises(StateError):
+            validate_control(self.state, self.topic_id, action)
+        encoded = bind_controls(self.state, self.topic_id, [("High", action)])[0][1]
+        self.assertEqual(
+            validate_control(self.state, self.topic_id, encoded), (action, self.s1.session_id)
+        )
+        self.switch()
+        with self.assertRaises(StateError):
+            validate_control(self.state, self.topic_id, encoded)
+
+    def test_expired_unstarted_lease_does_not_block_inline_writer(self):
+        self.state.enqueue_provider_job(
+            idempotency_key="expired",
+            chat_id=fixture.CHAT,
+            message_id=52,
+            topic_id=self.other,
+            agent_id="codex",
+            session_id=self.saved.session_id,
+            session_generation=self.saved.generation,
+            model=self.saved.model,
+            effort=self.saved.effort,
+            payload_text="waiting",
+        )
+        leased = self.state.lease_provider_job("codex", "expired-worker")
+        self.assertIsNotNone(leased)
+        with self.state._connection:
+            self.state._connection.execute(
+                "UPDATE provider_jobs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE job_id=?",
+                (leased.job_id,),
+            )
+        self.state.start_dispatch(
+            chat_id=fixture.CHAT, message_id=53, topic_id=self.topic_id, agent_id="codex"
+        )
+        self.assertIsNone(self.state.lease_provider_job("codex", "next-worker"))

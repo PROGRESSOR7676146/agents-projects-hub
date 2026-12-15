@@ -3529,12 +3529,16 @@ class ProjectHubService:
                 "before using inline execution.",
             )
             return True
-        dispatch_id = self.state.start_dispatch(
-            chat_id=message.chat_id,
-            message_id=message.message_id,
-            topic_id=topic.topic_id,
-            agent_id=self.agent.agent_id,
-        )
+        try:
+            dispatch_id = self.state.start_dispatch(
+                chat_id=message.chat_id,
+                message_id=message.message_id,
+                topic_id=topic.topic_id,
+                agent_id=self.agent.agent_id,
+            )
+        except StateError as exc:
+            self._send_text(message, str(exc))
+            return True
         try:
             completed_turn = self._run_codex_turn(
                 project=project,

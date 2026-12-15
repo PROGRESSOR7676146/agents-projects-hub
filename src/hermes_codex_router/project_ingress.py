@@ -28,6 +28,12 @@ def prepare_recipient(service: Any, topic: Any, message: Any) -> str | None:
             topic.topic_id, agent_id, agent.default_model, agent.default_effort
         )
     except StateError as exc:
+        if (
+            command
+            and command.name in {"status", "menu", "accounts"}
+            and topic.active_agent_id is not None
+        ):
+            return None
         return str(exc)
     except KeyError:
         return "Исполнитель проекта недоступен. Выберите другого через /agent."

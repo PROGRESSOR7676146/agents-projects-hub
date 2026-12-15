@@ -24,14 +24,19 @@ def _stamp(topic_id: int, session_id: str) -> str:
     return hashlib.sha256(f"{topic_id}:{session_id}".encode()).hexdigest()[:16]
 
 
+def _project_control(data: str, current: str | None) -> bool:
+    # Browsing catalogs is read-only. Bind the final action that can change the project.
+    return data.startswith("agent:") or (data.startswith("use:") and data.split(":")[1] != current)
+
+
 def bind_controls(
     state: HubState, topic_id: int, values: list[tuple[str, str]]
 ) -> list[tuple[str, str]]:
-    if not any(data.startswith("agent:") for _, data in values) and not requires_bound_controls(
-        state, topic_id
+    current = state.active_session(topic_id)
+    if not requires_bound_controls(state, topic_id) and not any(
+        _project_control(data, current.agent_id if current else None) for _, data in values
     ):
         return values
-    current = state.active_session(topic_id)
     stamp = _stamp(topic_id, current.session_id if current else "")
     result = []
     for label, data in values:
@@ -51,7 +56,7 @@ def validate_control(state: HubState, topic_id: int, data: str) -> tuple[str, st
         if stamp != _stamp(topic_id, session_id):
             raise StateError("active session changed; open controls again")
         return action, session_id
-    if data.startswith("agent:") or (
+    if _project_control(data, current.agent_id if current else None) or (
         requires_bound_controls(state, topic_id) and not data.startswith("new:")
     ):
         raise StateError("old controls cannot change this session; open controls again")

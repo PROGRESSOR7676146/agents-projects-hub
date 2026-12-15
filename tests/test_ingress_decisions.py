@@ -160,7 +160,11 @@ class IngressDecisionTests(unittest.TestCase):
                 self.message(text),
                 self.context(active_agent_id="opencode"),
             )
-            self.assertIsInstance(decision, IgnoreDecision)
+            if text.startswith("@"):
+                assert isinstance(decision, ProductiveRouteDecision)
+                self.assertEqual(decision.admission, "reject_old_address")
+            else:
+                self.assertIsInstance(decision, IgnoreDecision)
 
     def test_context_and_unknown_commands_keep_productive_command_metadata(self) -> None:
         context = decide_ingress(self.message("/context antigravity 8"), self.context())
