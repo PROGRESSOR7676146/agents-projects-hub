@@ -123,6 +123,14 @@ recovery with a verified compatible runtime. Never start a legacy controller
 on a pending pair, clear checkpoints or replay the owner's input. A new writer
 must not be installed until its actual rollback artifact can finish pairs.
 
+For [first entry into project routing](../decisions/0133-project-routing-entry.md),
+use a deployer that recognizes `project-reader` and keep schema 63 unchanged.
+If refused, inspect the previous reader and let the owner finish any pending
+«Свой вариант» there. Let closeouts and deliveries settle before a new check.
+Do not switch agents to clear a wait. A late wait can cause a return to the
+old runtime; verify that outcome before proceeding. Use `rollback` for a return,
+not a new forward plan to a topic-only reader.
+
 ```text
 python3.12 -I scripts/hub_deploy.py deploy --installation /home/example/private/installation.json --release v1.2.3
 python3.12 -I scripts/hub_deploy.py apply --installation /home/example/private/installation.json --plan /home/example/private/ops/plan-example

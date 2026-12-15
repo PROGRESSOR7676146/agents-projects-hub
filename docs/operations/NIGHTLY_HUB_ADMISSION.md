@@ -161,6 +161,8 @@ from outside the source checkout to catch missing imports. Seal the complete ver
 both sides after the joint stand run. Keep it available for outstanding windows
 through recovery. The [paired handoff gate](../decisions/0131-paired-handoff-rollback.md) needs
 this kit or a newly qualified successor. Older toolchains do not enforce it.
+[Project routing entry](../decisions/0133-project-routing-entry.md) needs a separately
+qualified kit that understands `project-reader`; the reader bridge kit refuses it.
 A ticket checks the release pair and retained work. The switch rechecks both;
 interrupted recovery stays bound to its original toolchain. A confirmed
 rollback revision alone does not prove that the next input is safe.

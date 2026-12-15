@@ -7,7 +7,8 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from hermes_codex_router.custom_choice_wait import close_wait
+from hermes_codex_router.custom_choice_wait import close_wait, open_wait, pending_card
+from hermes_codex_router.session_handoff import handoff_binding, handoff_part_html
 from scripts import hub_deploy as deploy
 from tests import test_hub_deploy as windows
 from tests import test_paired_handoff as pairs
@@ -50,6 +51,47 @@ class RetainedTests(unittest.TestCase):
         o.complete("claude", "Done.")
         self.check()
 
+    def test_project_entry_waits_for_the_text_and_the_delivered_closeout(self):
+        o = self.o
+        o.click(1, first=True)
+        o.click(-1)
+        o.restart()
+
+        def held():
+            before = list(o.state._connection.iterdump())
+            for source in ("writer", "reader"):
+                with self.assertRaisesRegex(ValueError, "project routing"):
+                    self.compat.require_transition(self.db, source, "project-reader")
+            self.assertEqual(list(o.state._connection.iterdump()), before)
+
+        held()
+        msg = o.variant_message("Do this")
+        self.assertTrue(o.variant(msg))
+        o.complete("codex", "Saved files.\nЗавершение подтверждаю.")
+        self.assertFalse(deploy._busy({"state_db": self.db}))
+        held()  # Next poll can change one topic even after the report was delivered.
+        o.check_success("claude", msg.text)
+        o.complete("claude", "Done.")
+        self.compat.require_transition(self.db, "reader", "project-reader")
+
+    def test_current_opening_per_topic_not_historical_marks(self):
+        state = self.o.state
+        one = (fixture.CHAT, fixture.THREAD)
+        two = (fixture.CHAT - 1, fixture.THREAD)
+        state.observe_topic(project_id="other", chat_id=two[0], thread_id=two[1], title="Other")
+        for topic in (one, two):
+            open_wait(state, *topic, 11, observer="hub")
+            open_wait(state, *topic, 12, observer="hub")
+        close_wait(state, *one, 12, observer="hub")
+        with self.assertRaisesRegex(ValueError, "project routing"):
+            self.compat.require_transition(self.db, "reader", "project-reader")
+        close_wait(state, *two, 12, observer="hub")
+        self.compat.require_transition(self.db, "reader", "project-reader")
+        open_wait(state, *one, 12, observer="hub")
+        with self.assertRaisesRegex(ValueError, "project routing"):
+            self.compat.require_transition(self.db, "reader", "project-reader")
+        self.assertEqual(pending_card(state, *one), 12)
+
     def test_a_side_choice_on_an_archived_source_is_history(self):
         o = self.o
         o.click(1, first=True)
@@ -90,6 +132,19 @@ class RetainedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.compat.mode({"package_version": "1.2.3", "paired_handoff": True})
 
+    def test_project_mode_cannot_be_inferred_from_a_migration_rollback(self):
+        for fallback in ("reader", "project-reader"):
+            with self.assertRaisesRegex(ValueError, "same-schema"):
+                self.compat.require_transition(self.db, fallback, "project-reader", migrating=True)
+        with self.assertRaisesRegex(ValueError, "rollback window"):
+            self.compat.require_transition(self.db, "project-reader", "reader")
+
+    def test_active_side_without_a_text_wait_only_excludes_a_legacy_fallback(self):
+        self.o.click(1, first=True)
+        self.compat.require_transition(self.db, "reader", "project-reader")
+        with self.assertRaisesRegex(ValueError, "project routing"):
+            self.compat.require_transition(self.db, "legacy", "project-reader")
+
     def test_old_reader_refuses_an_unknown_or_incomplete_state_shape(self):
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("ALTER TABLE observed_callbacks RENAME TO unknown_callbacks")
@@ -107,7 +162,15 @@ class SingleTests(unittest.TestCase):
         job, control = o.answer("Notes.\n[[handoff: One | Two]]")
         o.custom_press(job, control, index=3)
         deploy.handoff.require_readable(o.service.config.state_path, "legacy")
+        db = o.service.config.state_path
+        for source in ("legacy", "reader", "writer"):
+            with self.assertRaisesRegex(ValueError, "project routing"):
+                deploy.handoff.require_transition(db, source, "project-reader")
+        deploy.handoff.require_transition(db, "legacy", "reader")
+        deploy.handoff.require_transition(db, "project-reader", "project-reader")
+        deploy.handoff.require_readable(db, "project-reader")
         self.assertTrue(o.variant(o.variant_message("Continue")))
+        deploy.handoff.require_transition(db, "legacy", "project-reader")
 
 
 class WindowTests(windows.WindowFixture):
@@ -127,6 +190,7 @@ class WindowTests(windows.WindowFixture):
         new = deploy.prepare_stage(self.install, old, "v2.0.0", self.runner)
         self.plan = deploy.create_plan(self.install, old, new, self.runner)
         self.candidate = "reader"
+        self.previous = None
         real = self.window_runner
 
         def info(argv, **kwargs):
@@ -134,7 +198,10 @@ class WindowTests(windows.WindowFixture):
             if "release-info" in argv:
                 value = json.loads(result.stdout)
                 if value["git_sha"] == self.old_sha:
-                    value["package_version"] = "0.11.53"
+                    if self.previous:
+                        value["paired_handoff"] = self.previous
+                    else:
+                        value["package_version"] = "0.11.53"
                 else:
                     value["paired_handoff"] = self.candidate
                 result.stdout = json.dumps(value)
@@ -145,6 +212,85 @@ class WindowTests(windows.WindowFixture):
     def inject(self):
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("INSERT INTO runtime_checkpoints VALUES ('handoff-close:example',1)")
+
+    def inject_wait(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("INSERT INTO observed_callbacks VALUES ('hwait:-1:2:3:0')")
+
+    def test_project_reader_refuses_wait_before_stops_and_accepts_after_close(self):
+        self.previous = "reader"
+        self.candidate = "project-reader"
+        self.inject_wait()
+        with self.assertRaisesRegex(ValueError, "project routing"):
+            self.execute()
+        self.assertEqual(self.manager.calls, [])
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("INSERT INTO observed_callbacks VALUES ('hwend:-1:2:3:0')")
+        self.assertEqual(self.execute()["outcome"], "ACCEPTED")
+
+    def check_late_wait_return(self):
+        self.candidate = "project-reader"
+        real = self.manager.stop
+        injected = False
+
+        def stop(unit):
+            nonlocal injected
+            real(unit)
+            if unit == "controller.service" and not injected:
+                self.inject_wait()
+                injected = True
+
+        with patch.object(self.manager, "stop", side_effect=stop):
+            result = self.execute()
+        self.assertEqual(result["outcome"], "ROLLED_BACK")
+        self.assertFalse(any("backup" in call for call in self.calls))
+        self.assertIn(("start", "controller.service"), self.manager.calls)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(
+                db.execute("SELECT * FROM observed_callbacks").fetchall(), [("hwait:-1:2:3:0",)]
+            )
+
+    def test_late_wait_restores_previous_reader_before_candidate_files_or_start(self):
+        self.previous = "reader"
+        self.check_late_wait_return()
+
+    def test_late_ordinary_wait_can_reopen_the_legacy_controller_with_proof(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute(
+                "CREATE TABLE telegram_outbox (outbox_id, chat_id TEXT, thread_id TEXT, job_id)"
+            )
+            db.execute("INSERT INTO telegram_outbox VALUES (1,'-1','2','example')")
+            db.execute(
+                "CREATE TABLE telegram_outbox_parts (outbox_id, telegram_message_id TEXT, delivered_at, telegram_html)"
+            )
+            db.execute(
+                "INSERT INTO telegram_outbox_parts VALUES (1,'3',1,?)",
+                (handoff_part_html(("One",), handoff_binding("example")),),
+            )
+        self.check_late_wait_return()
+        deploy.handoff.require_readable(self.db, "legacy")
+
+    def test_manual_rollback_does_not_require_an_unanswered_project_wait_to_close(self):
+        self.previous = "reader"
+        self.candidate = "project-reader"
+        record = self.execute()
+        self.assertEqual(record["outcome"], "ACCEPTED")
+        self.inject_wait()
+        result = deploy.rollback_window(
+            self.install, record["id"], self.manager, self.window_runner, self.sleeps.append
+        )
+        self.assertEqual(result["outcome"], "ROLLED_BACK")
+        with self.assertRaisesRegex(ValueError, "project routing"):
+            deploy.handoff.require_transition(self.db, "reader", "project-reader")
+
+    def test_unknown_wait_evidence_is_not_empty(self):
+        self.previous = "reader"
+        self.candidate = "project-reader"
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("DROP TABLE observed_callbacks")
+        with self.assertRaisesRegex(ValueError, "project routing"):
+            self.execute()
+        self.assertEqual(self.manager.calls, [])
 
     def test_writer_with_old_fallback_is_refused_before_stops(self):
         self.candidate = "writer"
