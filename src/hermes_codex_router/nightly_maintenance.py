@@ -458,6 +458,7 @@ class NightlyMaintenance:
             self.deploy.verify_saved_plan(Path(metadata["plan_dir"]))
             self._verify_loaded(window, self.plan, "old_runtime")
             self.role = "old_runtime"
+            self.deploy._guard_rollback(self.plan, self.runner)
             self._restore_cycle(window, self.cycle)
             try:
                 monitor_ok = self._monitor(window)
@@ -539,6 +540,7 @@ class NightlyMaintenance:
             "service inventory changed outside the interrupted window",
         )
         try:
+            self.deploy._guard_rollback(plan, self.runner)
             self.deploy.need(
                 self.start(window, plan, "old_runtime"), "restoration monitor incomplete"
             )

@@ -86,7 +86,7 @@ def release(plan, label, runner):
         all(running.get(k) == info[k] for k in ("git_sha", "clean_tree", "package_version")),
         "release runtime differs from the plan",
     )
-    return {
+    return running, {
         "tag": tag,
         "git_sha": info["git_sha"],
         "wheel": {"path": str(wheel), "sha256": plan[label + "_wheel_sha256"]},
@@ -319,8 +319,14 @@ def project(installation, plan_dir, expected_plan, runner=deploy.run_command):
         not any(entry["kind"] == "base_unit" for entry in plan["files"]),
         "nightly admission requires unchanged unit templates",
     )
-    old = release(plan, "old", runner)
-    new = release(plan, "new", runner)
+    old_info, old = release(plan, "old", runner)
+    new_info, new = release(plan, "new", runner)
+    if schema >= 63:
+        deploy.handoff.require_transition(
+            Path(installation["state_db"]),
+            deploy.handoff.mode(old_info),
+            deploy.handoff.mode(new_info),
+        )
     deploy.need(
         old["git_sha"] != new["git_sha"]
         and tuple(map(int, old["tag"][1:].split("."))) < tuple(map(int, new["tag"][1:].split("."))),

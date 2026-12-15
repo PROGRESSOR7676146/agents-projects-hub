@@ -15,7 +15,18 @@ from tests import test_session_handoff as fixture
 
 
 class PairTests(unittest.TestCase):
-    setUp = fixture.PressTests.setUp
+    set_up_state = fixture.PressTests.setUp
+
+    def setUp(self) -> None:
+        # Exercise the writer contract of the preceding release. BridgeTests
+        # separately exercise the actual artifact and inherited records.
+        from unittest.mock import patch
+
+        from hermes_codex_router import artifact_capabilities
+
+        self.enterContext(patch.object(artifact_capabilities, "PAIRED_HANDOFF_WRITES", True))
+        self.set_up_state()
+
     press = fixture.PressTests.press
     jobs_in = fixture.PressTests.jobs_in
     variant = fixture.PressTests.variant
@@ -26,7 +37,7 @@ class PairTests(unittest.TestCase):
     topic_id: int
     s1: Any
 
-    def legacy_card(self, suffix: str = ": Проверить | Обновить") -> None:
+    def legacy_card(self, suffix: str = ": Проверить | Обновить", *, deliver: bool = True) -> None:
         claude = AgentDefinition(
             "claude",
             "Claude",
@@ -61,9 +72,11 @@ class PairTests(unittest.TestCase):
         )
         self.provider = fixture.HubBot()
         self.provider.next_id = 100
-        self.complete("claude", f"Visible notes.\n[[handoff{suffix}]]")
+        self.complete("claude", f"Visible notes.\n[[handoff{suffix}]]", deliver=deliver)
+        if not deliver:
+            return
         self.card_id = self.hub.next_id
-        self.keys = self.hub.markups[-1]["inline_keyboard"]
+        self.keys = (self.hub.markups[-1] or {})["inline_keyboard"] if any(self.hub.markups) else []
         self.assertIn("Visible notes.", self.provider.sent[0][-1])
 
     def card(self, suffix: str = ": Проверить | Обновить") -> None:

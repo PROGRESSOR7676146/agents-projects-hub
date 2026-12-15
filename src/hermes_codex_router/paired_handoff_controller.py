@@ -7,16 +7,18 @@ import re
 import sqlite3
 from typing import Any
 
+from . import artifact_capabilities
 from .controller_admission import controller_provider_admission
 from .custom_choice_wait import mark_wait_in_transaction
 from .diagnostic_log import survived
-from .paired_handoff import ACTION, CLOSE_PREFIX, name
+from .paired_handoff import ACTION, BRIDGE_NOTICE, CLOSE_PREFIX, name
 from .paired_handoff_state import (
     Card,
     Refusal,
     begin,
     checkpoint,
     choice_key,
+    delivered_pair,
     finish,
     remember,
     resolve,
@@ -132,6 +134,11 @@ def handle_pair(service: Any, cb: TopicCallback, project_id: str, topic_id: int)
     ):
         _answer(service, cb, "Кнопка недоступна")
         return True
+    # Only new decisions. Never disable the reader of an already accepted wait
+    # or the settlement of its closeout (including after a restart).
+    if not artifact_capabilities.PAIRED_HANDOFF_WRITES:
+        _answer(service, cb, BRIDGE_NOTICE)
+        return True
     token, side, step = action[1], int(action[2]), action[3]
     key = choice_key(topic, cb.message_id)
     keys = None
@@ -210,9 +217,17 @@ def pair_variant(service: Any, message: TopicMessage, topic: Any, card_id: int) 
 def _pair_variant(service: Any, message: TopicMessage, topic: Any, card_id: int) -> bool | None:
     state = service.state
     key = choice_key(topic, card_id)
-    if checkpoint(state, key) not in (2, 3):
+    selected = checkpoint(state, key)
+    owner = checkpoint(state, key + ":owner")
+    if selected is None and owner is None and not delivered_pair(state, topic, card_id):
         return None
-    if checkpoint(state, key + ":owner") != message.sender_id:
+    if selected not in (2, 3) or not getattr(service.config, "session_handoff", False):
+        # A damaged choice or a setting change cannot turn the expected reply
+        # into input to the primary. Keep the wait, including across restart.
+        if state.claim_message(message.chat_id, message.message_id, observer_agent_id="hub"):
+            service._send_text(message, _REASONS["guard" if selected not in (2, 3) else "disabled"])
+        return True
+    if owner != message.sender_id:
         # Never turn another authorized sender's text into the selector's decision.
         if state.claim_message(message.chat_id, message.message_id, observer_agent_id="hub"):
             service._send_text(

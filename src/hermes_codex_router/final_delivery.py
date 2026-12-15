@@ -10,6 +10,7 @@ from typing import Callable, Protocol
 from . import artifact_capabilities
 from .artifacts import artifact_spool_root, remove_spooled_artifact, verify_spooled_artifact
 from .delivery_retry import delivery_retry_delay, retryable_delivery_failure
+from .paired_handoff import BRIDGE_NOTICE
 from .receipt_commit import commit_receipt
 from .reply_choices import CHOICE_PROMPT_HTML, keyboard, parse_choice_part
 from .session_handoff import HANDOFF_PROMPT_HTML, handoff_binding, parse_handoff_part
@@ -143,6 +144,9 @@ def deliver_final_part(
             # changed before send, deliver a reason instead of an unusable control.
             if handoff[1] == handoff_binding(outbox.job_id):
                 prompt, markup = HANDOFF_PROMPT_HTML, handoff_keyboard(*handoff)
+            elif not artifact_capabilities.PAIRED_HANDOFF_WRITES:
+                # An older writer may already have saved this part before the switch.
+                prompt, markup = BRIDGE_NOTICE, None
             elif pair := delivery.handoff_pair(outbox.job_id, bool(handoff[0]), handoff[1]):
                 prompt, markup = pair.question(), pair.keyboard()
             else:

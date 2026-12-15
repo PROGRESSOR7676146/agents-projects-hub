@@ -151,7 +151,7 @@ interpreter. Copy the kit release's verified `release-info.json` to
 `ops/qualified-release-info.json` before sealing. The executor, observer and recovery
 verify the tree before effects. The package and metadata must identify the same
 clean build. Under `ops` install the same revision's `hub_nightly_select.py`,
-`hub_deploy.py`, `hub_claude_store.py`, `hub_claude_restore.py`,
+`hub_deploy.py`, `hub_handoff_compat.py`, `hub_claude_store.py`, `hub_claude_restore.py`,
 `hub_deploy_ticket.py`, `hub_deploy_nightly.py`, `verify-recovery-capsule.py` and
 `publish-recovery-capsule.py`. The deployer imports both Claude modules even
 when the store is disabled. Before sealing, run the selector, deployer and
@@ -159,7 +159,11 @@ nightly executor with the kit's own `venv/bin/python -I -B` and `--help`
 from outside the source checkout to catch missing imports. Seal the complete version with
 `hermes_codex_router.runtime_release seal`. Configure its exact tree digest on
 both sides after the joint stand run. Keep it available for outstanding windows
-through recovery. Each product release can use this same qualified kit.
+through recovery. The [paired handoff gate](../decisions/0131-paired-handoff-rollback.md) needs
+this kit or a newly qualified successor. Older toolchains do not enforce it.
+A ticket checks the release pair and retained work. The switch rechecks both;
+interrupted recovery stays bound to its original toolchain. A confirmed
+rollback revision alone does not prove that the next input is safe.
 
 The private selector config `nightly-selection.json` has an absolute
 `installation`, `selection`, `pause_file`, `capsules` (the neutral recovery
