@@ -133,6 +133,22 @@ class ProjectAgentTests(unittest.TestCase):
         self.assertEqual(self.state.active_session(self.other), self.saved)
         self.assertEqual(len(self.state.provider_jobs_for_topic(self.topic_id)), 1)
 
+    def test_transfer_scope_stays_on_the_card_while_choosing_an_agent(self):
+        mid, _ = self.offer()
+        # The callback toast expires. The disclosure must stay on the card itself.
+        prompt = self.hub.sent[0][2]
+        self.assertIn("«Передать»", prompt)
+        self.assertIn("во всех темах проекта", prompt)
+        self.assertIn("только резюме этой темы", prompt)
+        rows = json.loads(self.hub.calls[-1][1]["reply_markup"])["inline_keyboard"]
+        self.press(mid, rows[-1][0]["callback_data"], callback_id="back")
+        self.assertEqual(len(self.hub.sent), 1)
+        self.assertEqual(
+            [(method, params["message_id"]) for method, params in self.hub.calls],
+            [("editMessageReplyMarkup", mid)] * 2,
+        )
+        self.assertEqual(json.loads(self.hub.calls[-1][1]["reply_markup"]), self.hub.markups[0])
+
     def test_picker_back_and_changed_defaults_never_start_work(self):
         mid, data = self.offer()
         rows = json.loads(self.hub.calls[-1][1]["reply_markup"])["inline_keyboard"]

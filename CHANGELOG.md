@@ -5,6 +5,10 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Handoff cards with an agent picker now keep a warning above the buttons:
+  transferring changes the agent for every project topic but shares only this
+  topic’s summary.
+
 ## [0.11.57] - 2026-12-15
 
 - One executor now serves the whole project. Each topic keeps its own history.

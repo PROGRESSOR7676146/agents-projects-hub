@@ -13,7 +13,12 @@ from .delivery_retry import delivery_retry_delay, retryable_delivery_failure
 from .paired_handoff import BRIDGE_NOTICE
 from .receipt_commit import commit_receipt
 from .reply_choices import CHOICE_PROMPT_HTML, keyboard, parse_choice_part
-from .session_handoff import HANDOFF_PROMPT_HTML, handoff_binding, parse_handoff_part
+from .session_handoff import (
+    HANDOFF_AGENT_PROMPT_HTML,
+    HANDOFF_PROMPT_HTML,
+    handoff_binding,
+    parse_handoff_part,
+)
 from .session_handoff import keyboard as handoff_keyboard
 from .state_delivery import DeliveryStateFacade, TelegramOutboxRecord
 from .telegram import TelegramError
@@ -145,7 +150,7 @@ def deliver_final_part(
             # changed before send, deliver a reason instead of an unusable control.
             if handoff[1] == handoff_binding(outbox.job_id):
                 prompt, markup = (
-                    HANDOFF_PROMPT_HTML,
+                    HANDOFF_AGENT_PROMPT_HTML if choose_agent else HANDOFF_PROMPT_HTML,
                     handoff_keyboard(*handoff, choose_agent=choose_agent),
                 )
             else:
