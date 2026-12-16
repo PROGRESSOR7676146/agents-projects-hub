@@ -1342,7 +1342,7 @@ class ExternalQueueWorkerTests(unittest.TestCase):
                 controller.state.claim_message(-1001234567890, 9, observer_agent_id="audit")
             )
 
-            reply = incoming(10, 110, "native reply")
+            reply = incoming(10, 109, "native reply")
             cast(dict[str, Any], reply["message"])["reply_to_message"] = {
                 "message_id": 90,
                 "from": {"id": 90, "is_bot": True, "username": "example_hermes_bot"},
@@ -1358,10 +1358,10 @@ class ExternalQueueWorkerTests(unittest.TestCase):
                 (12, "@example_hermes_bot @example_open_bot mixed request"),
                 (14, "@example_codex_bot answer as a satellite"),
             ):
-                self.assertTrue(controller.handle_update(incoming(mid, 100 + mid, text)))
+                self.assertTrue(controller.handle_update(incoming(mid, 109, text)))
                 self.assertTrue(controller.state.message_already_observed(-1001234567890, mid))
                 self.assertIn("/agent", notices[-1])
-                topic = controller.state.find_topic(-1001234567890, 100 + mid)
+                topic = controller.state.find_topic(-1001234567890, 109)
                 assert topic is not None
                 selected = controller.state.active_session(topic.topic_id)
                 assert selected is not None

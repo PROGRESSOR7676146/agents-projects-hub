@@ -163,6 +163,7 @@ through recovery. The [paired handoff gate](../decisions/0131-paired-handoff-rol
 this kit or a newly qualified successor. Older toolchains do not enforce it.
 [Project routing entry](../decisions/0133-project-routing-entry.md) needs a separately
 qualified kit that understands `project-reader`; the reader bridge kit refuses it.
+[Independent topics](../decisions/0134-topic-recipients.md) require a `topic-reader` kit.
 A ticket checks the release pair and retained work. The switch rechecks both;
 interrupted recovery stays bound to its original toolchain. A confirmed
 rollback revision alone does not prove that the next input is safe.
@@ -198,7 +199,9 @@ In v0.11.57 the default recipient changes from a topic selection to a project
 selection (feature-defaults epoch 4). The first transition from topic routing
 requires attendance on schema 63 with the project-aware deployer. Do not use the
 previous kit or combine that entry with a migration. Later unattended updates
-require a matching baseline and joint kit qualification.
+require a matching baseline and joint kit qualification. Returning to independent
+topics changes feature defaults to epoch 5. Install that baseline with attendance
+before considering unattended updates within epoch 5.
 
 A new epoch requires qualification of a new kit. Repeating capsule activation after
 a lost observation verifies the same generation before recording the outcome. Keep the

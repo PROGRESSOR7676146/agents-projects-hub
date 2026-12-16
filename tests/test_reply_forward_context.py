@@ -219,7 +219,7 @@ class ReplyForwardProviderInputTests(unittest.TestCase):
     def test_plain_reply_text_reaches_the_selected_agent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = self._harness(directory)
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(971, "opencode")
             controller = harness.controller()
             update = harness.update(701, 971, "do what this summary says next")
             _message(update)["reply_to_message"] = {

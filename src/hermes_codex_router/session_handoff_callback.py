@@ -28,7 +28,6 @@ from .diagnostic_log import survived
 from .handoff_recipient import picker_markup, recipient_choices
 from .paired_handoff import BRIDGE_NOTICE
 from .paired_handoff_controller import pair_variant
-from .project_agent import project_agent
 from .reply_choices import CUSTOM_CHOICE_LABEL
 from .session_handoff import (
     HANDOFF_DONE_CALLBACK,
@@ -145,9 +144,7 @@ def handle_session_handoff(
                 _answer(
                     service,
                     callback.callback_id,
-                    ""
-                    if back
-                    else "Выберите нового исполнителя проекта. Ему перейдёт только резюме.",
+                    "" if back else "Выберите нового исполнителя темы. Ему перейдёт только резюме.",
                 )
             except TelegramError as error:
                 survived("session_handoff.markup", error)
@@ -283,11 +280,8 @@ def _resolve(
     if job.topic_id != topic_id or extracted is None:
         return None, STALE
     target = state.active_session(topic_id)
-    try:
-        if target and project_agent(state._connection, project_id) != target.agent_id:
-            return None, STALE
-    except StateError as exc:
-        return None, str(exc)
+    if target and topic.active_agent_id != target.agent_id:
+        return None, STALE
     refusal = _session_refusal(state, topic_id, job)
     if refusal is not None or target is None or not fits(extracted[0], labels):
         return None, refusal or STALE

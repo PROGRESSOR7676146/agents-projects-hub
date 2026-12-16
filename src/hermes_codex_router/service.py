@@ -86,7 +86,6 @@ from .notice_copy import limit_notice, not_started_notice
 from .owner_decision_callback import OWNER_DECISION_PREFIXES, handle_owner_decision_callback
 from .paired_handoff_controller import settle_closeouts
 from .private_turn_widget_controller import try_handle_private_widget_command
-from .project_agent import project_agent
 from .project_editing import ProjectEditStore
 from .project_ingress import callback_message, prepare_recipient
 from .project_onboarding import ProjectOnboardingStore
@@ -1400,7 +1399,7 @@ class ProjectHubService:
     def _ensure_codex_session(self, topic: TopicRecord) -> SessionRecord:
         session = self.state.active_session(topic.topic_id)
         if session is None:
-            return self.state._sessions_state.inherit_project(
+            return self.state._sessions_state.open_empty_topic(
                 topic.topic_id,
                 self.agent.agent_id,
                 self.agent.default_model,
@@ -1642,7 +1641,7 @@ class ProjectHubService:
         expected_session_id: str | None = None,
     ) -> None:
         if message.sender_id not in self.config.owner_user_ids:
-            raise StateError("Сменить исполнителя проекта может только владелец.")
+            raise StateError("Сменить исполнителя темы может только владелец.")
         try:
             target = self.config.require_agent(target_agent_id)
         except KeyError:
@@ -1657,14 +1656,8 @@ class ProjectHubService:
         ):
             raise StateError("active session changed; open controls again")
         if previous is not None and previous.agent_id == target.agent_id:
-            try:
-                if project_agent(self.state._connection, topic.project_id) == target.agent_id:
-                    self._send_text(
-                        message, f"{target.display_name} is already active in this project."
-                    )
-                    return
-            except StateError:
-                pass  # An explicit selection resolves mixed pre-upgrade bindings.
+            self._send_text(message, f"{target.display_name} is already active in this topic.")
+            return
         if previous is not None and previous.writer_mode != "telegram":
             command = "/release" if previous.writer_mode == "terminal" else "/return"
             self._send_text(message, f"Use {command} before changing the active agent.")
@@ -1713,7 +1706,7 @@ class ProjectHubService:
         self._send_text(
             message,
             f"{target.display_name} is now active (generation {replacement.generation}). "
-            "The selection applies to the whole project. No prior agent history was injected; use /context when you explicitly want it.",
+            "The selection applies only to this topic. No prior agent history was injected; use /context when you explicitly want it.",
         )
 
     @staticmethod
@@ -1839,9 +1832,8 @@ class ProjectHubService:
     ) -> None:
         if message.sender_id not in self.config.owner_user_ids and (
             topic.active_agent_id != agent_id
-            or project_agent(self.state._connection, topic.project_id) != agent_id
         ):
-            raise StateError("Сменить исполнителя проекта может только владелец.")
+            raise StateError("Сменить исполнителя темы может только владелец.")
         # Final application is cache-only; never rediscover providers here.
         catalog = self._cached_provider_catalog(agent_id)
         self._render_command_decision(
@@ -2847,7 +2839,7 @@ class ProjectHubService:
         ):
             return self._refuse_claimed(
                 message,
-                "Упоминание не меняет исполнителя проекта. Сообщение не отправлено. Для смены используйте /agent.",
+                "Упоминание не меняет исполнителя темы. Сообщение не отправлено. Для смены используйте /agent.",
             )
         if not isinstance(decision, IgnoreDecision):
             # A pending «Свой вариант» of a handoff card (ADR 0114): the next plain
@@ -2870,7 +2862,7 @@ class ProjectHubService:
                     ) from exc
             forwarded_session = self.state.active_session(topic.topic_id)
             if forwarded_session is None:
-                forwarded_session = self.state._sessions_state.inherit_project(
+                forwarded_session = self.state._sessions_state.open_empty_topic(
                     topic.topic_id,
                     self.agent.agent_id,
                     self.agent.default_model,
@@ -3361,7 +3353,7 @@ class ProjectHubService:
                 self.telegram.send_html(
                     message.chat_id,
                     message.thread_id,
-                    "Выберите исполнителя для всего проекта:",
+                    "Выберите исполнителя для этой темы:",
                     reply_markup=self._inline_buttons(
                         bind_controls(
                             self.state,

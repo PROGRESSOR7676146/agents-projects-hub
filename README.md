@@ -67,13 +67,16 @@ private SQLite database.
 
 ### Routing and explicit context
 
-One executor is selected for the project. Each topic keeps its own conversation.
+Each topic has its own provider, model, effort and conversation. New topics start
+on Codex. Use `/agent` to resume a provider’s saved session in this topic, `/model`
+to choose its settings, or `/new` to start fresh. On supported handoff cards,
+«Передать» opens a new session with another provider and just the visible summary.
+There is no project-wide switch. Hub still runs at most one writer per project
+and per root, so a task in another topic may have to wait.
+
 A single Hub poller admits group input; providers keep their own response identities.
-Replying to an old answer quotes it to the current executor, not its author.
-A mention never switches providers. Use `/agent` to switch the project, `/new`
-to start fresh in one topic, or a delivered handoff to start a new session with
-the saved summary. On supported cards the owner can choose a different executor
-without calling the old one. [Routing decision](docs/decisions/0132-one-project-recipient.md).
+Replying to an old answer quotes it to the current topic executor, not its author.
+A mention never switches providers. [Routing decision](docs/decisions/0134-topic-recipients.md).
 
 Private bot chats are opt-in through `direct_message_project_id`. Codex polls
 its private chat in the main router, while external provider services run
@@ -449,7 +452,7 @@ Install them using the Hermes user-plugin/hook mechanism, and provide:
 - `HERMES_PROJECT_HUB_OWNER_IDS` — comma-separated allowed Telegram user IDs.
 
 Admission fails closed when the database or binding is unavailable. In Hub groups a
-mention is not an alternative to selecting Hermes for the project.
+mention is not an alternative to selecting Hermes in that topic.
 
 Hub doctor reports `hermes:hub_plugin_compatibility` from the running gateway's
 configured import root, clean revision and read-only state schema. Treat a

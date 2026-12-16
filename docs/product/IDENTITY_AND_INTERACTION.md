@@ -15,8 +15,8 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#identity-and-interaction).
   change its identity.
   The displayed title MUST follow an authorized owner rename in a bound group and MAY start from
   the topic's creation name; it never selects a session or route.
-- **REQ-ID-005 (Implemented):** Topics MUST keep separate histories and sessions; the recipient is
-  shared within a project, never across projects.
+- **REQ-ID-005 (Implemented):** Topics MUST keep independent providers, models, efforts, sessions
+  and histories, including after restart.
 - **REQ-ID-006 (Implemented):** Unknown, disabled, mismatched or unbound identities MUST refuse work
   until local confirmation; Telegram MUST NOT rebind roots.
 - **REQ-ID-007 (Accepted):** Saved sessions MAY be resumed on explicit switching; Hub MUST NOT merge
@@ -27,12 +27,13 @@ Published examples MUST be fictional.
 
 ## 7. Routing and agent behavior
 
-### Project routing
+### Topic routing
 
-- **REQ-ROUTE-001 (Implemented):** One executor MUST receive ordinary group input across a
-  project’s topics. New topics inherit it; mixed old selections require explicit resolution.
-- **REQ-ROUTE-002 (Implemented):** Only explicit selection MAY switch the project. Session
-  changes across its topics MUST commit together and MUST NOT retarget accepted work.
+- **REQ-ROUTE-001 (Implemented):** Ordinary group input MUST reach only the executor of its numeric
+  topic. Unselected topics default to Codex. Different saved selections are valid.
+- **REQ-ROUTE-002 (Implemented):** Explicit selection MUST change only that topic. There MUST NOT be
+  a project-wide switch. Other topics’ work, selections and pending choices MUST remain
+  intact. Accepted work MUST NOT be retargeted. Project and root exclusion still apply.
 - **REQ-ROUTE-003 (Implemented):** One central group ingress MUST route allowlisted human input
   using local code.
 - **REQ-ROUTE-004 (Implemented):** OpenCode and Antigravity group pollers MUST stay disabled; their
@@ -42,7 +43,7 @@ Published examples MUST be fictional.
 
 ### Message semantics
 
-A real Reply supplies context to the project executor, regardless of author. A topic-root
+A real Reply supplies context to the topic executor, regardless of author. A topic-root
 reply is only an anchor. Mentions MUST NOT select a recipient. Hub refuses an obsolete
 leading address to another known provider instead of silently redirecting it (ADR 0132).
 Forwards are passive quoted context and never commands, stops, mentions or productive
@@ -244,7 +245,7 @@ addressing (ADR 0111).
     grants no approval, stop, writer or implicit routing authority.
   - When another eligible external worker is configured, the owner MAY select it on the
     original delivered card. Opening and leaving the picker MUST NOT start work or change
-    sessions. Only the exact final selection MAY atomically switch the project, archive this
+    sessions. Only the exact final selection MAY atomically switch this topic, archive the
     topic’s source and any saved destination session, open a fresh destination session and
     admit the visible summary once. No prior dialogue, files or closeout job are sent.
     Same-provider options and custom choices remain independent of provider selection.

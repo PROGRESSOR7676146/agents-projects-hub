@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Sequence
 from .codex_control_predicates import control_owner_for_topic
 from .delivery_control_predicates import result_ready_control_reconciled
 from .incoming_materials import IncomingMaterialDraft
-from .project_agent import require_recipient
 from .provider_queue_capacity import QueueCapacityConfig
 from .root_blockers import persistent_root_blocker
 from .state_errors import StateError
@@ -19,6 +18,7 @@ from .state_provider_jobs import ProviderJobRecord
 from .state_sessions import SessionRecord, SessionsStateFacade, WriterTransferSnapshot
 from .state_values import _bounded, _now, _optional_bounded, _timestamp
 from .telegram_turn_provenance import validate_ingress_identity
+from .topic_recipient import require_recipient
 
 if TYPE_CHECKING:
     from .state import HubState

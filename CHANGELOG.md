@@ -5,9 +5,10 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
-- Handoff cards with an agent picker now keep a warning above the buttons:
-  transferring changes the agent for every project topic but shares only this
-  topic’s summary.
+- `/agent`, `/model` and «Передать» now affect only the current topic. Other
+  topics keep their sessions and settings. New topics start on Codex. Hub still
+  allows only one writer per project and root. Use a `topic-reader` deployer
+  for the first attended update on schema 63.
 
 ## [0.11.57] - 2026-12-15
 

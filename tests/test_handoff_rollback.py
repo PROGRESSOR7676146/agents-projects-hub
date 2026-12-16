@@ -139,6 +139,19 @@ class RetainedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rollback window"):
             self.compat.require_transition(self.db, "project-reader", "reader")
 
+    def test_topic_reader_requires_its_own_same_schema_entry_and_return_window(self):
+        for previous in ("reader", "project-reader", "topic-reader"):
+            with self.assertRaisesRegex(ValueError, "same-schema"):
+                self.compat.require_transition(self.db, previous, "topic-reader", migrating=True)
+        with self.assertRaisesRegex(ValueError, "rollback window"):
+            self.compat.require_transition(self.db, "topic-reader", "project-reader")
+
+    def test_project_return_refuses_a_closeout_that_can_change_one_selection(self):
+        self.o.click(1, first=True)
+        self.o.click(1)
+        with self.assertRaisesRegex(ValueError, "project routing"):
+            self.compat.require_readable(self.db, "project-reader")
+
     def test_active_side_without_a_text_wait_only_excludes_a_legacy_fallback(self):
         self.o.click(1, first=True)
         self.compat.require_transition(self.db, "reader", "project-reader")
@@ -216,6 +229,34 @@ class WindowTests(windows.WindowFixture):
     def inject_wait(self):
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("INSERT INTO observed_callbacks VALUES ('hwait:-1:2:3:0')")
+
+    def test_topic_reader_preserves_wait_and_refuses_unsafe_project_return(self):
+        self.previous = "project-reader"
+        self.candidate = "topic-reader"
+        self.inject_wait()
+        record = self.execute()
+        self.assertEqual(record["outcome"], "ACCEPTED")
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("CREATE TABLE topics(project_id,chat_id,thread_id,active_agent_id)")
+            db.executemany(
+                "INSERT INTO topics VALUES ('example',-1,?,?)", [(2, "codex"), (3, "claude")]
+            )
+        before = list(self.manager.calls)
+
+        def rollback():
+            return deploy.rollback_window(
+                self.install, record["id"], self.manager, self.window_runner, self.sleeps.append
+            )
+
+        self.assertEqual(rollback()["outcome"], "RECOVERY_REQUIRED")
+        self.assertEqual(self.manager.calls, before)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("INSERT INTO observed_callbacks VALUES ('hwend:-1:2:3:0')")
+        self.assertEqual(rollback()["outcome"], "ROLLED_BACK")
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(DISTINCT active_agent_id) FROM topics").fetchone()[0], 2
+            )
 
     def test_project_reader_refuses_wait_before_stops_and_accepts_after_close(self):
         self.previous = "reader"

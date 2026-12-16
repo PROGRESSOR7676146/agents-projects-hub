@@ -89,6 +89,8 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
   - First entry into project routing MUST refuse outstanding handoff text waits, pending
     paired closeouts or unverified evidence at admission and again after quiescence. It MUST
     NOT consume or withdraw an owner's choice. Compatible return remains available (ADR 0133).
+    A return to project routing after topic selections diverge MUST enforce the same
+    handoff guard, never normalize saved selections or replay input (ADR 0134).
   - Generated migration rollback releases MUST reproduce the exact reviewed compatibility
     patch on the previous sealed release source, including explicit classification of every new
     table and refusal of new document-loss declarations and receipt-bound cleanup. A prepared

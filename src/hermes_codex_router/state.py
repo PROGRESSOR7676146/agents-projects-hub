@@ -41,7 +41,6 @@ from .incoming_materials import (
 from .migrations import LATEST_SCHEMA_VERSION, migrate_connection, migrate_database
 from .model_evidence import ModelOutcome, read_model_outcomes
 from .outcome_assessment_state import OutcomeAssessmentDisposition, record_assessment
-from .project_agent import require_dispatch_slot, require_recipient
 from .provider_queue_capacity import QueueCapacityConfig
 from .queue_visibility import QueueVisibilityState
 from .release_identity import CURRENT_RELEASE, ReleaseIdentity
@@ -81,6 +80,7 @@ from .task_lifecycle import TaskLifecycleState
 from .telegram_ingress_ledger import TelegramIngressLedger
 from .telegram_turn_provenance import TelegramTurnProvenance, validate_ingress_identity
 from .topic_delivery_policy import TopicDeliveryPolicy, TopicDeliveryPolicyState
+from .topic_recipient import require_dispatch_slot, require_recipient
 from .uncertain_decision_state import UncertainDecisionState
 
 MAX_PROVIDER_RESPONSE_LENGTH = 200_000

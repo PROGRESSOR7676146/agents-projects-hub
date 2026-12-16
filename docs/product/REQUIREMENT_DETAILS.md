@@ -31,13 +31,13 @@ Hermes native Gateway owns Telegram/session; Hub plugin/hook checks admission/ex
 
 Modern/legacy forwards bypass command, stop and productive parsing. Reply authors,
 mentions and selected or pasted quotes never select another agent. A topic-root
-reply is only an anchor. One group recipient per project; see ADR 0132.
+reply is only an anchor. One recipient per topic; see ADR 0134.
 
 ### REQ-ROUTE-009
 
 Batch key: admitted user + numeric topic + agent/session/model/effort. Quiet window
 collects separately saved inputs; commands, binding changes, maximum window or
-payload cap close it. A batch never overrides project selection.
+payload cap close it. A batch never overrides topic selection.
 
 ### REQ-ROUTE-010
 

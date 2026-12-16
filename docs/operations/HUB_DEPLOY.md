@@ -129,7 +129,15 @@ If refused, inspect the previous reader and let the owner finish any pending
 «Свой вариант» there. Let closeouts and deliveries settle before a new check.
 Do not switch agents to clear a wait. A late wait can cause a return to the
 old runtime; verify that outcome before proceeding. Use `rollback` for a return,
-not a new forward plan to a topic-only reader.
+not a new forward plan to an older topic-only reader.
+
+For [independent topics](../decisions/0134-topic-recipients.md) use the `topic-reader`
+deployer and an attended same-schema window. A return to `project-reader` restores
+its old switching semantics. With different selections, an unanswered handoff or
+unfinished paired closeout blocks return: settle on the topic reader first. If
+recovery has already stopped it, use independent recovery with a compatible reader;
+never edit selections, clear waits or restore a database to force a return. After
+a safe return, a mixed project needs an explicit owner selection on the old reader.
 
 ```text
 python3.12 -I scripts/hub_deploy.py deploy --installation /home/example/private/installation.json --release v1.2.3

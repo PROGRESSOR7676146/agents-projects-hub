@@ -18,7 +18,7 @@ with a new record.
 | Proven-not-sent Telegram retry | Native initial socket failures may retry through existing fenced delivery; post-connect and historical unknown evidence stays conservative. | [ADR 0068](0068-proven-not-sent-telegram-retry.md) |
 | Product identity | Agents Projects Hub; internal `hermes_codex_router` remains for compatibility. | Product requirements |
 | Project topology | One private forum group per registered local project; numeric topic identity. | Product requirements and tests |
-| Routing | One project executor, separate topic histories. Reply is context; mentions do not route. | [ADR 0132](0132-one-project-recipient.md) |
+| Routing | One executor per topic. Reply is context; mentions do not route. | [ADR 0134](0134-topic-recipients.md) |
 | Context | No automatic handoff or unseen-dialogue injection; bounded visible history is supplied only by explicit user request. | [ADR 0009](0009-explicit-context-no-automatic-handoff.md) |
 | Provider identity | One bot identity per runtime, not per model or account. | Product requirements and tests |
 | Codex accounts | Official Codex login only; the multi-auth integration is retired and its configuration keys are rejected. | [ADR 0047](0047-retire-codex-multi-auth.md) |
@@ -158,3 +158,4 @@ introduces a durable trade-off whose rationale must outlive its implementation.
 - [0131: Paired handoff rollback](0131-paired-handoff-rollback.md) — reader-first release, preserved decisions and retained-state gates before an incompatible restart.
 - [0132: One project recipient](0132-one-project-recipient.md) — independent topic histories and a single-job handoff; no new pairs.
 - [0133: Project routing entry](0133-project-routing-entry.md) — preserve unanswered handoffs at cutover.
+- [0134: Independent topic recipients](0134-topic-recipients.md) — supersedes the project switch in ADR 0132.

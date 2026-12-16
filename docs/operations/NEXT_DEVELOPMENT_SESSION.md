@@ -1,7 +1,7 @@
-# Next session: project routing and recovery
+# Next session: topic routing and recovery
 
-[One executor per project](../decisions/0132-one-project-recipient.md): qualify
-two topics and rollback separately before rollout. No new pairs.
+[Independent topics](../decisions/0134-topic-recipients.md): qualify the attended
+transition, rollback and isolated two-topic scenario in the stabilization plan.
 
 ## Model-free nightly release selection
 

@@ -22,7 +22,7 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#onboarding-and-acceptance)
 - **REQ-ONBOARD-004 (Accepted):** Privacy Mode and bot re-addition MUST remain deployment steps,
   never agent-switch actions.
 - **REQ-ONBOARD-005 (Planned acceptance):** Each new project MUST pass isolation, routing,
-  project-switch, Reply, restart and response-identity canaries before routine use.
+  topic-switch, Reply, restart and response-identity canaries before routine use.
 - **REQ-ONBOARD-006 (Implemented offline; deployment opt-in required):** Automated provisioning MAY
   use only an explicitly enabled private user session pinned to an owner, distinct from the
   acceptance actor. Credentials/sidecars MUST stay private, one process MUST own login/provisioning,
@@ -56,9 +56,10 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#onboarding-and-acceptance)
 
 Release acceptance requires automated evidence; marked live checks remain separate.
 
-- **AC-F-001 (REQ-ID-001..006):** Topics keep separate histories across project-wide switches.
+- **AC-F-001 (REQ-ID-001..006):** Switching one topic leaves its sibling’s provider,
+  model, effort, pending input and session unchanged. A new topic starts independently.
 - **AC-F-002 (REQ-ROUTE-001..008):** Ordinary input and Replies reach only the current
-  project executor; mentions never switch agents and forwards execute nothing.
+  topic executor; mentions never switch agents and forwards execute nothing.
 - **AC-F-003 (REQ-CTX-001..007):** No automatic cross-agent history appears; explicit context
   supplies only bounded attributed topic dialogue as data.
 - **AC-F-004 (REQ-ROUTE-006):** Idle providers spend no tokens or invocations during another agent's

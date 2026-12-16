@@ -80,7 +80,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_caption_only_document_is_productive_input(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(901, "opencode")
             update = document_update(
                 harness,
                 message_id=501,
@@ -107,7 +107,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_album_parts_reach_one_actual_provider_input(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(911, "opencode")
             controller = harness.controller()
             telegram = InboundRecordingBot(
                 {
@@ -161,7 +161,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_album_job_stays_unleased_through_next_poll_and_download(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(912, "opencode")
             controller = harness.controller()
             first_created: datetime | None = None
 
@@ -248,7 +248,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_attachment_during_active_turn_waits_for_fifo_and_keeps_content(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(921, "opencode")
             controller = harness.controller()
             late_content = b"late-material-marker\n"
             telegram = InboundRecordingBot({"late-file": late_content})
@@ -335,7 +335,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_oversized_document_is_not_downloaded_and_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(931, "opencode")
             controller = harness.controller()
             telegram = InboundRecordingBot({})
             controller.telegram = cast(Any, telegram)
@@ -376,7 +376,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_external_provider_image_is_explicitly_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(936, "opencode")
             controller = harness.controller()
             telegram = InboundRecordingBot(
                 {"photo-file": b"\x89PNG\r\n\x1a\nfictional-image-marker"}
@@ -426,7 +426,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_duplicate_document_update_is_not_downloaded_or_invoked_twice(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(941, "opencode")
             controller = harness.controller()
             telegram = InboundRecordingBot({"dedup-file": b"dedup-material-marker\n"})
             controller.telegram = cast(Any, telegram)
@@ -463,7 +463,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_enqueue_fault_rolls_back_receipt_and_retry_reuses_one_job(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(943, "opencode")
             controller = harness.controller()
             telegram = InboundRecordingBot({"retry-file": b"retry-material-marker\n"})
             controller.telegram = cast(Any, telegram)
@@ -508,7 +508,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_oversized_text_is_rejected_instead_of_silently_truncated(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(946, "opencode")
             controller = harness.controller()
             telegram = RecordingBot()
             controller.telegram = cast(Any, telegram)
@@ -568,7 +568,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_selected_quote_is_lower_priority_provider_input(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(961, "opencode")
             controller = harness.controller()
             update = harness.update(
                 561,
@@ -681,7 +681,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_next_update_removes_consumed_raw_file_left_by_crash(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(971, "opencode")
             controller = harness.controller()
             telegram = InboundRecordingBot({"recovery-file": b"recovery-material-marker\n"})
             controller.telegram = cast(Any, telegram)
@@ -739,7 +739,7 @@ class InboundMaterialTests(unittest.TestCase):
     def test_symlink_tampering_fails_before_provider_invocation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(971, "opencode")
             controller = harness.controller()
             telegram = InboundRecordingBot({"tamper-file": b"tamper-material-marker\n"})
             controller.telegram = cast(Any, telegram)

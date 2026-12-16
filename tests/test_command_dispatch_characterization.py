@@ -278,7 +278,7 @@ class CommandDispatchCharacterizationTests(unittest.TestCase):
     def test_agent_without_a_name_offers_every_configured_agent(self) -> None:
         hub = self.harness(agents=(CODEX, ANTIGRAVITY))
         self.assertTrue(hub.send("/agent"))
-        self.assertEqual(hub.last_reply, "Выберите исполнителя для всего проекта:")
+        self.assertEqual(hub.last_reply, "Выберите исполнителя для этой темы:")
         self.assertIn("agent:antigravity~", str(hub.telegram.markups[-1]))
 
     def test_agent_with_extra_arguments_prints_usage(self) -> None:

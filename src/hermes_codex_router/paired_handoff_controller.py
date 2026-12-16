@@ -263,18 +263,9 @@ def _drain(service: Any) -> None:
         if code:
             _refuse(service, topic, card_id, code, terminal=True)
         elif chosen is not None:
-            mixed = db.execute(
-                "SELECT 1 FROM topics WHERE project_id=? AND chat_id<0 AND active_agent_id!=? LIMIT 1",
-                (topic.project_id, chosen.agent_id),
-            ).fetchone()
             _edit(
                 service,
                 topic.chat_id,
                 card_id,
-                f"Завершение подтверждено. Основной агент — {name(chosen.agent_id)}. Первое сообщение принято в новую сессию."
-                + (
-                    " После завершения задания выберите общего исполнителя проекта через /agent."
-                    if mixed
-                    else ""
-                ),
+                f"Завершение подтверждено. Основной агент — {name(chosen.agent_id)}. Первое сообщение принято в новую сессию.",
             )

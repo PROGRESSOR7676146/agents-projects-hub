@@ -76,7 +76,7 @@ class IngressAcceptanceTests(unittest.TestCase):
     def test_group_admission_does_not_show_ingress_bot_typing_for_antigravity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("antigravity")
+            harness.select_topic_agent(880, "antigravity")
             message = harness.update(180, 880, "@example_antigravity_bot fictional task")
             service = harness.controller(ingress_identity="codex")
             try:
@@ -124,7 +124,7 @@ class IngressAcceptanceTests(unittest.TestCase):
     def test_dynamic_project_sqlite_fault_retains_offset_and_retries_once(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(841, "opencode")
             harness.config = replace(harness.config, projects=())
             service = harness.controller()
             try:
@@ -142,8 +142,8 @@ class IngressAcceptanceTests(unittest.TestCase):
                     )
                 message = harness.update(141, 841, "@example_opencode_bot fictional task")
                 with patch.object(
-                    service.state._sessions_state,
-                    "inherit_project",
+                    service.state,
+                    "observe_topic",
                     side_effect=sqlite3.OperationalError("database is locked"),
                 ):
                     self.run_batches(service, [[message]])
@@ -156,10 +156,10 @@ class IngressAcceptanceTests(unittest.TestCase):
             finally:
                 service.close()
 
-    def test_transient_project_inheritance_failure_is_retried_before_offset_advances(self) -> None:
+    def test_transient_topic_lookup_failure_is_retried_before_offset_advances(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(841, "opencode")
             message = harness.update(
                 141,
                 841,
@@ -168,8 +168,8 @@ class IngressAcceptanceTests(unittest.TestCase):
             first = harness.controller()
             try:
                 with patch.object(
-                    first.state._sessions_state,
-                    "inherit_project",
+                    first.state,
+                    "observe_topic",
                     side_effect=sqlite3.OperationalError("database is locked"),
                 ):
                     telegram, stop = self.run_batches(first, [[message]])
@@ -218,7 +218,7 @@ class IngressAcceptanceTests(unittest.TestCase):
             try:
                 with patch.object(
                     first.state._sessions_state,
-                    "inherit_project",
+                    "open_empty_topic",
                     side_effect=sqlite3.OperationalError("database is locked"),
                 ):
                     self.run_batches(first, [[message]])
@@ -244,14 +244,14 @@ class IngressAcceptanceTests(unittest.TestCase):
     def test_failed_early_batch_item_blocks_later_offset_and_preserves_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(861, "opencode")
             first_message = harness.update(161, 861, "@example_opencode_bot first fictional part")
             second_message = harness.update(162, 861, "@example_opencode_bot second fictional part")
             first = harness.controller()
             try:
                 with patch.object(
-                    first.state._sessions_state,
-                    "inherit_project",
+                    first.state,
+                    "observe_topic",
                     side_effect=sqlite3.OperationalError("database is locked"),
                 ):
                     self.run_batches(first, [[first_message, second_message]])
@@ -289,7 +289,7 @@ class IngressAcceptanceTests(unittest.TestCase):
     def test_enqueue_fault_and_offset_fault_converge_without_duplicate_job(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(871, "opencode")
             message = harness.update(171, 871, "@example_opencode_bot fictional commit boundary")
             before_commit = harness.controller()
             try:
@@ -353,7 +353,7 @@ class IngressAcceptanceTests(unittest.TestCase):
     def test_diagnostic_fault_cannot_ack_failed_admission_or_remove_backoff(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))
-            harness.select_project_agent("opencode")
+            harness.select_topic_agent(891, "opencode")
             message = harness.update(
                 191, 891, "@example_opencode_bot fictional diagnostic boundary"
             )
@@ -368,8 +368,8 @@ class IngressAcceptanceTests(unittest.TestCase):
             try:
                 with (
                     patch.object(
-                        service.state._sessions_state,
-                        "inherit_project",
+                        service.state,
+                        "observe_topic",
                         side_effect=sqlite3.OperationalError("database is locked"),
                     ),
                     patch.object(service.state, "record_runtime_event", fail_admission_event),

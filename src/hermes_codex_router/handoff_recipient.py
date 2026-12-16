@@ -44,6 +44,7 @@ def recipient_choices(service: Any, callback: TopicCallback, card: Any) -> dict[
         ):
             continue
         identity = (
+            "topic-only",  # A project-wide reader must refuse this final action after rollback.
             card.job.job_id,
             source.session_id,
             callback.chat_id,

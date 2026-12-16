@@ -1,4 +1,4 @@
-"""Read-only guard for the schema-63 handoff transitions (ADR 0131/0132).
+"""Read-only guard for the schema-63 handoff transitions (ADR 0131–0134).
 
 Standalone: a stopped or broken candidate cannot be our state inspector.
 No provider input, session text or deployment path is returned to the journal.
@@ -13,6 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 PROJECT = "project-reader"
+TOPIC = "topic-reader"
 
 
 def mode(info: dict) -> str:
@@ -25,7 +26,7 @@ def mode(info: dict) -> str:
         if version in ("0.11.50", "0.11.51", "0.11.52", "0.11.53"):
             return "legacy"
     value = info.get("paired_handoff")
-    if value not in ("reader", "writer", PROJECT):
+    if value not in ("reader", "writer", PROJECT, TOPIC):
         raise ValueError("unknown paired handoff capability")
     return value
 
@@ -35,10 +36,14 @@ def require_transition(
 ) -> None:
     # In a migration previous denotes the rollback build, not the live source.
     # Never infer that routing has already changed from that build's capability.
+    if migrating and TOPIC in (previous, candidate):
+        raise ValueError("topic routing requires a separate same-schema transition")
     if migrating and PROJECT in (previous, candidate):
         raise ValueError("project routing requires a separate same-schema transition")
-    if previous == PROJECT and candidate != PROJECT:
+    if previous == PROJECT and candidate not in (PROJECT, TOPIC):
         raise ValueError("use the verified rollback window to leave project routing")
+    if previous == TOPIC and candidate != TOPIC:
+        raise ValueError("use the verified rollback window to leave topic routing")
     if candidate == "writer" and previous == "legacy":
         raise ValueError("paired handoff writer needs a compatible rollback reader")
     if candidate == PROJECT and previous != PROJECT:
@@ -48,20 +53,25 @@ def require_transition(
 
 
 def require_readable(path: Path, reader: str) -> None:
-    if reader in ("reader", "writer", PROJECT):
+    if reader == PROJECT:
+        _require_clear(path, legacy=False, project_entry=True, returning=True)
+        return
+    if reader in ("reader", "writer", TOPIC):
         return
     if reader != "legacy":
         raise ValueError("unknown paired handoff capability")
     _require_clear(path, legacy=True, project_entry=False)
 
 
-def _require_clear(path: Path, *, legacy: bool, project_entry: bool) -> None:
+def _require_clear(
+    path: Path, *, legacy: bool, project_entry: bool, returning: bool = False
+) -> None:
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
             if db.execute("PRAGMA user_version").fetchone() == (63,):
-                if _clear(db, legacy=legacy, project_entry=project_entry):
+                if _clear(db, legacy=legacy, project_entry=project_entry, returning=returning):
                     return
     except (sqlite3.Error, TypeError, ValueError, OverflowError):
         pass
@@ -72,7 +82,7 @@ def _require_clear(path: Path, *, legacy: bool, project_entry: bool) -> None:
     raise ValueError("pending or unverified paired handoff; compatible reader required")
 
 
-def _clear(db: sqlite3.Connection, *, legacy: bool, project_entry: bool) -> bool:
+def _clear(db: sqlite3.Connection, *, legacy: bool, project_entry: bool, returning: bool) -> bool:
     if (
         db.execute(
             "SELECT 1 FROM runtime_checkpoints WHERE checkpoint_key GLOB 'handoff-close:*' LIMIT 1"
@@ -84,6 +94,16 @@ def _clear(db: sqlite3.Connection, *, legacy: bool, project_entry: bool) -> bool
         ).fetchone()
     ):
         return False
+    # The project reader can process ordinary text waits if selections still
+    # agree and no outstanding closeout can switch a single topic on restart.
+    if (
+        returning
+        and not db.execute(
+            """SELECT 1 FROM topics WHERE chat_id<0 GROUP BY project_id
+           HAVING COUNT(DISTINCT active_agent_id)>1 LIMIT 1"""
+        ).fetchone()
+    ):
+        return True
     rows = dict(
         db.execute(
             "SELECT checkpoint_key,integer_value FROM runtime_checkpoints WHERE checkpoint_key GLOB 'pair-choice:*'"

@@ -28,6 +28,6 @@ EXPLICIT_ARTIFACT_LOSS_DECLARATION = True
 # rejects letters not yet shown and keeps settling, and presses refuse.
 AGENT_MAIL = True
 
-# ADR 0131/0132: settle old pairs, never create one. A distinct mode makes
-# the topic-only bridge deployer refuse an entry it cannot check.
-PAIRED_HANDOFF_MODE = "project-reader"
+# ADR 0134: old deployers must refuse this transition. A return to a project
+# reader must preserve unanswered handoffs even after selections diverge.
+PAIRED_HANDOFF_MODE = "topic-reader"
