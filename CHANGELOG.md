@@ -5,6 +5,10 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- An opt-in Hub control lets the owner request one prepared update without a
+  second confirmation or a provider turn. Requires an independently supervised
+  installation adapter; no listener is installed or enabled by default.
+
 ## [0.11.58] - 2026-12-16
 
 - `/agent`, `/model` and «Передать» now affect only the current topic. Other

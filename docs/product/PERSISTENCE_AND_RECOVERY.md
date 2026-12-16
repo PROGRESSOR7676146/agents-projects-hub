@@ -83,6 +83,14 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
   artifacts, configuration, consistent backup and target schema; both executables MUST support
   retained state and use the candidate's hash-locked dependencies. Manifest preparation/checking
   MUST remain read-only, without migration, services or provider calls.
+  - With local opt-in, one fresh, standalone owner message in the configured project topic
+    MAY request exactly one already-qualified same-schema release without another confirmation
+    (ADR 0135). Only the central Hub Controller MAY submit it; indirect, stale or ambiguous
+    input, mismatched plan, caller or destination and unconfirmed acknowledgement MUST NOT
+    start installation. The installer MUST fence the request and plan before acknowledgement,
+    recheck the exact plan before handoff and never retry an uncertain submission. No model,
+    service command, path or provider approval is part of the request. Activation and recovery
+    keep their independent gates.
   - Paired handoff compatibility MUST cover retained decisions and new input from first
     startup through rollback, including interrupted recovery. Unknown evidence MUST NOT
     authorize an incompatible reader, even with an idle queue and equal schemas (ADR 0131).

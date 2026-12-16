@@ -36,6 +36,14 @@ class ProjectBinding:
 
 
 @dataclass(frozen=True, slots=True)
+class InstallRoute:
+    owner_user_id: int
+    project_id: str
+    telegram_chat_id: int
+    telegram_thread_id: int
+
+
+@dataclass(frozen=True, slots=True)
 class AgentDefinition:
     agent_id: str
     display_name: str
@@ -154,6 +162,7 @@ class HubConfig:
     claude_stream_input: bool = False
     # Default-off read-only topic status panel (ADR 0110); validated at load.
     topic_panel: bool = False
+    attended_install: InstallRoute | None = None
     # Default-off agent mail routes (ADR 0112); empty keeps mail off.
     agent_mail: tuple[MailRoute, ...] = ()
     # Default-off one-tap new session with the previous answer (ADR 0114).
@@ -567,6 +576,33 @@ def _parse_projects(
         if actor.telegram_chat_id not in chat_ids:
             raise HubConfigError("acceptance_actors must reference a configured project group")
     return projects
+
+
+def _install_route(
+    root: dict[str, Any],
+    projects: list[ProjectBinding],
+    owners: list[int],
+    bot: HubTelegramBot | None,
+    topology: Any,
+) -> InstallRoute | None:
+    if "attended_install" not in root:
+        return None
+    data = _object(root["attended_install"], "attended_install")
+    if set(data) != {"owner_user_id", "project_id", "telegram_chat_id", "telegram_thread_id"}:
+        raise HubConfigError("attended_install requires an exact local route")
+    route = InstallRoute(**data)
+    if (
+        type(route.owner_user_id) is not int
+        or route.owner_user_id not in owners
+        or type(route.telegram_chat_id) is not int
+        or route.telegram_chat_id >= 0
+        or type(route.telegram_thread_id) is not int
+        or route.telegram_thread_id <= 1
+        or ProjectBinding(route.project_id, route.telegram_chat_id) not in projects
+    ):
+        raise HubConfigError("attended_install requires a configured owner and bound project topic")
+    _require_hub_queue("attended_install", bot, topology)
+    return route
 
 
 def _parse_operational_alerts(
@@ -1137,7 +1173,13 @@ def _hub_bot_queue_flag(
     value = root.get(key, False)
     if type(value) is not bool:
         raise HubConfigError(f"{key} must be a boolean")
-    if value and (
+    if value:
+        _require_hub_queue(key, hub_bot, topology)
+    return value
+
+
+def _require_hub_queue(key: str, hub_bot: HubTelegramBot | None, topology: Any) -> None:
+    if (
         hub_bot is None
         or hub_bot.telegram_user_id is None
         or topology.dispatch_mode != "queue"
@@ -1145,7 +1187,6 @@ def _hub_bot_queue_flag(
         or topology.outbox_runtime != "external"
     ):
         raise HubConfigError(f"{key} requires the Hub bot and the external queue and outbox")
-    return value
 
 
 def load_hub_config(
@@ -1309,6 +1350,7 @@ def load_hub_config(
         claude_image_input=claude_image_input,
         claude_stream_input=claude_stream_input,
         topic_panel=topic_panel,
+        attended_install=_install_route(root, projects, raw_owners, hub_bot, topology),
         agent_mail=agent_mail,
         session_handoff=session_handoff,
         tlive_enabled=tlive_enabled,
