@@ -1,7 +1,7 @@
 # Next session: topic routing and recovery
 
-[Independent topics](../decisions/0134-topic-recipients.md): qualify the attended
-transition, rollback and isolated two-topic scenario in the stabilization plan.
+Qualify [topic rollback](../decisions/0134-topic-recipients.md) and the
+[owner-command installer](STABILIZATION_PLAN.md#owner-command-installation) separately.
 
 ## Model-free nightly release selection
 

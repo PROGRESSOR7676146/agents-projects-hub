@@ -44,6 +44,7 @@ from .controller_commands import (
     TextCommandDecision,
 )
 from .controller_ingress_polls import ControllerIngressPolls
+from .controller_reserved import handle_reserved_message
 from .controller_result_publication import (
     PreparedResultPublication,
     PreparedResultPublisher,
@@ -85,7 +86,6 @@ from .model_selection import (
 from .notice_copy import limit_notice, not_started_notice
 from .owner_decision_callback import OWNER_DECISION_PREFIXES, handle_owner_decision_callback
 from .paired_handoff_controller import settle_closeouts
-from .private_turn_widget_controller import try_handle_private_widget_command
 from .project_editing import ProjectEditStore
 from .project_ingress import callback_message, prepare_recipient
 from .project_onboarding import ProjectOnboardingStore
@@ -140,7 +140,6 @@ from .telegram import (
 )
 from .telegram_delivery_hold_ingress import (
     try_handle_telegram_delivery_hold_callback,
-    try_handle_telegram_delivery_hold_command,
 )
 from .telegram_interaction import (
     telegram_contract_version,
@@ -154,7 +153,6 @@ from .topic_execution import require_inline_topic, resolve_topic_execution_root
 from .topic_panel_controller import (
     PANEL_CALLBACK_PREFIX,
     handle_topic_panel_callback,
-    try_handle_topic_panel_command,
 )
 from .topic_titles import observe_topic_rename
 from .turn_observation import TurnObservation, owning_read_client
@@ -2734,13 +2732,7 @@ class ProjectHubService:
             return False
         if not self.config.is_authorized(message.sender_id, message.chat_id, message.thread_id):
             return False
-        if (handled := try_handle_telegram_delivery_hold_command(self, message)) is not None:
-            return handled
-        if (
-            handled := try_handle_private_widget_command(self, message, update["message"])
-        ) is not None:
-            return handled
-        if (handled := try_handle_topic_panel_command(self, message)) is not None:
+        if (handled := handle_reserved_message(self, message, update)) is not None:
             return handled
         from .assessment_inputs import is_assessment_command
         from .controller_assessment import ControllerAssessmentOrchestrator

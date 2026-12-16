@@ -1,0 +1,25 @@
+"""Ordered early controls: before any productive, material or private-chat workflow."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .controller_install import try_install
+from .private_turn_widget_controller import try_handle_private_widget_command
+from .telegram import TopicMessage
+from .telegram_delivery_hold_ingress import try_handle_telegram_delivery_hold_command
+from .topic_panel_controller import try_handle_topic_panel_command
+
+
+def handle_reserved_message(
+    service: Any, message: TopicMessage, update: dict[str, Any]
+) -> bool | None:
+    if (handled := try_install(service, message, update)) is not None:
+        return handled
+    if (handled := try_handle_telegram_delivery_hold_command(service, message)) is not None:
+        return handled
+    if (
+        handled := try_handle_private_widget_command(service, message, update["message"])
+    ) is not None:
+        return handled
+    return try_handle_topic_panel_command(service, message)

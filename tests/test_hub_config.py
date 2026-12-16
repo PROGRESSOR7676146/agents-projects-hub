@@ -607,6 +607,44 @@ class HubConfigTests(unittest.TestCase):
         )
         self.assertTrue(config.session_handoff)
 
+    def test_attended_install_requires_exact_owner_topic_and_hub_bot(self) -> None:
+        self.assertIsNone(load_hub_config(self.write_config()).attended_install)
+        route = dict(
+            project_id="alpha",
+            owner_user_id=123456789,
+            telegram_chat_id=-1001234567890,
+            telegram_thread_id=7,
+        )
+        token = self.base / "hub-token"
+        token.write_text("654321:hub-token-value", encoding="utf-8")
+        token.chmod(0o600)
+        params = dict(
+            dispatch_mode="queue",
+            queue_runtime="external",
+            outbox_runtime="external",
+            hub_bot=dict(
+                telegram_username="project_hub_bot", token_file=str(token), telegram_user_id=654321
+            ),
+        )
+        self.assertIsNotNone(
+            load_hub_config(self.write_config(attended_install=route, **params)).attended_install
+        )
+        with self.assertRaisesRegex(HubConfigError, "attended_install"):
+            load_hub_config(self.write_config(attended_install=route))
+        for bad in (
+            True,
+            None,
+            {},
+            dict(route, project_id="other"),
+            dict(route, owner_user_id=77),
+            dict(route, telegram_thread_id=1),
+            dict(route, telegram_thread_id=True),
+            dict(route, telegram_chat_id=-200),
+            dict(route, argv=[]),
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(HubConfigError, "attended_install"):
+                load_hub_config(self.write_config(attended_install=bad, **params))
+
     def test_hub_bot_remains_optional_for_backward_compatible_configs(self) -> None:
         self.assertIsNone(load_hub_config(self.write_config()).hub_bot)
 
