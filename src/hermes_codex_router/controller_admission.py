@@ -13,7 +13,6 @@ from .incoming_materials import (
     IncomingMaterialDraft,
     receive_incoming_materials,
 )
-from .project_agent import RecipientChanged
 from .provider_queue_capacity import QueueCapacityConfig
 from .state import (
     HubState,
@@ -28,6 +27,7 @@ from .state_handoff import HandoffAdmission
 from .telegram import TelegramError, TopicMessage
 from .telegram_quoted_context import bounded_payload, with_quoted_context
 from .telegram_turn_provenance import validate_ingress_identity
+from .topic_recipient import RecipientChanged
 
 AdmissionRejection = Literal[
     "input_too_long",

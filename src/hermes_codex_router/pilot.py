@@ -78,9 +78,9 @@ def run_codex_pilot(
         require_inline_topic(state, topic)
         session = state.active_session(topic.topic_id)
         if session is not None and session.agent_id != agent.agent_id:
-            raise ValueError("select the project agent explicitly before the pilot")
+            raise ValueError("select the topic agent explicitly before the pilot")
         if session is None:
-            session = state._sessions_state.inherit_project(
+            session = state._sessions_state.open_empty_topic(
                 topic.topic_id,
                 agent.agent_id,
                 agent.default_model,

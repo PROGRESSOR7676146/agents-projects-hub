@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Callable, Mapping, TypedDict
 
 from .codex_control_predicates import control_owner_for_topic
 from .delivery_control_predicates import result_ready_control_reconciled
-from .project_agent import project_agent, select_project
 from .state_errors import CodexPermissionSelectionChanged
 from .state_handoff import (
     clear_model_handoff,
@@ -495,25 +494,28 @@ class SessionsStateFacade:
             if agent_id == "codex":
                 self._selected_codex_profile()  # Missing context cannot enable control recovery.
             self._require_control_snapshot(topic_id, expected_session_id)
-            if expected_session_id is not None:
-                select_project(self, topic_id, agent_id, model, effort)
             return self._select_session(
                 topic_id, agent_id, model, effort, control_only=control_only
             )
 
-    def inherit_project(
+    def open_empty_topic(
         self, topic_id: int, agent_id: str, model: str, effort: str
     ) -> SessionRecord:
-        """Create or resume only this topic's own session under the current project selection."""
+        """A first message must not replace a concurrently selected recipient."""
         with self._transaction():
-            topic = self._get_topic(topic_id)
-            if topic.chat_id < 0 and project_agent(self._connection, topic.project_id) not in (
-                None,
-                agent_id,
-            ):
-                raise self._state_error("Исполнитель проекта изменился. Проверьте /status.")
+            if self._get_topic(topic_id).active_agent_id is not None:
+                raise self._state_error("Исполнитель темы изменился. Проверьте /status.")
             self._require_control_snapshot(topic_id, "")
             return self._select_session(topic_id, agent_id, model, effort, control_only=True)
+
+    def _require_no_closeout(self, topic_id: int) -> None:
+        # A delivered legacy closeout still owns this topic until the next poll.
+        if self._connection.execute(
+            """SELECT 1 FROM runtime_checkpoints c JOIN provider_jobs j
+               ON c.checkpoint_key='handoff-close:'||j.job_id WHERE j.topic_id=? LIMIT 1""",
+            (topic_id,),
+        ).fetchone():
+            raise self._state_error("Завершите ранее принятую передачу перед сменой исполнителя.")
 
     def _select_session(
         self, topic_id: int, agent_id: str, model: str, effort: str, *, control_only: bool
@@ -533,6 +535,7 @@ class SessionsStateFacade:
                 self.require_codex_selection(self.record(current))
             session_id = str(current["session_id"])
         else:
+            self._require_no_closeout(topic_id)
             clear_model_handoff(self._connection, topic_id)
             if current is not None:
                 # Switching away and back must not resurrect a two-agent card.
@@ -621,7 +624,7 @@ class SessionsStateFacade:
             agent, model, effort = destination
             if agent == previous.agent_id:
                 raise self._state_error("handoff target did not change")
-            select_project(self, topic_id, agent, model, effort)
+            self._require_no_closeout(topic_id)
             saved = self.retained_session(topic_id, agent)
             if saved is not None:
                 if saved.writer_mode != "telegram":

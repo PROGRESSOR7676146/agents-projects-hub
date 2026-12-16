@@ -29,7 +29,7 @@ HANDOFF_PROMPT_HTML = "Продолжить в новой сессии:"
 # Opening the agent picker and going back only replace the keyboard.
 HANDOFF_AGENT_PROMPT_HTML = (
     f"{HANDOFF_PROMPT_HTML}\n\n"
-    "Кнопка «Передать» сменит агента <b>во всех темах проекта</b>. "
+    "Кнопка «Передать» сменит агента <b>только в этой теме</b>. "
     "Новый агент получит только резюме этой темы."
 )
 NEW_SESSION_LABEL = "Новая сессия с handoff"
@@ -133,8 +133,9 @@ def keyboard(
         for index, label in enumerate(labels, start=1)
     )
     if choose_agent:
+        # The project reader must not recreate its own picker on a topic-only card.
         rows.append(
-            [{"text": "🔄 Выбрать другого агента", "callback_data": f"ho:agents:{binding}"}]
+            [{"text": "🔄 Выбрать другого агента", "callback_data": f"ho:topic-agents:{binding}"}]
         )
     return {"inline_keyboard": rows}
 

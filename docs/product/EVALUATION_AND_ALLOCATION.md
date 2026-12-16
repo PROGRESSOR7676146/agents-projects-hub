@@ -40,7 +40,7 @@ current provider-parity gate.
   be automatic.
   - Versioned ranking MUST explain decisions and allow safe owner override without overriding
     admission.
-  - Project selections and session/enqueue targets MUST remain intact; reallocation requires a new explicit
+  - Topic selections and session/enqueue targets MUST remain intact; reallocation requires a new explicit
     decision, never silent in-flight migration or uncertain replay.
 - **REQ-EVAL-007 (Accepted):** Productive evaluation/judging/duplication MUST require explicit
   workflow authority and bounded budget, never originate from monitors, timers or recovery probes.

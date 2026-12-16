@@ -3,7 +3,6 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from .state import HubState, StateError
 
@@ -109,38 +108,27 @@ def acknowledge_telegram_contract_for_topic(
             connection.close()
 
 
-def gateway_binding(
-    state_path: Path, chat_id: int, thread_id: int, *, agent_id: str
-) -> Literal["active", "awaiting_topic", "denied"]:
-    """One read snapshot. Agreement across the project permits waiting, never execution."""
+def is_active_agent(state_path: Path, chat_id: int, thread_id: int, *, agent_id: str) -> bool:
+    """Admit only a selected numeric topic of one unambiguous Hub group."""
     if chat_id >= 0 or thread_id <= 0 or not agent_id:
-        return "denied"
+        return False
     connection = None
     try:
         path = state_path.expanduser().resolve()
         if not path.is_file():
-            return "denied"
+            return False
         connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.2)
         row = connection.execute(
-            """WITH project AS (
-            SELECT MIN(project_id) AS id FROM topics WHERE chat_id=? HAVING COUNT(DISTINCT project_id)=1
-        ) SELECT MIN(active_agent_id),MAX(active_agent_id),
-            MAX(CASE WHEN chat_id=? AND thread_id=? THEN active_agent_id END)
-            FROM topics JOIN project ON topics.project_id=project.id WHERE chat_id<0""",
-            (chat_id, chat_id, thread_id),
+            """SELECT active_agent_id FROM topics WHERE chat_id=? AND thread_id=?
+               AND (SELECT COUNT(DISTINCT project_id) FROM topics WHERE chat_id=?)=1""",
+            (chat_id, thread_id, chat_id),
         ).fetchone()
-        if not row or row[0] != agent_id or row[1] != agent_id:
-            return "denied"
-        return "active" if row[2] == agent_id else "awaiting_topic"
+        return row is not None and row[0] == agent_id
     except (OSError, RuntimeError, sqlite3.Error):
-        return "denied"
+        return False
     finally:
         if connection is not None:
             connection.close()
-
-
-def is_active_agent(state_path: Path, chat_id: int, thread_id: int, *, agent_id: str) -> bool:
-    return gateway_binding(state_path, chat_id, thread_id, agent_id=agent_id) == "active"
 
 
 def is_hub_chat(state_path: Path, chat_id: int) -> bool:

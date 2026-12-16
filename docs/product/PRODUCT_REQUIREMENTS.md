@@ -38,7 +38,7 @@ without losing local control or incurring surprise model spend.
 
 1. Each project group holds one project's durable conversation and history; owner-configured
     agent mail (REQ-CTX-008) is the only cross-project flow.
-2. One explicitly selected executor serves a project; topics keep separate contexts.
+2. Each topic has one executor and its own settings and context.
 3. One coherent input normally creates one turn; passive observation MUST NOT spend model tokens.
 4. A provider session MUST have one writer, across Telegram and local frontends.
 5. Telegram MUST NOT select paths, relax sandboxes or grant approvals.
@@ -53,8 +53,8 @@ without losing local control or incurring surprise model spend.
 
 ### In scope
 
-Private forum groups bind to allowlisted Git roots. Each project selects one agent.
-Its topics have independent persistent sessions and bounded visible context.
+Private forum groups bind to allowlisted Git roots. Each topic selects one agent
+and keeps its own persistent sessions and bounded visible context.
 Codex, Claude Code, Hermes, OpenCode and Antigravity retain their own identities,
 credentials and provider boundaries.
 
@@ -77,7 +77,7 @@ unsupported tlive semantic integration, or Hub-managed lead/advisor orchestratio
 | Project / project group | Immutable local project ID and allowlisted Git root / its private forum group. |
 | Topic | Work stream keyed by numeric chat and thread IDs; its title is display only. |
 | Agent / provider session | Selectable runtime / its own conversation in a topic. |
-| Project executor | The sole current recipient across the project’s topics, changed by explicit selection. |
+| Topic executor | The sole current recipient in one numeric topic, changed by explicit selection. |
 | Visible topic journal | Bounded completed user/agent dialogue available for explicit sharing. |
 | Writer lease | Persisted Telegram, local or tmux writing authority for one session. |
 | Project Hub | Deterministic router/control plane. |

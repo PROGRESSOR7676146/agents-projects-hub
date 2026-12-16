@@ -23,7 +23,6 @@ class ProcessBoundaryFaultInjectionTests(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.base = Path(self.tempdir.name)
         self.harness = FaultMatrixHarness(self.base)
-        self.harness.select_project_agent("opencode")
         self.children: list[subprocess.Popen[str]] = []
 
     def tearDown(self) -> None:
@@ -98,6 +97,7 @@ class ProcessBoundaryFaultInjectionTests(unittest.TestCase):
         child.communicate()
 
     def admit(self, message_id: int, thread_id: int, mention: str, text: str) -> str:
+        self.harness.select_topic_agent(thread_id, "opencode")
         controller = self.harness.controller()
         try:
             self.assertTrue(
@@ -110,6 +110,7 @@ class ProcessBoundaryFaultInjectionTests(unittest.TestCase):
             controller.state.close()
 
     def test_controller_killed_after_enqueue_redelivers_without_duplicate_job(self) -> None:
+        self.harness.select_topic_agent(801, "opencode")
         enqueued = self.base / "controller-enqueued.marker"
         child = self.spawn(
             "controller-block-after-enqueue",
@@ -407,6 +408,7 @@ class ProcessBoundaryFaultInjectionTests(unittest.TestCase):
             state.close()
 
     def test_real_polling_loops_keep_hub_and_direct_provider_ingress_distinct(self) -> None:
+        self.harness.select_topic_agent(808, "opencode")
         state = HubState.open(self.harness.config.state_path, codex_permission_profile=None)
         try:
             state.set_bot_offset("hub", 41)

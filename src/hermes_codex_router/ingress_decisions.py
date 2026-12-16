@@ -132,7 +132,7 @@ def decide_ingress(message: TopicMessage, context: IngressDecisionContext) -> In
     routing_text = _remove_mention(message.text, context.hub_username)
     # Reply, provider names in prose and a batch saved by an earlier release
     # are never routing authority. A leading old address must not silently
-    # send a request intended for another agent to the project recipient.
+    # send a request intended for another agent to the topic recipient.
     prompt_target_id = context.active_agent_id
     if prompt_target_id in context.managed_external_agent_ids:
         if gateway_foreign_address(message.text, context.usernames.get(prompt_target_id)):

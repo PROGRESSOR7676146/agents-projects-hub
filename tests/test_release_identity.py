@@ -46,7 +46,7 @@ class ReleaseIdentityTests(unittest.TestCase):
         self.assertIs(rendered["receipt_bound_artifact_cleanup"], True)
         self.assertIs(rendered["explicit_artifact_loss_declaration"], True)
         self.assertIs(rendered["agent_mail"], True)
-        self.assertEqual(rendered["paired_handoff"], "project-reader")
+        self.assertEqual(rendered["paired_handoff"], "topic-reader")
         output = io.StringIO()
         with (
             patch("hermes_codex_router.artifact_capabilities.REMOTE_DELIVERY_HOLD_RECOVERY", False),

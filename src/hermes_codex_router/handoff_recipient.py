@@ -44,6 +44,7 @@ def recipient_choices(service: Any, callback: TopicCallback, card: Any) -> dict[
         ):
             continue
         identity = (
+            "topic-only",  # A project-wide reader must refuse this final action after rollback.
             card.job.job_id,
             source.session_id,
             callback.chat_id,
@@ -74,5 +75,5 @@ def picker_markup(card: Any, choices: dict[str, Any], *, back: bool) -> dict[str
         ]
         for action, agent in choices.items()
     ]
-    rows.append([{"text": "← Назад", "callback_data": f"ho:back:{binding}"}])
+    rows.append([{"text": "← Назад", "callback_data": f"ho:topic-back:{binding}"}])
     return {"inline_keyboard": rows}

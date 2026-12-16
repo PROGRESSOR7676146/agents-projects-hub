@@ -58,6 +58,14 @@ class SessionAdoptionStateTests(unittest.TestCase):
             payload_text="Example task",
         )
 
+    def test_idle_sibling_on_another_agent_does_not_block_attach(self) -> None:
+        other = self.state.observe_topic(
+            project_id="example", chat_id=-1001, thread_id=8, title="Other"
+        )
+        peer = self.state.activate_agent(other.topic_id, "claude", "other-model", "low")
+        self.assertEqual(self.attach().session.agent_id, "codex")
+        self.assertEqual(self.state.active_session(other.topic_id), peer)
+
     def test_empty_attach_is_atomic_local_and_repeat_after_return_is_noop(self) -> None:
         result = self.attach()
         session = result.session
