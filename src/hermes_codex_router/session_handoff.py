@@ -26,6 +26,12 @@ HANDOFF_PART_MARKER = "[[hub-handoff:v1]]"
 HANDOFF_CALLBACK_PREFIX = "ho:"
 HANDOFF_DONE_CALLBACK = "ho:done"
 HANDOFF_PROMPT_HTML = "Продолжить в новой сессии:"
+# Opening the agent picker and going back only replace the keyboard.
+HANDOFF_AGENT_PROMPT_HTML = (
+    f"{HANDOFF_PROMPT_HTML}\n\n"
+    "Кнопка «Передать» сменит агента <b>во всех темах проекта</b>. "
+    "Новый агент получит только резюме этой темы."
+)
 NEW_SESSION_LABEL = "Новая сессия с handoff"
 # The fixed request plus the longest option stays below the 18,000-character
 # ingress budget and the 20,000-character job payload.
@@ -231,6 +237,7 @@ def project_setting(state: Any, value: bool) -> None:
 
 
 __all__ = [
+    "HANDOFF_AGENT_PROMPT_HTML",
     "HANDOFF_CALLBACK_PREFIX",
     "HANDOFF_DONE_CALLBACK",
     "HANDOFF_PART_MARKER",
