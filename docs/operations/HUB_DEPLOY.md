@@ -133,8 +133,10 @@ not a new forward plan to an older topic-only reader.
 
 For [independent topics](../decisions/0134-topic-recipients.md) use the `topic-reader`
 deployer and an attended same-schema window. A return to `project-reader` restores
-its old switching semantics. With different selections, an unanswered handoff or
-unfinished paired closeout blocks return: settle on the topic reader first. If
+its old switching semantics. This deployer blocks any return to `project-reader`
+with an unfinished paired closeout, even from another project reader. With
+different selections, an unanswered handoff also blocks return. Settle on the
+running reader first. Old picker navigation expires across the change. If
 recovery has already stopped it, use independent recovery with a compatible reader;
 never edit selections, clear waits or restore a database to force a return. After
 a safe return, a mixed project needs an explicit owner selection on the old reader.

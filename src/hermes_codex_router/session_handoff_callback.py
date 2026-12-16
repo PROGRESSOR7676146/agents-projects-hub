@@ -90,7 +90,7 @@ def handle_session_handoff(
     if callback.data.startswith("ho:p:"):
         _answer(service, callback.callback_id, BRIDGE_NOTICE)
         return True
-    picker = callback.data.startswith(("ho:agents:", "ho:back:", "ho:to:"))
+    picker = callback.data.startswith(("ho:topic-agents:", "ho:topic-back:", "ho:to:"))
     parsed = parse_handoff_callback(
         "ho:0:" + callback.data.split(":")[2] if picker else callback.data
     )
@@ -130,8 +130,8 @@ def handle_session_handoff(
         if not choices:
             _answer(service, callback.callback_id, STALE)
             return True
-        if callback.data.startswith(("ho:agents:", "ho:back:")):
-            back = callback.data.startswith("ho:back:")
+        if callback.data.startswith(("ho:topic-agents:", "ho:topic-back:")):
+            back = callback.data.startswith("ho:topic-back:")
             try:
                 service.telegram.call(
                     "editMessageReplyMarkup",

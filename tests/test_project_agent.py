@@ -129,7 +129,7 @@ class ProjectAgentTests(unittest.TestCase):
     def offer(self):
         _, mid = self.answer("Visible notes.\n[[handoff]]")
         action = self.hub.markups[-1]["inline_keyboard"][-1][0]["callback_data"]
-        self.assertTrue(action.startswith("ho:agents:"))
+        self.assertTrue(action.startswith("ho:topic-agents:"))
         self.assertTrue(self.press(mid, action))
         self.assertEqual(self.state.active_session(self.topic_id).session_id, self.s1.session_id)
         keys = json.loads(self.hub.calls[-1][1]["reply_markup"])["inline_keyboard"]
@@ -176,6 +176,22 @@ class ProjectAgentTests(unittest.TestCase):
             [("editMessageReplyMarkup", mid)] * 2,
         )
         self.assertEqual(json.loads(self.hub.calls[-1][1]["reply_markup"]), self.hub.markups[0])
+
+    def test_project_reader_cannot_reopen_a_topic_only_picker_after_rollback(self):
+        job, mid = self.answer("Visible notes.\n[[handoff]]")
+        action = self.hub.markups[-1]["inline_keyboard"][-1][0]["callback_data"]
+        self.press(mid, action)
+        rows = json.loads(self.hub.calls[-1][1]["reply_markup"])["inline_keyboard"]
+        back = rows[-1][0]["callback_data"]
+        # The old reader recognizes these two prefixes and rebuilds a project picker.
+        for current in (action, back):
+            self.assertFalse(current.startswith(("ho:agents:", "ho:back:")))
+            self.assertIsNone(fixture.parse_handoff_callback(current))
+        for previous in ("ho:agents:", "ho:back:"):
+            self.press(mid, previous + fixture.handoff_binding(job), callback_id=previous)
+        self.assertEqual(len(self.hub.calls), 1)
+        self.assertEqual(self.state.active_session(self.other), self.saved)
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
 
     def test_picker_back_and_changed_defaults_never_start_work(self):
         mid, data = self.offer()

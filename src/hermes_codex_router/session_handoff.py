@@ -133,8 +133,9 @@ def keyboard(
         for index, label in enumerate(labels, start=1)
     )
     if choose_agent:
+        # The project reader must not recreate its own picker on a topic-only card.
         rows.append(
-            [{"text": "🔄 Выбрать другого агента", "callback_data": f"ho:agents:{binding}"}]
+            [{"text": "🔄 Выбрать другого агента", "callback_data": f"ho:topic-agents:{binding}"}]
         )
     return {"inline_keyboard": rows}
 

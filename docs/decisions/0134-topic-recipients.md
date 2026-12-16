@@ -24,8 +24,9 @@ A cross-provider handoff instead archives the source and any saved destination
 here, then admits the visible summary once in a fresh session under the same
 transaction. A failed admission rolls the rotation back. Already delivered
 choices, model-successor chains and accepted paired closeouts in other topics
-are untouched. No new pairs. Scope-sensitive buttons use a distinct stamp so
-an old binary cannot interpret a topic-only selection as project-wide.
+are untouched. No new pairs. Scope-sensitive final buttons use a distinct stamp. Both picker navigation
+buttons have new prefixes: after a rollback, the old reader cannot rebuild a
+project-wide picker beneath a card that promises a topic-only switch.
 
 Group admission rechecks the active topic, provider and session under the write
 lock. Queued snapshots remain immutable. FIFO, uncertain execution, native

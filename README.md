@@ -72,7 +72,8 @@ on Codex. Use `/agent` to resume a provider’s saved session in this topic, `/m
 to choose its settings, or `/new` to start fresh. On supported handoff cards,
 «Передать» opens a new session with another provider and just the visible summary.
 There is no project-wide switch. Hub still runs at most one writer per project
-and per root, so a task in another topic may have to wait.
+and per root, so a task in another topic may have to wait. This limit covers
+Hub workers, not an independent Hermes Gateway or a separate native CLI.
 
 A single Hub poller admits group input; providers keep their own response identities.
 Replying to an old answer quotes it to the current topic executor, not its author.

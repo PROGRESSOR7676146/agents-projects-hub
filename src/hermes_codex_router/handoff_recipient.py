@@ -75,5 +75,5 @@ def picker_markup(card: Any, choices: dict[str, Any], *, back: bool) -> dict[str
         ]
         for action, agent in choices.items()
     ]
-    rows.append([{"text": "← Назад", "callback_data": f"ho:back:{binding}"}])
+    rows.append([{"text": "← Назад", "callback_data": f"ho:topic-back:{binding}"}])
     return {"inline_keyboard": rows}
