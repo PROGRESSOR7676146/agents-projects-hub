@@ -113,7 +113,7 @@ class AttendedInstallTests(HubPanelControllerCase):
                 "/install latest",
                 "/install v1.2.58 --yes",
                 "/install@example_other_bot v1.2.58",
-                "Ставь .58\nсейчас",
+                "/install v1.2.58\nсейчас",
             ),
             100,
         ):
@@ -195,6 +195,52 @@ class AttendedInstallTests(HubPanelControllerCase):
         self.listener.settimeout(0.02)
         with self.assertRaises(TimeoutError):
             self.listener.accept()
+
+    def test_install_does_not_steal_ordinary_prose_or_other_bot_input(self) -> None:
+        from hermes_codex_router.controller_install import try_install
+        from hermes_codex_router.telegram import parse_topic_message
+
+        def not_reserved(text: str) -> None:
+            raw = self.update(text=text)
+            message = parse_topic_message(raw)
+            assert message is not None
+            self.assertIsNone(try_install(self.service, message, raw))
+
+        not_reserved("Ставь .5 сек таймаут")
+        self.service.config = self.config
+        not_reserved("Ставь .58")
+        self.assertTrue(self.handle(self.update(2, "/install v1.2.58")))
+        self.assertIn("выключена", self.telegram.sent[-1][2])
+        self.service.ingress_identity = "codex"
+        not_reserved("/install v1.2.58")
+        self.service.ingress_identity = "hub"
+        self.service.direct_messages_only = True
+        not_reserved("/install v1.2.58")
+        self.assertEqual(self.send.call_count, 0)
+
+    def test_lost_final_packet_does_not_resubmit_an_admission(self) -> None:
+        from hermes_codex_router.attended_install import read_packet
+
+        def lose_final(conn: socket.socket) -> dict[str, Any]:
+            value = read_packet(conn)
+            if "accepted" in value:
+                raise TimeoutError
+            return value
+
+        with patch("hermes_codex_router.controller_install.read_packet", side_effect=lose_final):
+            self.assertEqual(self.exchange(self.update()).offer, self.offer)
+        self.assertIn("Не повторяйте", self.telegram.sent[-1][2])
+        self.assertIsNone(self.exchange(self.update(2)))
+        self.assertIn("попытк", self.telegram.sent[-1][2])
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_wrong_listener_and_uid_cannot_issue_an_offer(self) -> None:
+        wrong, other = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with wrong, other:
+            self.assertIsNone(receive_install(wrong, self.service.config, self.peer, self.offer))
+        self.peer = replace(self.peer, uid=self.peer.uid + 1)
+        self.assertIsNone(self.exchange(self.update()))
+        self.assertEqual(self.send.call_count, 0)
 
     def test_real_forward_stays_passive(self) -> None:
         self.handle(self.update(forward_origin={"type": "user"}))

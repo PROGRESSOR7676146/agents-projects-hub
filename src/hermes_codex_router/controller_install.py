@@ -17,6 +17,7 @@ from .project_resolution import ProjectResolutionError, resolve_project_context
 from .telegram import TelegramError, TopicMessage
 
 _UNAVAILABLE = "Новая установка не запущена. Проверьте номер версии и готовность плана."
+_NOT_RESERVED = "Новый запуск не подтверждён. План мог быть уже использован. До новой попытки нужна проверка состояния."
 _REFUSED = "Установка не запущена. Нужна отдельная команда владельца в настроенной теме Hub с точным номером версии."
 _UNKNOWN = (
     "Не удалось подтвердить передачу команды установщику. Не повторяйте её до проверки состояния."
@@ -118,6 +119,7 @@ def _receipt(service: Any, route: InstallRoute, bot: int, tag: str, message: int
 def _submit(service: Any, m: TopicMessage, route: InstallRoute, bot: int, date: int) -> str | None:
     path = endpoint(service.config.state_path)
     transferred = False
+    requested = False
     reserved = False
     try:
         private_directory(path.parent)
@@ -140,9 +142,10 @@ def _submit(service: Any, m: TopicMessage, route: InstallRoute, bot: int, date: 
             offer = InstallOffer(**hello["offer"])
             if not _matches(offer, m.text, date):
                 return _UNAVAILABLE
+            requested = True
             send_packet(conn, nonce=nonce, update=m.update_id, message=m.message_id, date=date)
             if read_packet(conn) != {"reserved": nonce}:
-                return _UNAVAILABLE
+                return _NOT_RESERVED
             reserved = True
             receipt = _receipt(service, route, bot, offer.tag, m.message_id)
             transferred = True
@@ -154,7 +157,7 @@ def _submit(service: Any, m: TopicMessage, route: InstallRoute, bot: int, date: 
             return _UNKNOWN
         if reserved:
             return "Установка не запущена: Telegram не подтвердил сообщение в нужной теме. План повторно не используется."
-        return _UNAVAILABLE
+        return _NOT_RESERVED if requested else _UNAVAILABLE
     return None
 
 
@@ -164,19 +167,19 @@ def try_install(service: Any, message: TopicMessage, update: dict[str, Any]) -> 
     route = getattr(config, "attended_install", None)
     if message.is_forwarded or not (
         re.match(r"/install(?:\W|$)", text, re.ASCII)
-        or (route and re.match(r"[Сс]тавь\s+\.[0-9]", text))
+        or (route and re.fullmatch(r"[Сс]тавь\s+\.[0-9]+", text))
     ):
         return None
     if getattr(service, "ingress_identity", None) != "hub" or getattr(
         service, "direct_messages_only", False
     ):
-        return False
+        return None
     if not service.state.claim_message(
         message.chat_id, message.message_id, observer_agent_id="hub"
     ):
         return False
     bot = config.hub_bot.telegram_user_id if config.hub_bot else None
-    reason: str | None = _REFUSED
+    reason: str | None = _REFUSED if route else "Установка по команде выключена в настройках Hub."
     if (
         route
         and type(bot) is int
