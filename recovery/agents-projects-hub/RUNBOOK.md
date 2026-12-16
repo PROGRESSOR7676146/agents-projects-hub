@@ -1,6 +1,6 @@
 # Agents Projects Hub recovery capsule
 
-Maintained for Hub `0.11.57`, state schema `63`. This capsule is a bounded local
+Maintained for Hub `0.11.58`, state schema `63`. This capsule is a bounded local
 recovery guide, not authority to weaken policy, retry ambiguous work, expose
 private state, or perform a rollout.
 
@@ -123,11 +123,13 @@ An immutable rollback requires the private deployment manifest, distinct
 active/rollback wheels, their digests, configuration digest, consistent state
 backup, and schema compatibility. Never synthesize these facts from filenames.
 
-For the first switch to project routing use a project-aware deployer on schema
-63. An open handoff reply or pending paired closeout blocks entry. Keep the
-compatible reader and let the original action finish; never clear a wait or
-choose an executor to force the update. For rollback use the original eligible
-window, not a reverse deploy. If the reader cannot be verified, stop and inspect.
+Use the `topic-reader` deployer for an attended switch to independent topics
+on schema 63. Return to `project-reader` only through the original eligible
+window, not a reverse deploy. An unfinished paired closeout blocks that return;
+with divergent topic selections, so does an unanswered handoff text choice.
+Keep the compatible reader running and let the original action finish. Never
+clear waits, rewrite selections or restore a database to force a return.
+If the reader cannot be verified, stop and inspect.
 
 If the checkout is unavailable, preserve current services/state and restore
 the repository from its remote or encrypted recovery set. Do not use this

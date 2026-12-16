@@ -5,6 +5,8 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.58] - 2026-12-16
+
 - `/agent`, `/model` and «Передать» now affect only the current topic. Other
   topics keep their sessions and settings. New topics start on Codex. Hub still
   allows only one Hub writer per project and root. Use a `topic-reader` deployer
