@@ -91,6 +91,8 @@ RECONFIGURABLE_KEYS = frozenset(
         # Workers read agent mail routes from the database, where the
         # sender projects them at start (ADR 0112).
         "agent_mail",
+        # Explicit local opt-in on an existing owner and project binding (ADR 0135).
+        "attended_install",
         "message_batch_max_ms",
         "message_batch_quiet_ms",
         # Workers read the handoff setting from the database, where the
@@ -1713,6 +1715,25 @@ def _add_rollback_plan(
         shutil.rmtree(other_dir)
 
 
+def _validate_config_snapshot(
+    runner: Callable[..., Any],
+    runtime: dict[str, Any],
+    path: Path,
+    failure: str,
+    *,
+    require_install: bool | None = None,
+) -> None:
+    result = _json_command(runner, [_runtime_cli(runtime), "validate-hub", str(path)])
+    need(result.get("ok") is True, failure)
+    # Older runtimes accept unknown keys. Require explicit evidence from the
+    # actual parser, including a negative answer when removing the opt-in.
+    if require_install is not None:
+        need(
+            result.get("attended_install_configured") is require_install,
+            "runtime did not confirm attended_install configuration",
+        )
+
+
 def _validate_plan_configs(
     plan_dir: Path,
     plan: dict[str, Any],
@@ -1731,10 +1752,20 @@ def _validate_plan_configs(
             "missing active config snapshot: " + config_path,
         )
         saved = matches[0][snapshot]
-        result = _json_command(
-            runner, [_runtime_cli(plan[runtime]), "validate-hub", str(plan_dir / saved["copy"])]
+        config = plan_dir / saved["copy"]
+        failure = "config validation failed: " + config_path
+        enabled = kind == "hub_config" and "attended_install" in _config_object(
+            _private_bytes(config)
         )
-        need(result.get("ok") is True, "config validation failed: " + config_path)
+        if enabled and runtime == "new_runtime":
+            # A release switch preserves the Hub file. It must never activate
+            # a previously ignored key on first entry to a supporting release.
+            _validate_config_snapshot(
+                runner, plan["old_runtime"], config, failure, require_install=True
+            )
+        _validate_config_snapshot(
+            runner, plan[runtime], config, failure, require_install=True if enabled else None
+        )
 
 
 def verify_saved_plan(plan_dir: Path, *, check_live: bool = True) -> dict[str, Any]:
@@ -3444,11 +3475,14 @@ def reconfigure(
         try:
             _write_private(staging / "config-before", before)
             _write_private(staging / "config-after", after)
-            result = _json_command(
+            enabled = "attended_install" in _config_object(after)
+            _validate_config_snapshot(
                 runner,
-                [_runtime_cli(plan["new_runtime"]), "validate-hub", str(staging / "config-after")],
+                plan["new_runtime"],
+                staging / "config-after",
+                "candidate Hub config validation failed",
+                require_install=enabled if enabled or "attended_install" in changed else None,
             )
-            need(result.get("ok") is True, "candidate Hub config validation failed")
             _check_window_dependencies(plan, manager)
             untouched = _preflight(plan, manager, runner, load, "new_runtime")
             _verify_config_only(plan, manager, untouched, "new_runtime")

@@ -203,6 +203,10 @@ require a matching baseline and joint kit qualification. Returning to independen
 topics changes feature defaults to epoch 5. Install that baseline with attendance
 before considering unattended updates within epoch 5.
 
+The first release supporting the owner installation route (v0.11.59) uses
+configuration semantics epoch 2. Install it with attendance and the route
+absent. Keep the listener off until the separate local opt-in and qualification.
+
 A new epoch requires qualification of a new kit. Repeating capsule activation after
 a lost observation verifies the same generation before recording the outcome. Keep the
 recovery checkout and archived rollback wheels for retained plans.

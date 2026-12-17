@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import socket
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from hermes_codex_router import artifact_capabilities
+from hermes_codex_router import artifact_capabilities, cli
 from hermes_codex_router.hub_config import (
     HubConfig,
     HubConfigError,
@@ -629,6 +631,17 @@ class HubConfigTests(unittest.TestCase):
         self.assertIsNotNone(
             load_hub_config(self.write_config(attended_install=route, **params)).attended_install
         )
+        self.registry.write_text(
+            json.dumps({"schema_version": 1, "allowed_roots": [str(self.base)], "projects": []})
+        )
+        for enabled in (False, True):
+            config = self.write_config(**params, **({"attended_install": route} if enabled else {}))
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.main(["validate-hub", str(config)]), 0)
+            result = json.loads(output.getvalue())
+            self.assertIs(result["attended_install_configured"], enabled)
+            self.assertNotIn(str(route["telegram_chat_id"]), output.getvalue())
+            self.assertNotIn(str(route["owner_user_id"]), output.getvalue())
         with self.assertRaisesRegex(HubConfigError, "attended_install"):
             load_hub_config(self.write_config(attended_install=route))
         for bad in (

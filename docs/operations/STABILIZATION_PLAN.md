@@ -26,8 +26,8 @@ Keep deployment and live evidence private.
 
 ## Owner-command installation
 
-[ADR 0135](../decisions/0135-owner-install-command.md): source admission and saved-plan
-checks covered offline. Before opt-in, qualify the independent listener, exact Controller
+[ADR 0135](../decisions/0135-owner-install-command.md): admission, plan and route
+amendment checks covered offline on schema 63. Before opt-in, qualify the independent listener, exact Controller
 pin and deployment-specific launch adapter, including interruption, no replay, drain,
 backup, guarded return, observer delivery and archive adoption. First install through an
 existing approved route. Close only after a real owner command, not an acceptance actor,

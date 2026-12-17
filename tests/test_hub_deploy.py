@@ -831,6 +831,36 @@ class StageTests(StageFixture):
         with self.assertRaisesRegex(hub_deploy.Refused, "live file"):
             hub_deploy.verify_saved_plan(plan_dir)
 
+    def test_plan_cannot_silently_activate_or_ignore_an_install_route(self):
+        self.manifest.write_text(json.dumps({"hub_git_sha": self.old_sha}))
+        config = json.loads(self.hub.read_bytes())
+        config["attended_install"] = dict(
+            owner_user_id=42,
+            project_id="alpha",
+            telegram_chat_id=-1001234567890,
+            telegram_thread_id=7,
+        )
+        self.hub.write_text(json.dumps(config))
+        for legacy in (self.old_sha, self.new_sha):
+
+            def validate(argv, **kwargs):
+                if "validate-hub" in argv and legacy not in argv[0]:
+                    return SimpleNamespace(
+                        stdout=json.dumps({"ok": True, "attended_install_configured": True})
+                    )
+                return self.runner(argv, **kwargs)
+
+            with self.subTest(legacy=legacy), redirect_stderr(io.StringIO()) as error:
+                status = hub_deploy.main(
+                    ["plan", "--installation", str(self.input), "--release", "v2.0.0"],
+                    runner=validate,
+                    inspect_process=lambda *_: True,
+                    runtime_owner=lambda _: 0,
+                    python=Path("/usr/bin/python3"),
+                )
+                self.assertEqual(status, 1)
+                self.assertIn("attended_install", error.getvalue())
+
     def test_candidate_validation_failure_refuses_plan(self):
         self.manifest.write_text(json.dumps({"hub_git_sha": self.old_sha}))
 
