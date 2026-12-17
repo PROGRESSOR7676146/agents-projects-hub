@@ -207,6 +207,13 @@ The first release supporting the owner installation route (v0.11.59) uses
 configuration semantics epoch 2. Install it with attendance and the route
 absent. Keep the listener off until the separate local opt-in and qualification.
 
+Version 0.11.61 introduces the recovery journal (storage epoch 3) and the
+default topic recovery path (feature-defaults epoch 6). The 63 to 64 upgrade
+requires attendance and the separate 0.11.60 rollback. Do not select that
+rollback as an install target. Reserve feature-defaults epoch 7 for its
+disabled capabilities. Qualify a matching kit and archive reader
+before considering later unattended updates.
+
 A new epoch requires qualification of a new kit. Repeating capsule activation after
 a lost observation verifies the same generation before recording the outcome. Keep the
 recovery checkout and archived rollback wheels for retained plans.

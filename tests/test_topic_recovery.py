@@ -1,6 +1,7 @@
 """Offline Controller, sender, immutable spool and SQLite. Telegram is fictional."""
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -448,6 +449,90 @@ class TopicRecoveryTests(unittest.TestCase):
         self.assertEqual(self.bot.send_document.call_count, 2)
         self.assertIn("Не удалось", self.edits()[-1]["text"])
         self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_lost_warning_then_delivered_rollback_warning_can_restore_once(self):
+        self.bot.send_document.side_effect = TimeoutError()
+        self.sender._deliver_one("codex", now=self.now)
+        self.control.send_html.side_effect = TimeoutError()
+        self.cycle()
+        self.assertEqual(self.control.send_html.call_count, 1)
+        original = self.control.send_html.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0][
+            "callback_data"
+        ]
+        read = "SELECT * FROM telegram_topic_recoveries"
+        provisional = self.db.execute(read).fetchone()
+        self.assertIsNone(provisional["message_id"])
+        self.assertEqual(
+            self.state.task_notices.get_notice(provisional["notice_id"]).status, "unknown"
+        )
+        # The maintenance release can deliver a conventional warning for
+        # this exact answer. Preserve the original ambiguous send as evidence.
+        with self.state._immediate_transaction():
+            notice, _ = self.state.task_notices.prepare_notice_in_transaction(
+                event_key="delivery-wait:" + self.original().outbox_id,
+                kind="delivery_wait",
+                job_id=self.job.job_id,
+                chat_id=CHAT_ID,
+                thread_id=THREAD_ID,
+                reply_to_message_id=41,
+                telegram_html="Example",
+                now=self.now,
+            )
+            self.db.execute(
+                "UPDATE task_lifecycle_notices SET status='delivered',telegram_message_id=909 "
+                "WHERE notice_id=?",
+                (notice.notice_id,),
+            )
+        # No receipt substitution, token reuse, or transfer to another bot or owner.
+        for token, message in ((provisional["token"], 909), ("fresh", 908)):
+            with self.assertRaises(sqlite3.IntegrityError), self.db:
+                self.db.execute(
+                    "UPDATE telegram_topic_recoveries SET notice_id=?,message_id=?,token=?",
+                    (notice.notice_id, message, token),
+                )
+        self.state.delivery.recovery.discover(701, self.config.owner_user_ids, self.now)
+        self.state.delivery.recovery.discover(700, (123,), self.now)
+        self.assertIsNone(self.db.execute(read).fetchone()["message_id"])
+        self.control.send_html.side_effect = range(910, 920)
+        self.bot.send_document.side_effect = None
+        self.sender.close()
+        self.sender = self.start()
+        self.cycle()
+        bound = self.db.execute(read).fetchone()
+        self.assertEqual((bound["notice_id"], bound["message_id"]), (notice.notice_id, 909))
+        self.assertNotEqual(bound["token"], provisional["token"])
+        self.assertEqual(
+            self.state.task_notices.get_notice(provisional["notice_id"]).status, "unknown"
+        )
+        self.assertEqual(self.edits()[-1]["message_id"], 909)
+        self.message = 909
+        self.data = original
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.data = json.loads(self.edits()[-1]["reply_markup"])["inline_keyboard"][0][0][
+            "callback_data"
+        ]
+        self.click(callback_id="current")
+        self.click(callback_id="double")
+        self.cycle()
+        self.assertEqual(self.original().status, "unknown")
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertEqual(self.db.execute(read).fetchone()["state"], "complete")
+        self.state.set_topic_delivery_policy(self.topic.topic_id, enabled=True)
+        self.assertEqual(
+            self.state.delivery.prepare_delivery_wait_notices(
+                self.state.task_notices,
+                sender_agent_ids=("codex",),
+                now=self.now,
+                hub_owner_recovery_enabled=False,
+            ),
+            0,
+        )
+        with self.assertRaises(sqlite3.IntegrityError), self.db:
+            self.db.execute(
+                "UPDATE telegram_topic_recoveries SET notice_id=?", (provisional["notice_id"],)
+            )
 
     def test_late_receipt_during_warning_send_retires_inline_button_after_restart(self):
         self.bot.send_document.side_effect = TimeoutError()

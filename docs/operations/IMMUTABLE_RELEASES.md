@@ -158,6 +158,24 @@ The report states `temporary_state_only: true`, `service_actions: false`, and
 gate is synthetic fault/release evidence, not permission or evidence for a live
 rollout.
 
+## Schema 64 rollback qualification
+
+The recovery journal refers to saved delivery parts. Use a separately
+reviewed rollback from the last schema 63 release. Preserve the late-receipt
+guard and completed recovery decisions alongside the exact new schema. Keep
+recovery sends, loss declarations and receipt-bound file deletion disabled.
+Before activation, open both an incomplete and a completed recovery with the
+rollback wheel, apply a late receipt, restart, and check for duplicate sends,
+lost evidence or a renewed queue hold. Retain the spool and qualify the archive
+reader on the target schema. Never restore a pre-migration database over new work.
+
+During rollback, recovery buttons explain that recovery is unavailable.
+Replying to the warning with `/delivery` still offers queue management.
+Before returning to the install target, check uncompleted owner-authorized
+sends. They may resume once the original sender is active. Exercise a lost
+warning receipt followed by a confirmed fallback on the rollback version,
+and an unfenced late receipt after session replacement.
+
 ## Prepare a migration rollback
 
 For one additive schema step, use `scripts/rollback_artifact.py` from a trusted

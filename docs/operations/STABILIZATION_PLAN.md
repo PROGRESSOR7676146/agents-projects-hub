@@ -57,8 +57,8 @@ triggers below. Historical evidence is not current deployment acceptance.
 ## Revised delivery scope
 
 [Topic part recovery](../decisions/0136-topic-part-recovery.md) is a separate
-schema-64 source change. Hub maintainers must qualify rollback and archive
-compatibility before a separately authorized live test of same-topic recovery,
+schema-64 change. Follow the [rollback qualification](IMMUTABLE_RELEASES.md#schema-64-rollback-qualification)
+and qualify archive compatibility before a separately authorized live test of same-topic recovery,
 late receipts, one-click duplicate protection and queue continuation. Close
 only after the installed sender and Controller pass that check.
 
