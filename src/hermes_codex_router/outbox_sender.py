@@ -35,6 +35,7 @@ from .task_activity import TaskActivityState
 from .task_notice_sender import deliver_task_notice
 from .telegram import TELEGRAM_HEALTH_FAILURE_THRESHOLD, TelegramBotApi, TelegramError
 from .topic_panel_sender import TopicPanelSender, panel_agent_names
+from .topic_recovery_sender import deliver_recovery, send_warning
 
 
 class TelegramOutboxSenderError(RuntimeError):
@@ -410,6 +411,7 @@ class TelegramOutboxSender:
                     now=now if now is not None else datetime.now(timezone.utc),
                     hub_owner_recovery_enabled=self.config.hub_delivery_hold_recovery_enabled,
                 )
+                self._discover_recovery(now)
             except Exception as error:
                 survived("outbox_sender.delivery_wait_notices", error)
         self.task_activity.evaluate(
@@ -430,9 +432,14 @@ class TelegramOutboxSender:
         ):
             return True
         # A busy notice stream must not prevent already-completed work reaching
-        # Telegram. Each durable class gets a turn within three active cycles.
+        # Telegram. Each durable class gets a turn within four active cycles.
         deliveries = (
-            (self._deliver_task_notice_one, self._deliver_root_blocker_one, self._deliver_final_one)
+            (
+                self._deliver_task_notice_one,
+                self._deliver_root_blocker_one,
+                self._deliver_final_one,
+                self._deliver_recovery_one,
+            )
             if self.config.hub_bot is not None
             else (self._deliver_final_one,)
         )
@@ -500,13 +507,32 @@ class TelegramOutboxSender:
                 return True
         return False
 
+    def _discover_recovery(self, now: datetime | None) -> None:
+        hub = self.config.hub_bot
+        if self.config.hub_delivery_hold_recovery_enabled and hub and hub.telegram_user_id:
+            self.state.delivery.recovery.discover(
+                hub.telegram_user_id, self.config.owner_user_ids, now or datetime.now(timezone.utc)
+            )
+
+    def _deliver_recovery_one(self, *, now: datetime | None = None) -> bool:
+        return deliver_recovery(
+            self.state, self.config, self.telegram_bots, now or datetime.now(timezone.utc)
+        )
+
     def _deliver_task_notice_one(self, *, now: datetime | None = None) -> bool:
         result = deliver_task_notice(
-            self.state.task_notices, self.telegram_bots["hub"], self.sender_id, now=now
+            self.state.task_notices,
+            self.telegram_bots["hub"],
+            self.sender_id,
+            now=now,
+            send_warning=lambda notice: send_warning(
+                self.state, self.config, self.telegram_bots["hub"], notice
+            ),
         )
         if result.worked:
             if result.delivered:
                 self._record_transport_success()
+                self._discover_recovery(now)
             elif isinstance(result.error, TelegramError):
                 self._record_transport_failure(result.error)
         return result.worked

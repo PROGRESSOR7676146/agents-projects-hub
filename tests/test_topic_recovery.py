@@ -1,0 +1,475 @@
+"""Offline Controller, sender, immutable spool and SQLite. Telegram is fictional."""
+
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import Mock
+
+from hermes_codex_router.artifacts import artifact_spool_root, spool_staged_artifacts
+from hermes_codex_router.hub_config import HubTelegramBot
+from hermes_codex_router.metadata import format_agent_response
+from hermes_codex_router.outbox_sender import TelegramOutboxSender
+from hermes_codex_router.telegram import TelegramError
+from tests.hub_service_harness import CHAT_ID, CODEX, THREAD_ID, HubHarness
+from tests.test_telegram_delivery_hold_ux import _callback_update
+
+
+class TopicRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.hub = HubHarness(Path(tmp.name))
+        self.addCleanup(self.hub.close)
+        self.hub.with_config(
+            hub_bot=HubTelegramBot("example_hub_bot", Path(tmp.name) / "bot", telegram_user_id=700),
+            queue_runtime="external",
+            outbox_runtime="external",
+            external_worker_agent_ids=("codex",),
+        )
+        self.hub.service.ingress_identity = "hub"
+        self.config = self.hub.service.config
+        self.state = self.hub.service.state
+        self.db = self.state._connection
+        self.topic = self.hub.topic()
+        self.session = self.hub.activate(CODEX)
+        self.job = self.enqueue(41)
+        leased = self.state.lease_provider_job("codex", "worker")
+        assert leased is not None and leased.lease_token is not None
+        self.state.mark_provider_job_executing(self.job.job_id, leased.lease_token)
+        folder = self.hub.root / ".hub" / "staging" / self.job.job_id
+        folder.mkdir(parents=True)
+        source = folder / "example.jpg"
+        source.write_bytes(b"fictional photograph")
+        (self.file,) = spool_staged_artifacts(
+            self.hub.root, self.job.job_id, artifact_spool_root(self.config.state_path)
+        )
+        source.write_bytes(b"different")
+        self.state.commit_provider_result(
+            self.job.job_id,
+            leased.lease_token,
+            visible_response="Result",
+            telegram_html=format_agent_response("Result\n[[choices: Yes | No]]", {}),
+            sender_agent_id="codex",
+            artifacts=(self.file,),
+        )
+        self.tail = self.enqueue(42)
+        self.bot = Mock()
+        self.bot.send_html.return_value = 701
+        self.bot.send_document.return_value = 702
+        self.control = Mock()
+        self.control.send_html.side_effect = range(901, 950)
+        self.control.call.return_value = {"message_id": 901, "chat": {"id": CHAT_ID}}
+        self.now = datetime.now(timezone.utc) + timedelta(seconds=1)
+        self.sender = self.start()
+        self.assertTrue(self.sender._deliver_one("codex", now=self.now))
+
+    def start(self):
+        sender = TelegramOutboxSender(
+            self.config, telegram_bots={"codex": self.bot, "hub": self.control}
+        )
+        self.addCleanup(sender.close)
+        return sender
+
+    def enqueue(self, i):
+        return self.state.enqueue_provider_job(
+            idempotency_key=f"telegram:{CHAT_ID}:{i}",
+            chat_id=CHAT_ID,
+            message_id=i,
+            topic_id=self.topic.topic_id,
+            agent_id="codex",
+            session_id=self.session.session_id,
+            session_generation=self.session.generation,
+            provider_session_id=self.session.provider_session_id,
+            model=self.session.model,
+            effort=self.session.effort,
+            payload_text="Saved input",
+            context_watermark=None,
+            handoff_id=None,
+        )[0]
+
+    def cycle(self, count=5):
+        for _ in range(count):
+            self.sender.run_cycle(now=self.now)
+
+    def original(self):
+        return self.state.get_telegram_outbox_for_job(self.job.job_id)
+
+    def edits(self):
+        return [
+            call.kwargs
+            for call in self.control.call.call_args_list
+            if call.args[0] == "editMessageText"
+        ]
+
+    def park(self):
+        self.bot.send_document.side_effect = TimeoutError()
+        self.assertTrue(self.sender._deliver_one("codex", now=self.now))
+        self.bot.send_document.side_effect = None
+        self.assertEqual(self.original().status, "unknown")
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        warning = self.control.send_html.call_args
+        self.assertIn("дубл", warning.args[2])
+        buttons = warning.kwargs["reply_markup"]["inline_keyboard"]
+        self.assertEqual(
+            [b["text"] for row in buttons for b in row], ["Повторить отправку и продолжить"]
+        )
+        self.data = buttons[0][0]["callback_data"]
+        self.message = 901
+        self.attempt = self.db.execute(
+            "SELECT attempt_id FROM telegram_send_attempts WHERE part_index=2"
+        ).fetchone()[0]
+
+    def click(self, **kwargs):
+        self.hub.service.handle_update(
+            _callback_update(kwargs.pop("message_id", self.message), self.data, **kwargs)
+        )
+
+    def test_click_restart_and_queue(self):
+        self.park()
+        for bad in (
+            {"message_sender_id": 701},
+            {"sender_id": 123},
+            {"thread_id": THREAD_ID + 1},
+            {"message_id": 999},
+        ):
+            self.click(**bad)
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.click()
+        self.click(callback_id="again")
+        self.sender.close()
+        self.sender = self.start()
+        self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+        self.cycle(1)
+        self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertEqual(self.bot.send_html.call_count, 1)
+        call = self.bot.send_document.call_args
+        self.assertEqual(call.args, (CHAT_ID, THREAD_ID, self.file.path))
+        self.assertEqual(self.file.path.read_bytes(), b"fictional photograph")
+        self.assertIn("Копия", call.kwargs["caption"])
+        self.assertEqual(self.control.send_html.call_count, 2)
+        self.assertEqual(self.control.send_html.call_args.args[:2], (CHAT_ID, THREAD_ID))
+        self.assertTrue(self.control.send_html.call_args.kwargs["reply_markup"])
+        self.assertEqual(self.original().status, "unknown")
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM telegram_send_receipts").fetchone()[0], 1
+        )
+        resumed = self.state.lease_provider_job("codex", "worker")
+        assert resumed is not None
+        self.assertEqual(resumed.job_id, self.tail.job_id)
+        self.assertEqual(json.loads(self.edits()[-1]["reply_markup"])["inline_keyboard"], [])
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+
+    def test_copy_timeout_does_not_authorize_a_second_copy(self):
+        self.park()
+        self.click()
+        self.bot.send_document.side_effect = TimeoutError()
+        self.cycle()
+        self.click()
+        self.sender.close()
+        self.sender = self.start()
+        self.now += timedelta(hours=1)
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+        self.assertIn("не подтверждена", self.edits()[-1]["text"])
+        self.assertEqual(self.control.send_html.call_count, 1)
+
+    def late(self):
+        self.state.delivery.mark_outbox_delivered(
+            self.original().outbox_id,
+            self.attempt,
+            part_index=2,
+            telegram_message_id=777,
+            now=self.now,
+        )
+
+    def test_late_receipt_wins_even_after_click(self):
+        self.park()
+        self.click()
+        self.late()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertEqual(self.original().status, "delivered")
+        self.assertEqual(self.control.send_html.call_count, 2)
+        self.assertEqual(json.loads(self.edits()[-1]["reply_markup"])["inline_keyboard"], [])
+
+    def test_retry_and_cooldown_survive_restart(self):
+        self.bot.send_document.side_effect = TelegramError(
+            "wait", failure_class="api_http", status_code=429, retry_after=40
+        )
+        self.sender._deliver_one("codex", now=self.now)
+        self.sender.close()
+        self.sender = self.start()
+        self.bot.send_document.side_effect = None
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.now += timedelta(seconds=41)
+        self.cycle()
+        self.assertEqual(self.original().status, "delivered")
+        self.assertEqual(self.bot.send_html.call_count, 1)
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertNotIn("Копия", self.bot.send_document.call_args.kwargs["caption"])
+        self.assertEqual(self.control.send_html.call_count, 1)
+
+    def release(self):
+        box = self.original().outbox_id
+        preview = self.state.preview_delivery_hold(box)
+        self.state.release_delivery_hold(
+            box, expected_snapshot=preview.snapshot, continue_without_confirmed_delivery=True
+        )
+
+    def test_permission_to_continue_does_not_discard_the_file(self):
+        self.park()
+        self.release()
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertEqual(self.original().status, "unknown")
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM telegram_delivery_hold_dispositions").fetchone()[
+                0
+            ],
+            1,
+        )
+        self.late()
+        self.cycle()
+        self.assertEqual(self.original().status, "unknown")
+        self.assertEqual(self.control.send_html.call_count, 2)
+
+    def test_late_receipt_after_queue_consent_recovers_only_tail_without_click(self):
+        self.park()
+        self.release()
+        self.late()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertEqual(self.original().status, "unknown")
+        self.assertEqual(self.control.send_html.call_count, 2)
+        self.assertTrue(self.control.send_html.call_args.kwargs["reply_markup"])
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+
+    def test_policy_can_continue_but_a_stop_still_cancels_and_old_controls_stay_dead(self):
+        self.state.set_topic_delivery_policy(self.topic.topic_id, enabled=True)
+        self.park()
+        self.state.request_emergency_stop(
+            topic_id=self.topic.topic_id, chat_id=CHAT_ID, message_id=43, target_agent_id="codex"
+        )
+        self.assertEqual(self.state.get_provider_job(self.tail.job_id).status, "cancelled")
+        self.state.new_active_session(
+            self.topic.topic_id, expected_session_id=self.session.session_id
+        )
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertIsNone(self.control.send_html.call_args.kwargs["reply_markup"])
+        self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+        self.assertEqual(self.state.get_provider_job(self.tail.job_id).status, "cancelled")
+
+    def test_changed_file_does_not_fall_back_to_staging(self):
+        self.park()
+        self.file.path.write_bytes(b"wrong file")
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+        self.assertIn("Не удалось", self.edits()[-1]["text"])
+
+    def test_expired_callback_and_snapshot_drift(self):
+        self.park()
+        self.now += timedelta(days=8)
+        self.cycle()
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.data = json.loads(self.edits()[-1]["reply_markup"])["inline_keyboard"][0][0][
+            "callback_data"
+        ]
+        with self.db:
+            self.db.execute(
+                "UPDATE telegram_outbox_parts SET telegram_html='changed' WHERE part_index=3"
+            )
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_crash_after_copy_fence_no_replay_then_late_original(self):
+        self.park()
+        self.click()
+        self.bot.send_document.side_effect = SystemExit
+        with self.assertRaises(SystemExit):
+            self.cycle()
+        self.bot.send_document.side_effect = None
+        self.sender.close()
+        self.sender = self.start()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertIn("не подтверждена", self.edits()[-1]["text"])
+        self.late()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertEqual(self.original().status, "unknown")
+        self.assertEqual(self.control.send_html.call_count, 2)
+        self.assertIsNotNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_safe_suffix_rejection_and_restart_respect_telegram_delay(self):
+        self.park()
+        self.click()
+        self.control.send_html.side_effect = TelegramError(
+            "pause", failure_class="api_http", status_code=429, retry_after=34
+        )
+        self.cycle()
+        self.assertEqual(self.control.send_html.call_count, 2)
+        self.sender.close()
+        self.sender = self.start()
+        self.control.send_html.side_effect = None
+        self.control.send_html.return_value = 903
+        self.cycle()
+        self.assertEqual(self.control.send_html.call_count, 2)
+        self.now += timedelta(seconds=35)
+        self.cycle()
+        self.assertEqual(self.control.send_html.call_count, 3)
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertIsNotNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_lost_warning_edit_retries_only_same_message(self):
+        self.park()
+        self.click()
+        self.bot.send_document.side_effect = TimeoutError()
+        self.control.call.side_effect = TimeoutError()
+        self.cycle(7)
+        self.assertEqual(len(self.edits()), 1)
+        self.control.call.side_effect = None
+        self.sender.close()
+        self.sender = self.start()
+        self.now += timedelta(seconds=3)
+        self.cycle()
+        self.assertEqual(len(self.edits()), 2)
+        self.assertEqual(self.edits()[0], self.edits()[1])
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertEqual(self.control.send_html.call_count, 1)
+
+    def test_no_warning_or_copy_for_verified_preconnect_failure(self):
+        import os
+        import socket
+        from unittest.mock import patch
+
+        from hermes_codex_router.telegram import TelegramBotApi
+
+        client = TelegramBotApi("123456:example")
+        self.bot.send_document.side_effect = client.send_document
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch(
+                "socket.create_connection",
+                side_effect=socket.gaierror(socket.EAI_AGAIN, "fictional"),
+            ),
+        ):
+            self.sender._deliver_one("codex", now=self.now)
+        self.assertEqual(self.original().status, "pending")
+        self.sender.close()
+        self.sender = self.start()
+        self.bot.send_document.side_effect = None
+        self.now += timedelta(seconds=15)
+        self.cycle()
+        self.assertEqual(self.original().status, "delivered")
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertNotIn("Копия", self.bot.send_document.call_args.kwargs["caption"])
+        self.assertEqual(self.control.send_html.call_count, 1)
+        self.assertFalse(self.edits())
+
+    def test_first_warning_has_action_even_if_all_edits_fail(self):
+        self.bot.send_document.side_effect = TimeoutError()
+        self.sender._deliver_one("codex", now=self.now)
+        self.control.call.side_effect = TimeoutError()
+        for _ in range(7):
+            self.cycle()
+            self.now += timedelta(minutes=3)
+        self.assertEqual(self.control.send_html.call_count, 1)
+        warning = self.control.send_html.call_args
+        self.assertIn("дубл", warning.args[2])
+        self.data = warning.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        self.message = 901
+        self.bot.send_document.side_effect = None
+        self.control.call.side_effect = None
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertIsNotNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_newer_gap_owns_the_warning_after_late_receipt(self):
+        self.park()
+        old = self.data
+        self.late()
+        self.control.send_html.side_effect = TimeoutError()
+        self.assertTrue(self.sender._deliver_one("codex", now=self.now))
+        self.assertEqual(self.original().status, "unknown")
+        self.sender._discover_recovery(self.now)
+        self.cycle()
+        latest = json.loads(self.edits()[-1]["reply_markup"])["inline_keyboard"]
+        self.assertTrue(latest)
+        self.data = latest[0][0]["callback_data"]
+        self.assertNotEqual(old, self.data)
+        self.hub.service.handle_update(_callback_update(self.message, old))
+        self.cycle()
+        self.assertEqual(self.control.send_html.call_count, 2)
+        self.control.send_html.side_effect = None
+        self.control.send_html.return_value = 911
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertEqual(self.control.send_html.call_count, 3)
+        self.assertIsNone(self.control.send_html.call_args.kwargs["reply_markup"])
+        self.assertIsNotNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_owner_copy_never_auto_repeats_even_after_rejection(self):
+        self.park()
+        self.click()
+        self.bot.send_document.side_effect = TelegramError(
+            "pause", failure_class="api_http", status_code=429, retry_after=5
+        )
+        self.cycle()
+        self.now += timedelta(minutes=10)
+        self.sender.close()
+        self.sender = self.start()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertIn("Не удалось", self.edits()[-1]["text"])
+        self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_late_receipt_during_warning_send_retires_inline_button_after_restart(self):
+        self.bot.send_document.side_effect = TimeoutError()
+        self.sender._deliver_one("codex", now=self.now)
+        self.attempt = self.db.execute(
+            "SELECT attempt_id FROM telegram_send_attempts WHERE part_index=2"
+        ).fetchone()[0]
+
+        def on_wire(*args, **kwargs):
+            if kwargs.get("reply_to_message_id") is not None:
+                self.data = kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                self.message = 901
+                self.click()
+                self.late()
+                return 901
+            return 902
+
+        self.control.send_html.side_effect = on_wire
+        self.cycle(1)
+        self.sender.close()
+        self.sender = self.start()
+        self.cycle()
+        self.assertEqual(self.original().status, "delivered")
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertEqual(json.loads(self.edits()[-1]["reply_markup"])["inline_keyboard"], [])
+        self.assertIsNone(
+            self.db.execute("SELECT actor FROM telegram_topic_recoveries").fetchone()[0]
+        )

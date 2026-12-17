@@ -29,15 +29,17 @@ class Schema63RollbackArtifactTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "state.db"
 
-    def test_target_is_63(self) -> None:
+    def test_target_includes_63(self) -> None:
         # The install target (0.11.50) keeps both declarations on, so only the schema is shared.
-        self.assertEqual(TARGET_SCHEMA_VERSION, 63)
+        self.assertGreaterEqual(TARGET_SCHEMA_VERSION, 63)
 
     def test_migration_from_62_adds_empty_policy_tables_and_backs_up_62(self) -> None:
         with patch.object(migrations, "LATEST_SCHEMA_VERSION", 62):
             migrations.migrate_database(self.path)
         result = migrations.migrate_database(self.path)
-        self.assertEqual((result.previous_version, result.current_version), (62, 63))
+        self.assertEqual(
+            (result.previous_version, result.current_version), (62, TARGET_SCHEMA_VERSION)
+        )
         assert result.backup_path is not None
         with closing(sqlite3.connect(result.backup_path)) as backup:
             self.assertEqual(backup.execute("PRAGMA user_version").fetchone()[0], 62)
@@ -67,7 +69,7 @@ class Schema63RollbackArtifactTests(unittest.TestCase):
         self.assertEqual(len(before[0]), 1)
         for _ in range(2):
             state = HubState.open(self.path, codex_permission_profile=None)
-            self.assertEqual(state.schema_version, 63)
+            self.assertEqual(state.schema_version, TARGET_SCHEMA_VERSION)
             state.close()
         self.assertEqual(_rows(self.path), before)
         with closing(sqlite3.connect(self.path)) as connection:

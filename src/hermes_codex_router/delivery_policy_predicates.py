@@ -30,3 +30,22 @@ def standing_final_release(outbox: str) -> str:
             AND EXISTS (SELECT 1 FROM provider_job_results policy_result
                         WHERE policy_result.job_id=policy_job.job_id)
         ))"""
+
+
+def recovered_final(outbox: str) -> str:
+    """A completed recovery closes just its source delivery wait (ADR 0136)."""
+    return f"""({outbox}.status='unknown' AND {outbox}.purpose='provider_result'
+      AND EXISTS (SELECT 1 FROM telegram_topic_recoveries tr
+        JOIN telegram_send_attempts ta ON ta.attempt_id=tr.source
+        JOIN provider_jobs tj ON tj.job_id=tr.job_id
+        JOIN topics tt ON tt.topic_id=tj.topic_id
+        JOIN provider_job_results rr ON rr.job_id=tj.job_id
+        WHERE tr.outbox_id={outbox}.outbox_id AND tr.state='complete'
+        AND tr.job_id={outbox}.job_id AND tr.agent={outbox}.sender_agent_id
+        AND ta.target_id=tr.outbox_id AND ta.started_at={outbox}.send_started_at
+        AND tr.chat_id={outbox}.chat_id AND tr.thread_id={outbox}.thread_id
+        AND tr.project_id=tt.project_id AND tr.scope=tt.execution_scope
+        AND tr.topic_id=tt.topic_id AND tr.chat_id=tt.chat_id AND tr.thread_id=tt.thread_id
+        AND tr.chat_id=tj.chat_id AND tr.agent=tj.agent_id AND tj.status='result_ready'
+        AND tr.session_id=tj.session_id AND tr.generation=tj.session_generation
+        AND tr.result_id=rr.result_id))"""

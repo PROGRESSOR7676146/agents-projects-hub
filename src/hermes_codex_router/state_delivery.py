@@ -27,6 +27,7 @@ from .session_handoff import (
 )
 from .session_handoff import fits as handoff_fits
 from .telegram_multipart import TELEGRAM_HTML_LIMIT, split_telegram_html
+from .topic_recovery_state import TopicRecovery, current_choice
 
 if TYPE_CHECKING:
     from .task_lifecycle import TaskLifecycleState
@@ -119,6 +120,10 @@ class DeliveryStateFacade:
         self._write_transaction = write_transaction
         self._state_error = state_error
         self._receipts = DeliveryReceipts(connection, state_error)
+        self.recovery = TopicRecovery(connection, transaction, state_error)
+
+    def choice_is_current(self, job_id: str, binding: str) -> bool:
+        return current_choice(self._connection, job_id, binding)
 
     def prepare_delivery_wait_notices(
         self,

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from .delivery_control_predicates import final_control_reconciled
 from .delivery_hold_predicates import outbox_delivery_hold_released
+from .delivery_policy_predicates import recovered_final
 from .task_activity_binding import ACTIVITY_BINDING, current_activity_binding
 from .task_lifecycle import TaskLifecycleNotice
 
@@ -64,7 +65,8 @@ class WorkRetryState:
             )
         status = row["status"]
         delivery = self.db.execute(
-            f"SELECT {outbox_delivery_hold_released('o')} AS released, "
+            f"SELECT {recovered_final('o')} AS recovered, "
+            f"{outbox_delivery_hold_released('o')} AS released, "
             f"{final_control_reconciled('o')} AS reconciled, EXISTS ("
             "SELECT 1 FROM telegram_delivery_hold_remote_dispositions remote "
             "WHERE remote.outbox_id=o.outbox_id) AS remote_release "
@@ -76,7 +78,9 @@ class WorkRetryState:
             return (
                 "At retry time, Telegram delivery was unknown. "
                 + (
-                    "The owner reconciled this delivery wait without confirming receipt; independent control checks remain. "
+                    "Recovery was confirmed separately in this topic. "
+                    if delivery["recovered"]
+                    else "The owner reconciled this delivery wait without confirming receipt; independent control checks remain. "
                     if delivery["reconciled"]
                     else "A configured Telegram owner allowed queue continuation without confirmed delivery. "
                     if delivery["released"] and delivery["remote_release"]
