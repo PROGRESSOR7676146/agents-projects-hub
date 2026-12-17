@@ -26,6 +26,14 @@ def owners_key(owners: tuple[int, ...]) -> str:
     return json.dumps(sorted(owners))
 
 
+def _offer_token(notice: str, bot: int, owners: tuple[int, ...], digest: str) -> str:
+    # The digest includes the random source fence. The same opaque button can
+    # be rendered before HTTP and bound only after the exact warning receipt.
+    return DeliveryReceipts.binding_hash(
+        dict(notice=notice, bot=bot, owners=owners_key(owners), snapshot=digest)
+    )[:40]
+
+
 def current_choice(db: sqlite3.Connection, job_id: str, binding: str) -> bool:
     active = db.execute(
         """SELECT s.session_id FROM provider_jobs j JOIN agent_sessions s USING(session_id)
@@ -95,6 +103,20 @@ class TopicRecovery:
         current["telegram_message_id"] = current["recorded_at"] = None
         return binding, self.holds._digest(target), first, len(parts), late
 
+    def initial_offer(
+        self, notice: str, outbox: str, bot: int, owners: tuple[int, ...]
+    ) -> str | None:
+        with self.transaction():
+            latest = self.db.execute(
+                """SELECT attempt_id FROM telegram_send_attempts
+               WHERE target_kind='final' AND target_id=? ORDER BY sequence DESC LIMIT 1""",
+                (outbox,),
+            ).fetchone()
+            snap = self._snapshot(outbox, latest[0]) if latest else None
+            if snap is None or snap[4]:
+                return None
+            return _offer_token(notice, bot, owners, snap[1])
+
     def discover(self, bot: int, owners: tuple[int, ...], now: datetime) -> None:
         rows = self.db.execute(
             f"""SELECT a.sequence,a.attempt_id,o.outbox_id,n.notice_id,n.telegram_message_id
@@ -116,7 +138,7 @@ class TopicRecovery:
                 if snap is None:
                     continue
                 b, digest, first, last, late = snap
-                self.db.execute(
+                inserted = self.db.execute(
                     """INSERT OR IGNORE INTO telegram_topic_recoveries
                     (source,outbox_id,job_id,result_id,project_id,scope,topic_id,session_id,
                      generation,agent,chat_id,thread_id,notice_id,message_id,bot,owners,
@@ -139,7 +161,7 @@ class TopicRecovery:
                         message,
                         bot,
                         owners_key(owners),
-                        secrets.token_urlsafe(18),
+                        _offer_token(notice, bot, owners, digest),
                         (now + timedelta(days=7)).isoformat(),
                         digest,
                         first,
@@ -150,6 +172,16 @@ class TopicRecovery:
                         now.isoformat(),
                     ),
                 )
+
+                if inserted.rowcount:
+                    # A late original receipt can move the normal outbox to a
+                    # new gap. Only the newest gap may edit the shared warning.
+                    self.db.execute(
+                        """UPDATE telegram_topic_recoveries
+                        SET dirty=0,state='obsolete'
+                        WHERE notice_id=? AND source!=? AND state!='complete'""",
+                        (notice, source),
+                    )
 
     def _valid(self, row: sqlite3.Row) -> bool:
         notice = self.db.execute(

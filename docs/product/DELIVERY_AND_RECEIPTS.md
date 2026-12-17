@@ -139,8 +139,8 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
   registered numeric group and topic. A released queue or standing policy MUST NOT remove
   recovery. A confirmed prefix MUST never be sent again. Recovery MUST use the verified
   immutable spool and MUST NOT invoke a provider, use private chat or modify another hold.
-- A proven unsent or temporarily rejected part MUST use bounded durable retries and server
-  cooldowns. An exact late receipt MUST take precedence before any new fence. An attempted
+- Original sends and untouched trailing parts with proven non-transmission or temporary
+  rejection MUST use bounded durable retries and server cooldowns. An exact late receipt MUST take precedence before any new fence. An attempted
   send without proof remains unknown. No automatic copy is allowed.
 - For an exact unknown attempt, the delivered Hub warning MUST disclose the risk of a
   duplicate and offer one “Повторить отправку и продолжить” action. It requires no command
@@ -151,7 +151,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
   MUST grant no additional authority.
 - The first valid press MAY authorize one clearly labelled copy of the disputed part.
   A dedicated pre-HTTP fence MUST survive restart and every outcome MUST remain separate
-  from the original unknown. A missing copy receipt MUST NOT authorize another copy or success.
+  from the original unknown. The owner permits one
+  copy attempt total, even on proven rejection or non-transmission. A missing copy receipt
+  MUST NOT authorize another copy or success.
   Positive proof of the copy or the original permits only the untouched ordered suffix.
   A never-sent choice requires a current session and Telegram writer. A possibly used or
   expired action MUST NOT be reissued.

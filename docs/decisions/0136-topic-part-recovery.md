@@ -20,8 +20,11 @@ rejections, proven pre-send failures, stale unattempted leases and exact late
 receipts on the normal delivery path. Its durable retry budget, cooldown and
 spool validation already cover network recovery.
 
-Use the delivered Hub warning as the control surface. In eligible external
-queue configurations the sender edits it in place with one owner action.
+Use the delivered Hub warning as the control surface. The external sender includes
+the action in the first warning, then binds it only on a positive warning
+receipt. A lost edit cannot hide this first button. For older warnings or a
+later gap the sender updates the same message. The newest source attempt
+retires older edit work for that message.
 The action is bound to a verified v1 prefix, the latest exact fenced attempt,
 the complete ordered saved answer and the numeric destination. The Controller
 checks the owner, Hub identity, registered project, root, message and snapshot
@@ -36,7 +39,7 @@ the atomic additive migration. The delivery facade supplies HubState's immediate
 transaction to TopicRecovery. It serializes callback acceptance, send fences,
 late-receipt reconciliation and positive outcomes. No network request holds the
 SQLite lock. A unique copy fence consumes the one allowed attempt even if the
-sender dies before HTTP. This deliberately prefers uncertainty to a second
+sender dies before HTTP or Telegram explicitly rejects the copy. This deliberately prefers uncertainty to a second
 copy. Safe failures of never-delivered trailing parts have a separate bounded
 budget. The journal retains the actual sender, part, rendered payload digest,
 original binding, consent and receipt. An unanswered fence means unknown.

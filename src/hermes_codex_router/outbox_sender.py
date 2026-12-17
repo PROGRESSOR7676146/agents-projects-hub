@@ -35,7 +35,7 @@ from .task_activity import TaskActivityState
 from .task_notice_sender import deliver_task_notice
 from .telegram import TELEGRAM_HEALTH_FAILURE_THRESHOLD, TelegramBotApi, TelegramError
 from .topic_panel_sender import TopicPanelSender, panel_agent_names
-from .topic_recovery_sender import deliver_recovery
+from .topic_recovery_sender import deliver_recovery, send_warning
 
 
 class TelegramOutboxSenderError(RuntimeError):
@@ -521,7 +521,13 @@ class TelegramOutboxSender:
 
     def _deliver_task_notice_one(self, *, now: datetime | None = None) -> bool:
         result = deliver_task_notice(
-            self.state.task_notices, self.telegram_bots["hub"], self.sender_id, now=now
+            self.state.task_notices,
+            self.telegram_bots["hub"],
+            self.sender_id,
+            now=now,
+            send_warning=lambda notice: send_warning(
+                self.state, self.config, self.telegram_bots["hub"], notice
+            ),
         )
         if result.worked:
             if result.delivered:

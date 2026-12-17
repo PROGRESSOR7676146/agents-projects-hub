@@ -128,7 +128,7 @@ def prepare_delivery_waits(
         (
             "delivery-repair:",
             recovery,
-            "📭 Ответ сохранён. Telegram не подтвердил доставку части ответа.",
+            "📭 Telegram не подтвердил часть ответа. Если кнопки нет, ответьте /delivery для управления очередью.",
         ),
         ("delivery-wait:", _blocking_result(), waiting),
         (GAP_KEY_PREFIX, _standing_gap(), gap),

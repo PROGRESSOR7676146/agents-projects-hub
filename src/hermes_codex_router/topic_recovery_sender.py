@@ -18,6 +18,7 @@ from .receipt_commit import commit_receipt
 from .reply_choices import CHOICE_PROMPT_HTML, keyboard, parse_choice_part
 from .session_handoff import parse_handoff_part
 from .state import HubState
+from .task_lifecycle import TaskLifecycleNotice
 from .telegram import TelegramError
 from .topic_recovery_state import PREFIX, owners_key
 from .uncertain_decision import parse_prompt_part
@@ -36,24 +37,53 @@ _STATUS = {
 }
 
 
+def _offer(state: HubState, job_id: str, token: str) -> tuple[str, dict[str, Any]]:
+    text = _STATUS["offer"]
+    text += " Очередь ждёт." if state.delivery.recovery.blocked(job_id) else " Работа продолжается."
+    return text, {
+        "inline_keyboard": [
+            [{"text": "Повторить отправку и продолжить", "callback_data": PREFIX + token}]
+        ]
+    }
+
+
+def send_warning(state: HubState, config: HubConfig, hub: Any, notice: TaskLifecycleNotice) -> int:
+    """Attach the action to the initial warning. No edit is needed to use it."""
+    bot = config.hub_bot
+    text, markup = notice.telegram_html, None
+    if config.hub_delivery_hold_recovery_enabled and bot and bot.telegram_user_id and notice.job_id:
+        token = state.delivery.recovery.initial_offer(
+            notice.notice_id,
+            notice.event_key.removeprefix("delivery-repair:"),
+            bot.telegram_user_id,
+            config.owner_user_ids,
+        )
+        if token:
+            text, markup = _offer(state, notice.job_id, token)
+    return hub.send_html(
+        notice.chat_id,
+        notice.thread_id,
+        text,
+        reply_markup=markup,
+        reply_to_message_id=notice.reply_to_message_id,
+    )
+
+
 def _edit(state: HubState, hub: Any, row: sqlite3.Row, now: datetime) -> bool:
     recovery = state.delivery.recovery
     if not recovery.reserve_edit(row, now):
         return False
     text = _STATUS[row["state"]]
-    keys = []
+    markup: dict[str, Any] = {"inline_keyboard": []}
     if row["state"] == "offer":
-        text += " Очередь ждёт." if recovery.blocked(row["job_id"]) else " Работа продолжается."
-        keys = [
-            [{"text": "Повторить отправку и продолжить", "callback_data": PREFIX + row["token"]}]
-        ]
+        text, markup = _offer(state, row["job_id"], row["token"])
     try:
         hub.call(
             "editMessageText",
             chat_id=row["chat_id"],
             message_id=row["message_id"],
             text=text,
-            reply_markup=json.dumps({"inline_keyboard": keys}, ensure_ascii=False),
+            reply_markup=json.dumps(markup, ensure_ascii=False),
         )
     except Exception as error:
         # Replacing text and markup on the same message is idempotent. An
@@ -148,7 +178,9 @@ def deliver_recovery(
         recovery.fail(row, now)
         return True
     if first:
-        body = _LABEL + body
+        # The normal text splitter reserves six characters. A long escaped
+        # filename can exceed the caption budget. The attachment keeps its name.
+        body = "Копия" if path is not None and len(_LABEL + body) > 1024 else _LABEL + body
     payload = DeliveryReceipts.binding_hash(
         dict(text=body, markup=markup, file=part.file_sha256, name=part.file_name)
     )

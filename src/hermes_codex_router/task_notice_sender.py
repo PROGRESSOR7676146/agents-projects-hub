@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Protocol
 
 from .delivery_retry import delivery_retry_delay, retryable_delivery_failure
-from .task_lifecycle import TaskLifecycleState
+from .task_lifecycle import TaskLifecycleNotice, TaskLifecycleState
 from .telegram import TelegramError
 
 
@@ -35,6 +35,7 @@ def deliver_task_notice(
     *,
     now: datetime | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    send_warning: Callable[[TaskLifecycleNotice], int] | None = None,
 ) -> TaskNoticeDeliveryResult:
     def current_time() -> datetime:
         return now if now is not None else clock()
@@ -52,11 +53,17 @@ def deliver_task_notice(
         # No transport call was made; lease recovery remains safely unattempted.
         return TaskNoticeDeliveryResult(True, exc)
     try:
-        message_id = telegram.send_html(
-            notice.chat_id,
-            notice.thread_id,
-            notice.telegram_html,
-            reply_to_message_id=notice.reply_to_message_id,
+        message_id = (
+            send_warning(attempt)
+            if send_warning is not None
+            and attempt.kind == "delivery_wait"
+            and attempt.event_key.startswith("delivery-repair:")
+            else telegram.send_html(
+                notice.chat_id,
+                notice.thread_id,
+                notice.telegram_html,
+                reply_to_message_id=notice.reply_to_message_id,
+            )
         )
     except Exception as exc:
         timestamp = current_time()

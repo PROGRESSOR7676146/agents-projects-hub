@@ -385,3 +385,62 @@ class TopicRecoveryTests(unittest.TestCase):
         self.assertNotIn("Копия", self.bot.send_document.call_args.kwargs["caption"])
         self.assertEqual(self.control.send_html.call_count, 1)
         self.assertFalse(self.edits())
+
+    def test_first_warning_has_action_even_if_all_edits_fail(self):
+        self.bot.send_document.side_effect = TimeoutError()
+        self.sender._deliver_one("codex", now=self.now)
+        self.control.call.side_effect = TimeoutError()
+        for _ in range(7):
+            self.cycle()
+            self.now += timedelta(minutes=3)
+        self.assertEqual(self.control.send_html.call_count, 1)
+        warning = self.control.send_html.call_args
+        self.assertIn("дубл", warning.args[2])
+        self.data = warning.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        self.message = 901
+        self.bot.send_document.side_effect = None
+        self.control.call.side_effect = None
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertIsNotNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_newer_gap_owns_the_warning_after_late_receipt(self):
+        self.park()
+        old = self.data
+        self.late()
+        self.control.send_html.side_effect = TimeoutError()
+        self.assertTrue(self.sender._deliver_one("codex", now=self.now))
+        self.assertEqual(self.original().status, "unknown")
+        self.sender._discover_recovery(self.now)
+        self.cycle()
+        latest = json.loads(self.edits()[-1]["reply_markup"])["inline_keyboard"]
+        self.assertTrue(latest)
+        self.data = latest[0][0]["callback_data"]
+        self.assertNotEqual(old, self.data)
+        self.hub.service.handle_update(_callback_update(self.message, old))
+        self.cycle()
+        self.assertEqual(self.control.send_html.call_count, 2)
+        self.control.send_html.side_effect = None
+        self.control.send_html.return_value = 911
+        self.click()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertEqual(self.control.send_html.call_count, 3)
+        self.assertIsNone(self.control.send_html.call_args.kwargs["reply_markup"])
+        self.assertIsNotNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_owner_copy_never_auto_repeats_even_after_rejection(self):
+        self.park()
+        self.click()
+        self.bot.send_document.side_effect = TelegramError(
+            "pause", failure_class="api_http", status_code=429, retry_after=5
+        )
+        self.cycle()
+        self.now += timedelta(minutes=10)
+        self.sender.close()
+        self.sender = self.start()
+        self.cycle()
+        self.assertEqual(self.bot.send_document.call_count, 2)
+        self.assertIn("Не удалось", self.edits()[-1]["text"])
+        self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
