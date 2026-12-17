@@ -92,6 +92,30 @@ class ReplyChoiceDeliveryTests(unittest.TestCase):
         finally:
             sender.close()
 
+    def test_late_receipt_cannot_revive_choices_after_session_change(self) -> None:
+        html = format_agent_response("Which option?\n[[choices: Yes | No]]", {})
+        job_id = self.fixture.ready_outbox("opencode", 84, telegram_html=html)
+        bot, hub = fixtures.Bot(fail=True), MarkupBot()
+        sender = self.fixture.sender(opencode=bot, antigravity=fixtures.Bot(), hub=hub)
+        self.addCleanup(sender.close)
+        state = sender.state
+        job = state.get_provider_job(job_id)
+        state.set_topic_delivery_policy(job.topic_id, enabled=True)
+        self.assertTrue(sender._deliver_one("opencode"))
+        outbox = state.get_telegram_outbox_for_job(job_id)
+        self.assertEqual(outbox.status, "unknown")
+        attempt = state._connection.execute(
+            "SELECT attempt_id FROM telegram_send_attempts"
+        ).fetchone()[0]
+        state.new_active_session(job.topic_id, expected_session_id=job.session_id)
+        state.delivery.mark_outbox_delivered(
+            outbox.outbox_id, attempt, part_index=1, telegram_message_id=777
+        )
+        self.assertTrue(sender._deliver_one("opencode"))
+        self.assertEqual(hub.markups, [None])
+        self.assertIn("прошлой сессии", hub.sent[0][2])
+        self.assertEqual(len(bot.sent), 1)
+
     def test_answer_without_choices_is_one_unchanged_part(self) -> None:
         html = format_agent_response("Plain answer", {"Agent": "Example"})
         self.fixture.ready_outbox("opencode", 82, telegram_html=html)

@@ -207,7 +207,8 @@ def try_handle_telegram_delivery_hold_callback(
 ) -> bool | None:
     """Apply a bound owner callback without the generic callback receipt gate."""
     is_copy = callback.data.startswith(COPY_CALLBACK_PREFIX)
-    if not is_copy and not callback.data.startswith(CALLBACK_PREFIX):
+    repair = callback.data.startswith("repair:")
+    if not repair and not is_copy and not callback.data.startswith(CALLBACK_PREFIX):
         return None
     if not artifact_capabilities.REMOTE_DELIVERY_HOLD_RECOVERY:
         service.telegram.answer_callback(callback.callback_id, UNAVAILABLE)
@@ -224,6 +225,12 @@ def try_handle_telegram_delivery_hold_callback(
     ):
         service.telegram.answer_callback(
             callback.callback_id, "This recovery preview is unavailable"
+        )
+        return True
+    if repair:
+        service.telegram.answer_callback(
+            callback.callback_id,
+            "Досылка временно недоступна. Для управления очередью ответьте /delivery на предупреждение.",
         )
         return True
     token = callback.data.removeprefix(COPY_CALLBACK_PREFIX if is_copy else CALLBACK_PREFIX)

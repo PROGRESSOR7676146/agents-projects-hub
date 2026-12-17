@@ -94,6 +94,7 @@ class Schema64RollbackTests(unittest.TestCase):
             before = snapshot(db)
         result = migrations.migrate_database(old)
         self.assertEqual((result.previous_version, result.current_version), (63, 64))
+        assert result.backup_path is not None
         with closing(sqlite3.connect(result.backup_path)) as backup:
             self.assertEqual(snapshot(backup), before)
         with closing(sqlite3.connect(old)) as db:

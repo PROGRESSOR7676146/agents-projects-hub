@@ -237,6 +237,19 @@ class TelegramDeliveryHoldUXTests(unittest.TestCase):
         )
         return markup["inline_keyboard"][1][0]["callback_data"]
 
+    def test_rollback_explains_an_inert_repair_button_without_send_or_consent(self) -> None:
+        self._enqueue_tail()
+        before = self._protected_evidence()
+        with (
+            patch.object(self.hub.telegram, "answer_callback") as answer,
+            patch.object(self.hub.telegram, "send_html") as send,
+        ):
+            self.hub.service.handle_update(_callback_update(1, "repair:example"))
+        self.assertIn("/delivery", answer.call_args.args[1])
+        send.assert_not_called()
+        self.assertEqual(self._protected_evidence(), before)
+        self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+
     def test_private_copy_preserves_evidence_and_fifo(self) -> None:
         self._enqueue_tail()
         callback = self._copy_callback()
