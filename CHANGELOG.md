@@ -5,6 +5,21 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.61] - 2026-12-18
+
+- Recover missing parts of a saved answer in its original Telegram topic.
+  Safe failures retry within limits. An uncertain send requires the owner's
+  single explicit request for a marked copy. Keep original receipts and
+  resume the queue only for the matching recovery (ADR 0136).
+- The first upgrade from schema 63 requires attendance, the schema-64 archive
+  reader and the 0.11.60 rollback artifact. Never reopen schema 64 with 0.11.59.
+
+## [0.11.60] - 2026-12-18
+
+- Rollback for 0.11.61 on schema 64. Keeps existing recovery evidence and
+  completed queue releases. Late receipts cannot replay a fenced suffix.
+  No new topic recovery sends, loss declarations or receipt-bound file cleanup.
+
 ## [0.11.59] - 2026-12-17
 
 - An opt-in Hub control lets the owner request one prepared update without a
