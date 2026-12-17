@@ -110,14 +110,14 @@ class TopicRecoveryTests(unittest.TestCase):
         self.assertEqual(self.original().status, "unknown")
         self.cycle()
         self.assertEqual(self.bot.send_document.call_count, 1)
-        edit = self.edits()[-1]
-        self.assertIn("дубл", edit["text"].lower())
-        buttons = json.loads(edit["reply_markup"])["inline_keyboard"]
+        warning = self.control.send_html.call_args
+        self.assertIn("дубл", warning.args[2])
+        buttons = warning.kwargs["reply_markup"]["inline_keyboard"]
         self.assertEqual(
             [b["text"] for row in buttons for b in row], ["Повторить отправку и продолжить"]
         )
         self.data = buttons[0][0]["callback_data"]
-        self.message = edit["message_id"]
+        self.message = 901
         self.attempt = self.db.execute(
             "SELECT attempt_id FROM telegram_send_attempts WHERE part_index=2"
         ).fetchone()[0]
@@ -342,8 +342,9 @@ class TopicRecoveryTests(unittest.TestCase):
         self.assertIsNotNone(self.state.lease_provider_job("codex", "worker"))
 
     def test_lost_warning_edit_retries_only_same_message(self):
+        self.park()
+        self.click()
         self.bot.send_document.side_effect = TimeoutError()
-        self.sender._deliver_one("codex", now=self.now)
         self.control.call.side_effect = TimeoutError()
         self.cycle(7)
         self.assertEqual(len(self.edits()), 1)
@@ -354,7 +355,7 @@ class TopicRecoveryTests(unittest.TestCase):
         self.cycle()
         self.assertEqual(len(self.edits()), 2)
         self.assertEqual(self.edits()[0], self.edits()[1])
-        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertEqual(self.bot.send_document.call_count, 2)
         self.assertEqual(self.control.send_html.call_count, 1)
 
     def test_no_warning_or_copy_for_verified_preconnect_failure(self):
@@ -444,3 +445,31 @@ class TopicRecoveryTests(unittest.TestCase):
         self.assertEqual(self.bot.send_document.call_count, 2)
         self.assertIn("Не удалось", self.edits()[-1]["text"])
         self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
+
+    def test_late_receipt_during_warning_send_retires_inline_button_after_restart(self):
+        self.bot.send_document.side_effect = TimeoutError()
+        self.sender._deliver_one("codex", now=self.now)
+        self.attempt = self.db.execute(
+            "SELECT attempt_id FROM telegram_send_attempts WHERE part_index=2"
+        ).fetchone()[0]
+
+        def on_wire(*args, **kwargs):
+            if kwargs.get("reply_to_message_id") is not None:
+                self.data = kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                self.message = 901
+                self.click()
+                self.late()
+                return 901
+            return 902
+
+        self.control.send_html.side_effect = on_wire
+        self.cycle(1)
+        self.sender.close()
+        self.sender = self.start()
+        self.cycle()
+        self.assertEqual(self.original().status, "delivered")
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertEqual(json.loads(self.edits()[-1]["reply_markup"])["inline_keyboard"], [])
+        self.assertIsNone(
+            self.db.execute("SELECT actor FROM telegram_topic_recoveries").fetchone()[0]
+        )

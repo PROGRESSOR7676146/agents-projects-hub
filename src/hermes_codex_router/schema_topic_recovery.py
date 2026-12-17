@@ -11,7 +11,7 @@ CREATE TABLE telegram_topic_recoveries (
     agent TEXT NOT NULL, chat_id INTEGER NOT NULL CHECK(chat_id<0),
     thread_id INTEGER NOT NULL CHECK(thread_id>0),
     notice_id TEXT NOT NULL REFERENCES task_lifecycle_notices(notice_id),
-    message_id INTEGER NOT NULL CHECK(message_id>0),
+    message_id INTEGER CHECK(message_id>0),
     bot INTEGER NOT NULL CHECK(bot>0), owners TEXT NOT NULL,
     token TEXT UNIQUE NOT NULL, expires TEXT NOT NULL,
     snapshot TEXT NOT NULL CHECK(length(snapshot)=64),
@@ -45,8 +45,14 @@ CREATE TABLE telegram_recovery_outcomes (
 );
 CREATE TRIGGER telegram_recovery_identity BEFORE UPDATE OF
     source,outbox_id,job_id,result_id,project_id,scope,topic_id,session_id,generation,agent,
-    chat_id,thread_id,notice_id,message_id,bot,owners,snapshot,first_part,last_part
+    chat_id,thread_id,notice_id,bot,owners,snapshot,first_part,last_part
 ON telegram_topic_recoveries BEGIN SELECT RAISE(ABORT,'immutable recovery binding'); END;
+CREATE TRIGGER telegram_recovery_bind BEFORE UPDATE OF message_id ON telegram_topic_recoveries
+WHEN OLD.message_id IS NOT NULL OR NOT EXISTS (
+    SELECT 1 FROM task_lifecycle_notices n WHERE n.notice_id=OLD.notice_id
+    AND n.status='delivered' AND n.kind='delivery_wait' AND n.job_id=OLD.job_id
+    AND n.chat_id=OLD.chat_id AND n.thread_id=OLD.thread_id AND n.telegram_message_id=NEW.message_id)
+BEGIN SELECT RAISE(ABORT,'invalid recovery warning receipt'); END;
 CREATE TRIGGER telegram_recovery_consent BEFORE UPDATE OF actor,authorized_at
 ON telegram_topic_recoveries WHEN OLD.actor IS NOT NULL
 BEGIN SELECT RAISE(ABORT,'immutable recovery decision'); END;

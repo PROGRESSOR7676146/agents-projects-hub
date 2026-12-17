@@ -57,6 +57,7 @@ def send_warning(state: HubState, config: HubConfig, hub: Any, notice: TaskLifec
             notice.event_key.removeprefix("delivery-repair:"),
             bot.telegram_user_id,
             config.owner_user_ids,
+            datetime.fromisoformat(notice.updated_at),
         )
         if token:
             text, markup = _offer(state, notice.job_id, token)

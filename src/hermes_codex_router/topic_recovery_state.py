@@ -26,14 +26,6 @@ def owners_key(owners: tuple[int, ...]) -> str:
     return json.dumps(sorted(owners))
 
 
-def _offer_token(notice: str, bot: int, owners: tuple[int, ...], digest: str) -> str:
-    # The digest includes the random source fence. The same opaque button can
-    # be rendered before HTTP and bound only after the exact warning receipt.
-    return DeliveryReceipts.binding_hash(
-        dict(notice=notice, bot=bot, owners=owners_key(owners), snapshot=digest)
-    )[:40]
-
-
 def current_choice(db: sqlite3.Connection, job_id: str, binding: str) -> bool:
     active = db.execute(
         """SELECT s.session_id FROM provider_jobs j JOIN agent_sessions s USING(session_id)
@@ -104,7 +96,7 @@ class TopicRecovery:
         return binding, self.holds._digest(target), first, len(parts), late
 
     def initial_offer(
-        self, notice: str, outbox: str, bot: int, owners: tuple[int, ...]
+        self, notice: str, outbox: str, bot: int, owners: tuple[int, ...], now: datetime
     ) -> str | None:
         with self.transaction():
             latest = self.db.execute(
@@ -115,9 +107,36 @@ class TopicRecovery:
             snap = self._snapshot(outbox, latest[0]) if latest else None
             if snap is None or snap[4]:
                 return None
-            return _offer_token(notice, bot, owners, snap[1])
+            # Record a provisional token before the warning goes on the wire.
+            # Its NULL message cannot authorize anything, even if HTTP times out.
+            self._register(snap, latest[0], outbox, notice, None, bot, owners, now)
+            row = self._read(latest[0])
+            if (
+                row["notice_id"] == notice
+                and row["bot"] == bot
+                and row["owners"] == owners_key(owners)
+                and row["snapshot"] == snap[1]
+                and row["state"] == "offer"
+                and row["message_id"] is None
+            ):
+                return row["token"]
+            return None
 
     def discover(self, bot: int, owners: tuple[int, ...], now: datetime) -> None:
+        # Bind even if a late final receipt settled while the warning was
+        # in flight. The UI still needs to retire that exact keyboard.
+        confirm = """SELECT tr.source,n.telegram_message_id FROM telegram_topic_recoveries tr
+            JOIN task_lifecycle_notices n USING(notice_id)
+            WHERE tr.message_id IS NULL AND n.status='delivered' AND n.telegram_message_id>0
+              AND n.job_id=tr.job_id AND n.chat_id=tr.chat_id AND n.thread_id=tr.thread_id
+            LIMIT 32"""
+        if self.db.execute(confirm).fetchone():
+            with self.transaction():
+                for source, message in self.db.execute(confirm).fetchall():
+                    self.db.execute(
+                        "UPDATE telegram_topic_recoveries SET message_id=? WHERE source=?",
+                        (message, source),
+                    )
         rows = self.db.execute(
             f"""SELECT a.sequence,a.attempt_id,o.outbox_id,n.notice_id,n.telegram_message_id
             FROM telegram_outbox o JOIN task_lifecycle_notices n ON n.job_id=o.job_id
@@ -137,51 +156,65 @@ class TopicRecovery:
                 snap = self._snapshot(outbox, source)
                 if snap is None:
                     continue
-                b, digest, first, last, late = snap
-                inserted = self.db.execute(
-                    """INSERT OR IGNORE INTO telegram_topic_recoveries
-                    (source,outbox_id,job_id,result_id,project_id,scope,topic_id,session_id,
-                     generation,agent,chat_id,thread_id,notice_id,message_id,bot,owners,
-                     token,expires,snapshot,first_part,last_part,next_part,due,state,edit_due)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        source,
-                        outbox,
-                        b["job_id"],
-                        b["result_id"],
-                        b["project_id"],
-                        b["execution_scope"],
-                        b["topic_id"],
-                        b["session_id"],
-                        b["session_generation"],
-                        b["sender_agent_id"],
-                        b["chat_id"],
-                        b["thread_id"],
-                        notice,
-                        message,
-                        bot,
-                        owners_key(owners),
-                        _offer_token(notice, bot, owners, digest),
-                        (now + timedelta(days=7)).isoformat(),
-                        digest,
-                        first,
-                        last,
-                        first,
-                        now.isoformat(),
-                        "ready" if late else "offer",
-                        now.isoformat(),
-                    ),
-                )
+                self._register(snap, source, outbox, notice, message, bot, owners, now)
 
-                if inserted.rowcount:
-                    # A late original receipt can move the normal outbox to a
-                    # new gap. Only the newest gap may edit the shared warning.
-                    self.db.execute(
-                        """UPDATE telegram_topic_recoveries
-                        SET dirty=0,state='obsolete'
-                        WHERE notice_id=? AND source!=? AND state!='complete'""",
-                        (notice, source),
-                    )
+    def _register(
+        self,
+        snap: tuple[dict[str, Any], str, int, int, bool],
+        source: str,
+        outbox: str,
+        notice: str,
+        message: int | None,
+        bot: int,
+        owners: tuple[int, ...],
+        now: datetime,
+    ) -> None:
+        b, digest, first, last, late = snap
+        inserted = self.db.execute(
+            """INSERT OR IGNORE INTO telegram_topic_recoveries
+            (source,outbox_id,job_id,result_id,project_id,scope,topic_id,session_id,
+             generation,agent,chat_id,thread_id,notice_id,message_id,bot,owners,
+             token,expires,snapshot,first_part,last_part,next_part,due,state,edit_due,dirty)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                source,
+                outbox,
+                b["job_id"],
+                b["result_id"],
+                b["project_id"],
+                b["execution_scope"],
+                b["topic_id"],
+                b["session_id"],
+                b["session_generation"],
+                b["sender_agent_id"],
+                b["chat_id"],
+                b["thread_id"],
+                notice,
+                message,
+                bot,
+                owners_key(owners),
+                secrets.token_urlsafe(18),
+                (now + timedelta(days=7)).isoformat(),
+                digest,
+                first,
+                last,
+                first,
+                now.isoformat(),
+                "ready" if late else "offer",
+                now.isoformat(),
+                int(message is not None),
+            ),
+        )
+
+        if inserted.rowcount:
+            # A late original receipt can move the normal outbox to a
+            # new gap. Only the newest gap may edit the shared warning.
+            self.db.execute(
+                """UPDATE telegram_topic_recoveries
+                SET dirty=0,state='obsolete'
+                WHERE notice_id=? AND source!=? AND state!='complete'""",
+                (notice, source),
+            )
 
     def _valid(self, row: sqlite3.Row) -> bool:
         notice = self.db.execute(
@@ -263,13 +296,13 @@ class TopicRecovery:
         candidate = self.db.execute(
             """SELECT tr.rowid AS position, tr.* FROM telegram_topic_recoveries tr
             JOIN telegram_outbox o USING(outbox_id)
-            WHERE (tr.state='ready' AND tr.due<=?)
+            WHERE tr.message_id IS NOT NULL AND ((tr.state='ready' AND tr.due<=?)
                OR (tr.dirty=1 AND tr.edit_due<=? AND tr.edits<5)
                OR (tr.state='offer' AND (tr.expires<=? OR o.status!='unknown'
                     OR o.send_started_at IS NOT (SELECT started_at FROM telegram_send_attempts WHERE attempt_id=tr.source)))
                OR (tr.state IN ('offer','unknown','failed') AND tr.next_part=tr.first_part
                     AND EXISTS(SELECT 1 FROM telegram_send_receipts WHERE attempt_id=tr.source))
-               OR (tr.state='original' AND o.status IN ('delivered','failed','unknown'))
+               OR (tr.state='original' AND o.status IN ('delivered','failed','unknown')))
             ORDER BY (tr.rowid<=?),tr.rowid LIMIT 1""",
             (now.isoformat(),) * 3 + (self._action_cursor,),
         ).fetchone()
