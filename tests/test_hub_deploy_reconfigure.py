@@ -140,6 +140,62 @@ class ReconfigureTests(WindowFixture):
         self.assertEqual(self.hub.read_bytes(), self.original)
         self.assertEqual(list((self.ops / self.require_window()["id"]).glob("*amendment*")), [])
 
+    def test_install_route_needs_explicit_runtime_support_and_can_be_removed(self):
+        window = self.accept()
+        before = self.hub.read_bytes()
+        stops = self.stops()
+        route = dict(
+            owner_user_id=42,
+            project_id="alpha",
+            telegram_chat_id=-1001234567890,
+            telegram_thread_id=7,
+        )
+        candidate = self.write_candidate(attended_install=route)
+
+        def validating(answer):
+            def run(argv, **kwargs):
+                if "validate-hub" in argv:
+                    return SimpleNamespace(stdout=json.dumps({"ok": True, **answer}))
+                return self.window_runner(argv, **kwargs)
+
+            return run
+
+        for response in (
+            {},
+            {"attended_install_configured": False},
+            {"attended_install_configured": 1},
+        ):
+            with (
+                self.subTest(response=response),
+                self.assertRaisesRegex(hub_deploy.Refused, "attended_install"),
+            ):
+                self.reconfigure(candidate, runner=validating(response))
+        self.assertEqual(self.stops(), stops)
+        self.assertEqual(self.hub.read_bytes(), before)
+        self.assertFalse(self.amendment(window).exists())
+        on = validating({"attended_install_configured": True})
+        off = validating({"attended_install_configured": False})
+        result = self.reconfigure(candidate, runner=on)
+        self.assertEqual(result["outcome"], "ACCEPTED")
+        self.assertEqual(result["changed_keys"], ["attended_install"])
+        self.assertEqual(result["config_sha256"], digest(candidate.read_bytes()))
+        self.assertEqual(result["manifest_sha256"], digest(Path(result["manifest"]).read_bytes()))
+        candidate.write_bytes(before)
+        with self.assertRaisesRegex(hub_deploy.Refused, "attended_install"):
+            self.reconfigure(candidate, runner=on)
+        self.assertEqual(self.reconfigure(candidate, runner=off)["outcome"], "ACCEPTED")
+        self.assertEqual(self.hub.read_bytes(), before)
+        self.reconfigure(self.write_candidate(attended_install=route), runner=on)
+        self.assertEqual(self.rollback(window, drop_amendments=True)["outcome"], "ROLLED_BACK")
+        self.assertEqual(self.hub.read_bytes(), self.original)
+
+    def test_install_route_does_not_make_owner_or_binding_reconfigurable(self):
+        for key in ("owner_user_ids", "projects", "hub_bot"):
+            with self.subTest(key=key), self.assertRaisesRegex(hub_deploy.Refused, key):
+                hub_deploy.config_changes(
+                    b"{}", json.dumps({"attended_install": {}, key: []}).encode()
+                )
+
     def test_controller_and_sender_settings_are_reconfigurable(self):
         # Workers read these from the database projection, never their own copy.
         self.assertLessEqual({"agent_mail", "session_handoff"}, hub_deploy.RECONFIGURABLE_KEYS)

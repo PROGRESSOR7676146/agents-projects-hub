@@ -5,9 +5,14 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.59] - 2026-12-17
+
 - An opt-in Hub control lets the owner request one prepared update without a
   second confirmation or a provider turn. Requires an independently supervised
-  installation adapter; no listener is installed or enabled by default.
+  installation adapter. The command stays off by default.
+- First install with attendance on schema 63, then configure the owner topic
+  through `hub_deploy reconfigure`. The deployer checks runtime support before
+  changing the route or carrying it forward. Use matching deployment tools.
 
 ## [0.11.58] - 2026-12-16
 

@@ -214,7 +214,7 @@ Write the complete new config to a private file (owned by the invoking user,
 mode `0600`, absolute path) and pass it with `--config`. The tool compares
 top-level keys with exact JSON values and refuses an unchanged config,
 duplicate keys, non-JSON numbers and any changed key outside
-`RECONFIGURABLE_KEYS`: `agent_mail`, `message_batch_max_ms`,
+`RECONFIGURABLE_KEYS`: `agent_mail`, `attended_install`, `message_batch_max_ms`,
 `message_batch_quiet_ms`, `session_handoff`, `task_no_progress_seconds`,
 `tlive_enabled` and `topic_panel`. Workers read agent mail routes and the
 handoff setting from the database, where the sender projects them at start
@@ -263,6 +263,22 @@ manifest path and digest; report them for an external backup consumer to
 re-pin. `status` lists the amendments and the manifest that binds the
 installed config; when the installed bytes differ from the recorded ones, it
 reports `config_drift` instead of a manifest.
+
+For the [one-command installer](HUB_RESTART.ru.md#одна-команда-владельца-adr-0135),
+first install v0.11.59 or a compatible successor through the existing attended
+procedure with the key absent. Use its matching deployment tools. After a
+separate owner decision, supply a private `--config` candidate with the exact
+`attended_install` route. Remove the entire key to disable it. The Controller
+alone uses this route. The owner list, project bindings and Hub bot stay fixed.
+Keep the independent listener stopped during amendments. Recheck the archive
+consumer, Controller identity and route before qualifying another plan.
+
+The installed `validate-hub` must report `attended_install_configured` as
+true for a configured route or false for its removal. Older versions can
+ignore unfamiliar keys. A release switch with the route present checks both
+the current and prospective readers, including a dedicated rollback reader.
+A return across the first installation drops the opt-in with the other
+amendments. Do not reapply it on an unsupported version.
 
 A config already edited outside the tool is recorded with `--adopt`: the live
 bytes become the amendment, checked against the same key list, and the

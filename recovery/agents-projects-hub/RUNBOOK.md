@@ -1,6 +1,6 @@
 # Agents Projects Hub recovery capsule
 
-Maintained for Hub `0.11.58`, state schema `64`. This capsule is a bounded local
+Maintained for Hub `0.11.59`, state schema `64`. This capsule is a bounded local
 recovery guide, not authority to weaken policy, retry ambiguous work, expose
 private state, or perform a rollout.
 
@@ -80,6 +80,13 @@ After repair, rerun `release-info`, `status`, and `doctor`. Do not call the
 deployment recovered until all required components report one identical clean
 revision and the required checks pass. Live Telegram/provider acceptance is a
 separate evidence level.
+
+An owner installation request can outlive its Controller connection. Inspect
+the independent installer, its request and plan fences, the window and the
+observer before any intervention. Never submit a replacement for an uncertain
+request. Keep the listener stopped during recovery. A return across the first
+supporting release drops the local route amendment. Verify the restored
+configuration, manifest and archive consumer before another window.
 
 ## Immutable rollback and deeper recovery
 

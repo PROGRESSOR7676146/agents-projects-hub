@@ -521,6 +521,7 @@ def _validate_hub_command(args: argparse.Namespace) -> int:
     _print(
         {
             "ok": True,
+            "attended_install_configured": config.attended_install is not None,
             "projects": [project.project_id for project in config.projects],
             "agents": [agent.agent_id for agent in config.agents],
         }
