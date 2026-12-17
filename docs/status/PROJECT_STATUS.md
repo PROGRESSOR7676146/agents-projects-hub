@@ -1,7 +1,12 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.59
+Release: v0.11.60
+
+Rollback-only build for 0.11.61. The schema-64 recovery journal is retained
+without any new recovery sends. A completed recovery still releases its own
+wait. A recorded recovery attempt prevents late original receipts from
+scheduling a duplicate suffix. Unfinished recovery needs the install target.
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries
 are historical. The PR/tag own combined source gates; live acceptance is separate.

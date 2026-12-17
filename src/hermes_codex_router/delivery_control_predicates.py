@@ -3,7 +3,7 @@
 SQL aliases are trusted internal constants, never user input.
 """
 
-from .delivery_policy_predicates import standing_final_release
+from .delivery_policy_predicates import recovered_final, standing_final_release
 
 
 def _historical_binding(target: str, kind: str) -> str:
@@ -71,7 +71,7 @@ def _historical_binding(target: str, kind: str) -> str:
 
 def final_control_reconciled(outbox: str) -> str:
     """Exact per-row consent, or the owner's standing topic policy for an unknown final."""
-    return f"({_parked(outbox, 'final_outbox')} OR {standing_final_release(outbox)})"
+    return f"({_parked(outbox, 'final_outbox')} OR {standing_final_release(outbox)} OR {recovered_final(outbox)})"
 
 
 def progress_control_reconciled(progress: str) -> str:

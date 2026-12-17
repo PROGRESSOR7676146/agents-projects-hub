@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from .delivery_hold_predicates import job_blocks_topic_fifo
-from .delivery_policy_predicates import standing_final_release
+from .delivery_policy_predicates import recovered_final, standing_final_release
 
 if TYPE_CHECKING:
     from .task_lifecycle import TaskLifecycleState
@@ -51,6 +51,11 @@ DELIVERY_WAIT_EXPLANATION = delivery_wait_explanation(hub_owner_recovery_enabled
 
 def _saved_unknown_result() -> str:
     return (
+        # A delivered recovery warning remains the /delivery anchor on rollback.
+        # Never announce an already completed recovery as a new delivery gap.
+        f"NOT {recovered_final('o')} AND NOT EXISTS ("
+        "SELECT 1 FROM task_lifecycle_notices w WHERE w.event_key='delivery-repair:' || o.outbox_id "
+        "AND w.job_id=o.job_id AND w.status='delivered') AND "
         "o.status='unknown' AND j.status='result_ready' "
         "AND o.sender_agent_id=j.agent_id AND o.chat_id=j.chat_id "
         "AND t.chat_id=o.chat_id AND t.thread_id=o.thread_id "

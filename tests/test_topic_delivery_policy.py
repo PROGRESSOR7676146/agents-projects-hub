@@ -198,7 +198,7 @@ class TopicDeliveryPolicyTests(unittest.TestCase):
                 released = self.db.execute(
                     f"""SELECT {outbox_delivery_hold_released("o")} FROM
                         (SELECT outbox_id,job_id,sender_agent_id,chat_id,thread_id,status,
-                                ? AS purpose,lease_owner,lease_token,lease_expires_at
+                                ? AS purpose,lease_owner,lease_token,lease_expires_at,send_started_at
                          FROM telegram_outbox WHERE outbox_id=?) o""",
                     (purpose, self.outbox.outbox_id),
                 ).fetchone()[0]

@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.60] - 2026-12-18
+
+- Rollback for 0.11.61 on schema 64. Keeps existing recovery evidence and
+  completed queue releases. Late receipts cannot replay a fenced suffix.
+  No new topic recovery sends, loss declarations or receipt-bound file cleanup.
+
 ## [0.11.59] - 2026-12-17
 
 - An opt-in Hub control lets the owner request one prepared update without a
