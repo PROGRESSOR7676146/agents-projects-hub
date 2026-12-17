@@ -168,7 +168,7 @@ class TelegramDeliveryHoldState:
                       n.send_started_at,o.outbox_id
                  FROM task_lifecycle_notices n
                  JOIN telegram_outbox o ON n.event_key IN
-                       ('delivery-wait:' || o.outbox_id, 'delivery-gap:' || o.outbox_id)
+                       ('delivery-wait:' || o.outbox_id, 'delivery-gap:' || o.outbox_id, 'delivery-repair:' || o.outbox_id)
                  JOIN provider_jobs j ON j.job_id=o.job_id
                  JOIN topics t ON t.topic_id=j.topic_id
                  WHERE n.kind='delivery_wait' AND n.status='delivered'

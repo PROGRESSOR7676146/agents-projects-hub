@@ -252,6 +252,15 @@ class DeliveryReceipts:
         kind, target, part = a["target_kind"], a["target_id"], a["part_index"]
         if self._binding(kind, target, part) != a["binding_hash"]:
             return False
+        # A separate transmission owns the suffix once fenced. Keep even a late
+        # original receipt in its immutable ledger, never schedule the suffix twice.
+        if (
+            kind == "final"
+            and self.db.execute(
+                "SELECT 1 FROM telegram_recovery_attempts WHERE source=?", (token,)
+            ).fetchone()
+        ):
+            return False
         # Historical consent and newer attempts retain their own snapshots/ownership.
         if self.db.execute(
             """SELECT 1 FROM telegram_send_attempts WHERE target_kind=? AND target_id=?

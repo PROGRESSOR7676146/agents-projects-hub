@@ -120,6 +120,17 @@ class DeliveryStateFacade:
         self._state_error = state_error
         self._receipts = DeliveryReceipts(connection, state_error)
 
+    def choice_is_current(self, job_id: str, binding: str) -> bool:
+        # A late original receipt may schedule an untouched keyboard even
+        # while recovery sends are disabled. Recheck session and writer.
+        active = self._connection.execute(
+            """SELECT s.session_id FROM provider_jobs j JOIN agent_sessions s USING(session_id)
+               WHERE j.job_id=? AND s.status='active' AND s.writer_mode='telegram' AND s.topic_id=j.topic_id
+               AND s.generation=j.session_generation AND j.agent_id=s.agent_id""",
+            (job_id,),
+        ).fetchone()
+        return active is not None and session_binding(active[0]) == binding
+
     def prepare_delivery_wait_notices(
         self,
         notices: TaskLifecycleState,
