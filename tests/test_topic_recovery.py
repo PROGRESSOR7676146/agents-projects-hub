@@ -126,6 +126,9 @@ class TopicRecoveryTests(unittest.TestCase):
         self.hub.service.handle_update(
             _callback_update(kwargs.pop("message_id", self.message), self.data, **kwargs)
         )
+        # The Controller records acceptance using wall time. The next sender
+        # cycle cannot predate it, even when setup was slow or time was advanced.
+        self.now = max(self.now, datetime.now(timezone.utc))
 
     def test_click_restart_and_queue(self):
         self.park()
