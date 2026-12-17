@@ -139,11 +139,12 @@ def deliver_final_part(
                 file_name=part.file_name,
             )
         elif (choice := parse_choice_part(part.telegram_html)) is not None and choice[1]:
+            live = delivery.choice_is_current(outbox.job_id, choice[1])
             message_id = (choice_telegram or telegram).send_html(
                 outbox.chat_id,
                 outbox.thread_id,
-                CHOICE_PROMPT_HTML,
-                reply_markup=keyboard(*choice),
+                CHOICE_PROMPT_HTML if live else "Варианты относятся к прошлой сессии.",
+                reply_markup=keyboard(*choice) if live else None,
             )
         elif (handoff := parse_handoff_part(part.telegram_html)) is not None and handoff[1]:
             # Never turn a legacy button into two-turn authority. If a participant

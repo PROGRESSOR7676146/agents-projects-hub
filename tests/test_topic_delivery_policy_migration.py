@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from hermes_codex_router import migrations
+from hermes_codex_router import migrations, state_connection
 from hermes_codex_router.state import HubState
 from tests import test_delivery_control_preview as fixtures
 from tests.schema_fixtures import project_historical_database
@@ -48,6 +48,7 @@ class TopicDeliveryPolicyMigrationTests(unittest.TestCase):
         self.path = source.with_name("example-historical.db")
         project_historical_database(source, self.path, 62)
         self.enterContext(patch.object(migrations, "LATEST_SCHEMA_VERSION", 63))
+        self.enterContext(patch.object(state_connection, "LATEST_SCHEMA_VERSION", 63))
 
     def test_upgrade_preserves_rows_and_leaves_a_schema62_rollback_backup(self) -> None:
         with closing(sqlite3.connect(self.path)) as old:

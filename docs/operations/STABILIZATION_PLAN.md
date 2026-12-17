@@ -56,6 +56,12 @@ triggers below. Historical evidence is not current deployment acceptance.
 
 ## Revised delivery scope
 
+[Topic part recovery](../decisions/0136-topic-part-recovery.md) is a separate
+schema-64 source change. Hub maintainers must qualify rollback and archive
+compatibility before a separately authorized live test of same-topic recovery,
+late receipts, one-click duplicate protection and queue continuation. Close
+only after the installed sender and Controller pass that check.
+
 Current checkpoint, 2026-10-27: minimal developer goal closed; Bash consent/card
 settlement published at `16694c3`, live acceptance pending. Active goal:
 [developer tools/consultations](CLAUDE_DEVELOPER_TOOLS.md). The

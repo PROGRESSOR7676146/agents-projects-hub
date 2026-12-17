@@ -11,12 +11,14 @@ import html
 import os
 import sqlite3
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
 from . import artifact_capabilities
 from .delivery_retry import proven_delivery_rejection
 from .hub_config import AgentDefinition, HubConfig
+from .project_resolution import ProjectResolutionError, resolve_project_context
 from .routing import parse_command
 from .state import HubState, StateError
 from .telegram import TelegramBotApi, TelegramError, TopicCallback, TopicMessage
@@ -26,6 +28,7 @@ from .telegram_delivery_hold_state import (
     COPY_CALLBACK_PREFIX,
     preview_text,
 )
+from .topic_recovery_state import PREFIX
 
 UNAVAILABLE = (
     "Remote delivery recovery is unavailable in this build. Use the local delivery-hold command."
@@ -207,7 +210,8 @@ def try_handle_telegram_delivery_hold_callback(
 ) -> bool | None:
     """Apply a bound owner callback without the generic callback receipt gate."""
     is_copy = callback.data.startswith(COPY_CALLBACK_PREFIX)
-    if not is_copy and not callback.data.startswith(CALLBACK_PREFIX):
+    repair = callback.data.startswith(PREFIX)
+    if not repair and not is_copy and not callback.data.startswith(CALLBACK_PREFIX):
         return None
     if not artifact_capabilities.REMOTE_DELIVERY_HOLD_RECOVERY:
         service.telegram.answer_callback(callback.callback_id, UNAVAILABLE)
@@ -224,6 +228,32 @@ def try_handle_telegram_delivery_hold_callback(
     ):
         service.telegram.answer_callback(
             callback.callback_id, "This recovery preview is unavailable"
+        )
+        return True
+    if repair:
+        accepted = False
+        if callback.chat_id < 0:
+            try:
+                project = resolve_project_context(
+                    service.config, service.state, chat_id=callback.chat_id
+                ).project
+                accepted = service.state.delivery.recovery.accept(
+                    callback.data.removeprefix(PREFIX),
+                    actor=callback.sender_id,
+                    owners=service.config.owner_user_ids,
+                    bot=hub_bot.telegram_user_id,
+                    chat=callback.chat_id,
+                    thread=callback.thread_id,
+                    message=callback.message_id,
+                    project=project.project_id,
+                    scope="root:" + str(project.root),
+                    now=datetime.now(timezone.utc),
+                )
+            except (ProjectResolutionError, StateError, sqlite3.Error):
+                pass
+        service.telegram.answer_callback(
+            callback.callback_id,
+            "Восстановление принято" if accepted else "Кнопка уже не действует",
         )
         return True
     token = callback.data.removeprefix(COPY_CALLBACK_PREFIX if is_copy else CALLBACK_PREFIX)

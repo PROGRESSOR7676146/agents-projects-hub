@@ -59,6 +59,16 @@ def _saved_unknown_result() -> str:
     )
 
 
+def _recoverable(*, dispatch: bool = False) -> str:
+    statuses = "'delivered','unknown'" if dispatch else "'delivered','leased','unknown'"
+    return f"""{_saved_unknown_result()} AND o.purpose='provider_result' AND o.chat_id<0
+        AND EXISTS (SELECT 1 FROM telegram_send_attempts a WHERE a.target_kind='final'
+                    AND a.target_id=o.outbox_id AND a.started_at=o.send_started_at)
+        AND NOT EXISTS (SELECT 1 FROM task_lifecycle_notices old
+            WHERE old.job_id=o.job_id AND old.kind='delivery_wait'
+            AND old.status IN ({statuses}))"""
+
+
 def _blocking_result() -> str:
     return f"{_saved_unknown_result()} AND {job_blocks_topic_fifo('j')}"
 
@@ -111,10 +121,23 @@ def prepare_delivery_waits(
     waiting = delivery_wait_explanation(hub_owner_recovery_enabled=hub_owner_recovery_enabled)
     gap = delivery_gap_explanation(hub_owner_recovery_enabled=hub_owner_recovery_enabled)
     prepared = 0
+    # One delivered warning survives changes to a per-answer or standing release.
+    # Its exact receipt is the only message a recovery control may edit.
+    recovery = _recoverable() if hub_owner_recovery_enabled else "0"
     for prefix, condition, explanation in (
+        (
+            "delivery-repair:",
+            recovery,
+            "📭 Ответ сохранён. Telegram не подтвердил доставку части ответа.",
+        ),
         ("delivery-wait:", _blocking_result(), waiting),
         (GAP_KEY_PREFIX, _standing_gap(), gap),
     ):
+        if hub_owner_recovery_enabled and prefix != "delivery-repair:":
+            condition += """ AND NOT EXISTS (SELECT 1 FROM task_lifecycle_notices w
+                WHERE w.event_key='delivery-repair:' || o.outbox_id)
+                AND NOT EXISTS (SELECT 1 FROM telegram_topic_recoveries saved
+                  WHERE saved.outbox_id=o.outbox_id)"""
         _reactivate_unattempted(connection, prefix, condition, sender_agent_ids, now, explanation)
         rows = connection.execute(
             "SELECT o.outbox_id,j.job_id,o.chat_id,o.thread_id,j.message_id "
@@ -152,6 +175,9 @@ def delivery_wait_notice_is_current(
     """Suppress an unattempted notice after exact receipt or owner reconciliation."""
     prefix = GAP_KEY_PREFIX if event_key.startswith(GAP_KEY_PREFIX) else "delivery-wait:"
     condition = _standing_gap() if prefix == GAP_KEY_PREFIX else _blocking_result()
+    if event_key.startswith("delivery-repair:"):
+        prefix = "delivery-repair:"
+        condition = _recoverable(dispatch=True)
     return (
         connection.execute(
             "SELECT 1 FROM telegram_outbox o JOIN provider_jobs j ON j.job_id=o.job_id "

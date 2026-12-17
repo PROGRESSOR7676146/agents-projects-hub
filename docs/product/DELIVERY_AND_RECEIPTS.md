@@ -57,14 +57,14 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
   - Replacing a certain notice MUST atomically archive all parts, receipts and artifact references;
     missing historical parts or unreferenced new artifacts MUST NOT be invented.
   - Unknown final/legacy delivery MUST hold later topic outboxes and saved-result FIFO; restart and
-    age MUST NOT release it. Only a per-answer owner decision or the standing topic policy below
-    MAY release it.
+    age MUST NOT release it. Only a per-answer decision, the standing topic policy or verified
+    completion of the separate recovery below MAY release it.
   - A local owner MAY enable, per topic and off by default, a standing policy that lets an unknown
     saved provider-result final stop blocking later topic work and session controls. The row MUST
     stay unknown, never be resent, gain no receipt and keep its counts and incident; legacy rows,
     execution notices, progress, stop, holds, writers, capacity and native uncertainty keep their
     own guards. While such an answer is unconfirmed the Hub MUST send one deduplicated notice that
-    work continues and offer the existing private copy. Disabling MUST remove the standing release
+    work continues and offer topic recovery where eligible, otherwise the existing private copy. Disabling MUST remove the standing release
     from later guard evaluations only, without cancelling admitted work, undoing accepted session
     changes or revoking per-answer decisions, and each change MUST be logged (ADR 0126).
   - Only an explicitly classified terminal resultless execution notice MAY avoid blocking later
@@ -130,6 +130,33 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
     create one independent durable source-topic Hub notice, even without a successor.
   - Discovery/send MUST recheck exact bindings and effective blockage, suppress stale unattempted
     notices, preserve attempted/unknown evidence and avoid starving unrelated delivery.
-  - The notice MUST explain investigation and exact queue-only recovery restrictions, remain
-    truthful as a saved observation, and grant no mutation, replay, resend, delivery confirmation or
-    control authority.
+  - A warning alone MUST grant no authority. For ineligible or historical answers the
+    existing queue-only and private export controls retain their separate rules.
+
+### Missing parts in the source topic (ADR 0136, schema 64 source candidate)
+
+- The configured external sender MUST recover only saved provider finals in the original
+  registered numeric group and topic. A released queue or standing policy MUST NOT remove
+  recovery. A confirmed prefix MUST never be sent again. Recovery MUST use the verified
+  immutable spool and MUST NOT invoke a provider, use private chat or modify another hold.
+- A proven unsent or temporarily rejected part MUST use bounded durable retries and server
+  cooldowns. An exact late receipt MUST take precedence before any new fence. An attempted
+  send without proof remains unknown. No automatic copy is allowed.
+- For an exact unknown attempt, the delivered Hub warning MUST disclose the risk of a
+  duplicate and offer one “Повторить отправку и продолжить” action. It requires no command
+  or second confirmation. The action MUST bind the current configured owners and numeric Hub
+  bot, exact warning receipt, project, root, topic, job, session generation, original attempt,
+  result and complete ordered parts and evidence. It expires in seven days. A refreshed
+  control MUST invalidate the previous token. Foreign, stale, conflicting and repeated presses
+  MUST grant no additional authority.
+- The first valid press MAY authorize one clearly labelled copy of the disputed part.
+  A dedicated pre-HTTP fence MUST survive restart and every outcome MUST remain separate
+  from the original unknown. A missing copy receipt MUST NOT authorize another copy or success.
+  Positive proof of the copy or the original permits only the untouched ordered suffix.
+  A never-sent choice requires a current session and Telegram writer. A possibly used or
+  expired action MUST NOT be reissued.
+- Only confirmation of every required part MAY clear this delivery wait. All independent
+  FIFO, stop, writer, hold and capacity rules remain. The sender MUST retire the warning
+  button in place and show a short truthful status on success or uncertainty. A stale
+  visible button after an edit failure MUST be inert. Recovery receipts grant no original
+  delivery, artifact retirement, provider replay or approval authority.
