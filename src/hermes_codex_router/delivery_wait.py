@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from .delivery_hold_predicates import job_blocks_topic_fifo
-from .delivery_policy_predicates import standing_final_release
+from .delivery_policy_predicates import recovered_final, standing_final_release
 
 if TYPE_CHECKING:
     from .task_lifecycle import TaskLifecycleState
@@ -51,6 +51,7 @@ DELIVERY_WAIT_EXPLANATION = delivery_wait_explanation(hub_owner_recovery_enabled
 
 def _saved_unknown_result() -> str:
     return (
+        f"NOT {recovered_final('o')} AND "
         "o.status='unknown' AND j.status='result_ready' "
         "AND o.sender_agent_id=j.agent_id AND o.chat_id=j.chat_id "
         "AND t.chat_id=o.chat_id AND t.thread_id=o.thread_id "

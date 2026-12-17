@@ -142,9 +142,14 @@ class TopicRecovery:
             FROM telegram_outbox o JOIN task_lifecycle_notices n ON n.job_id=o.job_id
             JOIN telegram_send_attempts a ON a.target_kind='final' AND a.target_id=o.outbox_id
             AND a.started_at=o.send_started_at
+            LEFT JOIN telegram_topic_recoveries tr ON tr.source=a.attempt_id
             WHERE o.status='unknown' AND o.purpose='provider_result' AND o.chat_id<0
-            AND {_NOTICES} AND NOT EXISTS (SELECT 1 FROM telegram_topic_recoveries tr
-                WHERE tr.source=a.attempt_id)
+            AND {_NOTICES} AND (tr.source IS NULL OR (
+                tr.message_id IS NULL AND tr.actor IS NULL AND tr.state='offer'
+                AND tr.notice_id!=n.notice_id AND EXISTS (
+                    SELECT 1 FROM task_lifecycle_notices initial
+                    WHERE initial.notice_id=tr.notice_id AND initial.status IN ('unknown','superseded')
+                    AND initial.event_key='delivery-repair:'||o.outbox_id)))
             AND a.sequence=(SELECT MAX(sequence) FROM telegram_send_attempts
               WHERE target_kind='final' AND target_id=o.outbox_id)
             AND a.sequence>? ORDER BY a.sequence,n.updated_at DESC LIMIT 32""",
@@ -206,6 +211,35 @@ class TopicRecovery:
             ),
         )
 
+        if not inserted.rowcount and message is not None:
+            # The rollback may have delivered a different wait notice after
+            # the first warning lost its receipt. Rotate the inert offer in
+            # the same transaction as its first positive message binding.
+            inserted = self.db.execute(
+                """UPDATE telegram_topic_recoveries SET notice_id=?,message_id=?,token=?,
+                   expires=?,dirty=1,edits=0,edit_due=?
+                   WHERE source=? AND outbox_id=? AND notice_id!=? AND message_id IS NULL
+                   AND state='offer' AND actor IS NULL AND snapshot=? AND bot=? AND owners=?
+                   AND NOT EXISTS (SELECT 1 FROM telegram_recovery_attempts WHERE source=?)
+                   AND EXISTS (SELECT 1 FROM task_lifecycle_notices initial
+                     WHERE initial.notice_id=telegram_topic_recoveries.notice_id
+                     AND initial.status IN ('unknown','superseded')
+                     AND initial.event_key='delivery-repair:'||telegram_topic_recoveries.outbox_id)""",
+                (
+                    notice,
+                    message,
+                    secrets.token_urlsafe(18),
+                    (now + timedelta(days=7)).isoformat(),
+                    now.isoformat(),
+                    source,
+                    outbox,
+                    notice,
+                    digest,
+                    bot,
+                    owners_key(owners),
+                    source,
+                ),
+            )
         if inserted.rowcount:
             # A late original receipt can move the normal outbox to a
             # new gap. Only the newest gap may edit the shared warning.

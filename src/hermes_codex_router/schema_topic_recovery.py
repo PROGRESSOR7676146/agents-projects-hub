@@ -45,11 +45,24 @@ CREATE TABLE telegram_recovery_outcomes (
 );
 CREATE TRIGGER telegram_recovery_identity BEFORE UPDATE OF
     source,outbox_id,job_id,result_id,project_id,scope,topic_id,session_id,generation,agent,
-    chat_id,thread_id,notice_id,bot,owners,snapshot,first_part,last_part
+    chat_id,thread_id,bot,owners,snapshot,first_part,last_part
 ON telegram_topic_recoveries BEGIN SELECT RAISE(ABORT,'immutable recovery binding'); END;
-CREATE TRIGGER telegram_recovery_bind BEFORE UPDATE OF message_id ON telegram_topic_recoveries
-WHEN OLD.message_id IS NOT NULL OR NOT EXISTS (
-    SELECT 1 FROM task_lifecycle_notices n WHERE n.notice_id=OLD.notice_id
+-- Before any binding or consent, an unconfirmed repair warning can give
+-- way to a receipted legacy warning from rollback. Never move a bound control.
+CREATE TRIGGER telegram_recovery_bind BEFORE UPDATE OF notice_id,message_id ON telegram_topic_recoveries
+WHEN OLD.message_id IS NOT NULL OR NEW.message_id IS NULL
+OR (NEW.notice_id!=OLD.notice_id AND (
+    OLD.state!='offer' OR NEW.state!='offer' OR OLD.actor IS NOT NULL OR NEW.actor IS NOT NULL
+    OR NEW.token=OLD.token OR EXISTS (SELECT 1 FROM telegram_recovery_attempts WHERE source=OLD.source)
+    OR NOT EXISTS (SELECT 1 FROM task_lifecycle_notices initial
+        WHERE initial.notice_id=OLD.notice_id AND initial.job_id=OLD.job_id
+        AND initial.event_key='delivery-repair:'||OLD.outbox_id
+        AND initial.status IN ('unknown','superseded') AND initial.telegram_message_id IS NULL)
+))
+OR NOT EXISTS (
+    SELECT 1 FROM task_lifecycle_notices n WHERE n.notice_id=NEW.notice_id
+    AND n.event_key IN ('delivery-wait:'||OLD.outbox_id,'delivery-gap:'||OLD.outbox_id,
+                        'delivery-repair:'||OLD.outbox_id)
     AND n.status='delivered' AND n.kind='delivery_wait' AND n.job_id=OLD.job_id
     AND n.chat_id=OLD.chat_id AND n.thread_id=OLD.thread_id AND n.telegram_message_id=NEW.message_id)
 BEGIN SELECT RAISE(ABORT,'invalid recovery warning receipt'); END;

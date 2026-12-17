@@ -1,6 +1,6 @@
 # ADR 0136. Recover missing parts in the original topic
 
-Status: source candidate, 2026-12-17. Amends [ADR 0126](0126-standing-topic-delivery-policy.md)
+Status: accepted in source, 2026-12-17. Amends [ADR 0126](0126-standing-topic-delivery-policy.md)
 for saved provider finals. [REQ-QUEUE-005](../product/DELIVERY_AND_RECEIPTS.md)
 owns the contract. Live acceptance is separate.
 
@@ -25,6 +25,13 @@ the action in the first warning, then binds it only on a positive warning
 receipt. A lost edit cannot hide this first button. For older warnings or a
 later gap the sender updates the same message. The newest source attempt
 retires older edit work for that message.
+If a rollout is reversed before Telegram confirms the first warning, its
+provisional token has no authority. On return, the sender may bind the first
+positive receipt of a conventional wait or gap warning for that exact answer
+if the original warning is unknown or superseded. It must preserve the
+original notice, recheck the snapshot, owners and bot, and rotate the token.
+Consent, a send fence or a prior positive warning binding forbids this change.
+
 The action is bound to a verified v1 prefix, the latest exact fenced attempt,
 the complete ordered saved answer and the numeric destination. The Controller
 checks the owner, Hub identity, registered project, root, message and snapshot
