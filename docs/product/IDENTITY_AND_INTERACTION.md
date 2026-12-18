@@ -85,10 +85,10 @@ addressing (ADR 0111).
 
 ### Telegram interaction contract
 
-- **REQ-UX-001 (Implemented):** Every productive turn MUST know it serves Telegram; each session
-  receives the current full contract until a successful turn acknowledges it, then bounded
-  reminders; Claude receives the full contract in its system prompt on every invocation
-  (ADR 0013).
+- **REQ-UX-001 (Implemented):** Every productive turn MUST know it serves Telegram. Claude
+  receives the full current contract in its system prompt on every invocation, whatever its
+  acknowledged version (ADR 0013); other sessions receive it until a successful turn acknowledges
+  it, then bounded reminders.
   - Runtimes with interim delivery (Codex, Claude) MUST be asked for an early message stating
     how the request was understood (goal, reasons, context, scope, approach) and for progress at
     milestones and at least every ten minutes; Claude texts followed by a tool call or a newer

@@ -44,9 +44,11 @@ Claude Code CLI has no thread-level instruction API, but `--append-system-prompt
 adds text to the system prompt of one invocation and is not stored in the
 session. Every Hub-owned Claude start and resume, including stream-json input
 for images and corrections and the confined and host profiles, therefore passes
-the full current contract and the Claude note there. The turn carries only the
-transport metadata, the per-turn staging directory and the user text. Claude
-does not use compact reminders: the full text costs little after prompt caching,
+the full current contract and the Claude note there. The user turn keeps the
+per-turn transport metadata, staging directory, optional agent-mail addresses,
+applicable execution-environment orientation and the user text, but no longer
+the stable contract or the Claude note. Claude does not use compact reminders,
+whatever its acknowledged version: the full text costs little after prompt caching,
 and a resumed session would otherwise lose the policy.
 
 The Claude CLI capability check requires `--append-system-prompt` with a text

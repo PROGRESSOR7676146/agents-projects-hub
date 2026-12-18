@@ -313,6 +313,10 @@ class ClaudeHostReviewTests(unittest.TestCase):
         self.assertFalse(_has_required_advertisement(without_flag.encode(), host=True))
         bare = unconfined.replace("--append-system-prompt <prompt>", "--append-system-prompt")
         self.assertFalse(_has_required_advertisement(bare.encode(), host=True))
+        metadata = unconfined.replace(
+            "--append-system-prompt <prompt>", "--append-system-prompt [default: false]"
+        )
+        self.assertFalse(_has_required_advertisement(metadata.encode(), host=True))
         self.assertFalse(_has_required_advertisement(unconfined.encode()))
         self.assertFalse(_has_required_advertisement(HELP.encode(), host=True))
         self.assertFalse(_has_required_advertisement(bypass.encode(), host=True, image_input=True))

@@ -163,14 +163,23 @@ class ClaudeCliCapabilitiesTests(unittest.TestCase):
                     self.require()
 
     def test_system_prompt_flag_must_take_a_text_argument(self) -> None:
-        self.help_cli(
-            HELP.replace(
-                "  --append-system-prompt <prompt>  Add text",
-                "  --append-system-prompt  Add text",
-            )
-        )
-        with self.assertRaises(ClaudeCliCapabilityError):
-            self.require()
+        row = "  --append-system-prompt <prompt>  Add text to the end of the default\n"
+        for refused in (
+            "  --append-system-prompt  Add text\n",
+            "  --append-system-prompt [default: false]  Enable prompt appending\n",
+            "  --append-system-prompt [deprecated]  Add text\n",
+        ):
+            with self.subTest(refused=refused):
+                self.help_cli(HELP.replace(row, refused))
+                with self.assertRaises(ClaudeCliCapabilityError):
+                    self.require()
+        for accepted in (
+            "  -a, --append-system-prompt <prompt>  Add text\n",
+            "  --append-system-prompt <prompt>\n      Add text to the default system prompt.\n",
+        ):
+            with self.subTest(accepted=accepted):
+                self.help_cli(HELP.replace(row, accepted))
+                self.require()
 
     def test_indented_prose_mention_is_not_an_option_row(self) -> None:
         self.help_cli(
