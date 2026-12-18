@@ -6,6 +6,7 @@ import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
 from threading import Event
@@ -39,11 +40,11 @@ class InstallListenerTests(HubPanelControllerCase):
         )
         self.service._publishes_controller_health = True
         self.now = int(time.time())
-        self.offer = InstallOffer(
-            "v1.2.58", "a" * 40, "b" * 40, "c" * 64, self.now - 2, self.now + 300
-        )
+        self.offer = InstallOffer("v1.2.58", "a" * 40, "b" * 40, "c" * 64, self.now - 2)
         self.peer = process_identity(os.getpid())
         self.sent = Event()
+        self.ready = Event()
+        self.withdraw = Event()
         self.published: dict[str, Any] = {}
         self.api = Mock()
         self.api.call.side_effect = self.call
@@ -54,6 +55,7 @@ class InstallListenerTests(HubPanelControllerCase):
         self.path = endpoint(self.config.state_path)
         self.path.parent.mkdir(mode=0o700)
         self.arm = Mock()
+        self.recheck = Mock()
 
     def queue(self, thread: int = 7) -> None:
         raw = message_update(10, "prepare the installation")
@@ -82,7 +84,7 @@ class InstallListenerTests(HubPanelControllerCase):
         )
 
     def call(self, method: str, **kw: Any) -> Any:
-        if method == "editMessageReplyMarkup":
+        if method in ("answerCallbackQuery", "editMessageReplyMarkup"):
             return True
         receipt = {
             "from": {"id": HUB_BOT_ID, "is_bot": True},
@@ -114,13 +116,21 @@ class InstallListenerTests(HubPanelControllerCase):
             qualify=lambda: (self.path.parent, self.offer, None),
             identify=lambda: self.peer,
             arm=self.arm,
+            recheck=self.recheck,
+            published=self.ready.set,
+            withdrawn=self.withdraw.is_set,
         )
 
     def exercise(self, thread: int) -> None:
         self.queue(thread)
-        with patch.object(subject, "check_plan"), ThreadPoolExecutor(max_workers=1) as pool:
+        with (
+            patch.object(subject, "check_plan"),
+            ThreadPoolExecutor(max_workers=1) as pool,
+            ExitStack() as cleanup,
+        ):
+            cleanup.callback(self.withdraw.set)
             pending = pool.submit(self.listen)
-            if not self.sent.wait(2):
+            if not self.ready.wait(2):
                 self.fail(str(pending.result(timeout=1)))
             key = self.published["reply_markup"]["inline_keyboard"][0][0]
             self.assertIn(self.offer.tag, key["text"])
@@ -135,6 +145,93 @@ class InstallListenerTests(HubPanelControllerCase):
         admitted = self.arm.call_args.args[1]
         self.assertEqual((admitted.route.telegram_thread_id, admitted.request_id), (thread, 10))
         self.assertEqual(self.jobs(), 1)
+
+    def test_owner_can_wait_weeks_after_publication_without_holding_the_job(self) -> None:
+        self.queue()
+        with (
+            patch.object(subject, "check_plan") as check,
+            patch("time.time", return_value=self.now) as wall,
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            pending = pool.submit(self.listen)
+            try:
+                self.assertTrue(self.ready.wait(2))
+                self.assertFalse(pending.done())
+                self.assertNotIn("секунд", self.published["text"])
+                self.db.execute("DELETE FROM runtime_health")
+                self.db.execute(
+                    "UPDATE provider_jobs SET status='completed',lease_owner=NULL,"
+                    "lease_token=NULL,lease_expires_at=NULL"
+                )
+                self.db.commit()
+                wall.return_value += 21 * 86400
+                key = self.published["reply_markup"]["inline_keyboard"][0][0]
+                update = cast(dict[str, Any], press("late", key["callback_data"], message_id=100))
+                update["callback_query"]["message"] = self.published
+                self.assertTrue(self.handle(update))
+                self.assertTrue(pending.result(timeout=5))
+            finally:
+                self.withdraw.set()
+        self.arm.assert_called_once()
+        self.recheck.assert_called_once_with(self.offer)
+        self.assertEqual(check.call_count, 3)
+        self.assertFalse(self.path.exists())
+
+    def test_new_release_before_submission_cannot_replace_the_button_target(self) -> None:
+        self.recheck.side_effect = hub_deploy.Refused("newest release changed")
+        with self.assertRaisesRegex(hub_deploy.Refused, "release changed"):
+            self.exercise(7)
+        self.recheck.assert_called_once_with(self.offer)
+        self.arm.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_failed_release_lookup_refuses_before_the_launcher(self) -> None:
+        self.recheck.side_effect = TimeoutError("internal detail")
+        with self.assertRaisesRegex(hub_deploy.Refused, "before submission"):
+            self.exercise(7)
+        self.arm.assert_not_called()
+
+    def test_withdrawal_after_admission_is_an_explicit_refusal(self) -> None:
+        receive = subject.receive_install
+
+        def withdraw(*args: Any) -> Any:
+            result = receive(*args)
+            self.withdraw.set()
+            return result
+
+        with (
+            patch.object(subject, "receive_install", side_effect=withdraw),
+            self.assertRaisesRegex(hub_deploy.Refused, "withdrawn"),
+        ):
+            self.exercise(7)
+        self.recheck.assert_not_called()
+        self.arm.assert_not_called()
+
+    def test_withdrawal_during_recheck_refuses_submission(self) -> None:
+        self.recheck.side_effect = lambda offer: self.withdraw.set()
+        with self.assertRaisesRegex(hub_deploy.Refused, "withdrawn"):
+            self.exercise(7)
+        self.arm.assert_not_called()
+
+    def test_suspended_machine_cannot_later_submit_an_old_press(self) -> None:
+        with patch.object(subject, "time", wraps=time) as clock:
+            clock.clock_gettime.side_effect = [100, 3600]
+            with self.assertRaisesRegex(hub_deploy.Refused, "stalled"):
+                self.exercise(7)
+        self.arm.assert_not_called()
+
+    def test_supervisor_withdrawal_retires_the_offer(self) -> None:
+        self.queue()
+        with patch.object(subject, "check_plan"), ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(self.listen)
+            try:
+                self.assertTrue(self.ready.wait(2))
+            finally:
+                self.withdraw.set()
+            self.assertFalse(pending.result(timeout=3))
+        self.arm.assert_not_called()
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.api.call.call_args.args[0], "editMessageReplyMarkup")
 
     def test_request_topic(self) -> None:
         self.exercise(7)
@@ -188,7 +285,14 @@ class InstallListenerTests(HubPanelControllerCase):
             self.assertRaisesRegex(hub_deploy.Refused, "request changed"),
         ):
             subject.prepare_and_listen(
-                self.config, self.api, qualify=qualify, identify=lambda: self.peer, arm=self.arm
+                self.config,
+                self.api,
+                qualify=qualify,
+                identify=lambda: self.peer,
+                arm=self.arm,
+                recheck=self.recheck,
+                published=self.ready.set,
+                withdrawn=self.withdraw.is_set,
             )
         self.api.call.assert_not_called()
         self.assertFalse(self.path.exists())

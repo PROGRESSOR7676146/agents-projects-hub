@@ -35,6 +35,9 @@ class Host:
     pair: Callable[[str], tuple[bytes, str] | None]
     # Local toolchain, revocation, archive, recovery rehearsal and observer readiness.
     review: Callable[[Path, str], bool]
+    # Signal the foreground command and handle a supervised withdrawal without a timer.
+    published: Callable[[], None]
+    withdrawn: Callable[[], bool]
     # Fixed launcher must repeat operational gates under lock before maintenance.
     arm: Callable[[Path, InstallAdmission], None]
 
@@ -201,13 +204,21 @@ def qualify(installation, path, host, run=deploy.run_command):
     )
     need(publisher.latest() == (tag, revision), "newest release changed during preparation")
     now = int(time.time())
-    offer = InstallOffer(tag, plan["old_runtime"]["git_sha"], revision, digest, now, now + 300)
+    offer = InstallOffer(tag, plan["old_runtime"]["git_sha"], revision, digest, now)
     pair = (
         MigrationPair(digest, back["git_sha"], back["wheel_sha256"], back["catalog_sha256"])
         if back
         else None
     )
     return directory, offer, pair
+
+
+def recheck_latest(installation, offer: InstallOffer) -> None:
+    publisher = Publisher(installation["github_repo"], deploy.run_command)
+    need(
+        publisher.latest() == (offer.tag, offer.target_sha),
+        "newest release changed while awaiting the owner",
+    )
 
 
 def prepare(installation_file: Path, host: Host) -> bool:
@@ -224,14 +235,21 @@ def prepare(installation_file: Path, host: Host) -> bool:
     need(token.partition(":")[0] == str(bot.telegram_user_id), "wrong configured bot token")
     api = TelegramBotApi(token)
 
-    def bound_qualification():
-        result = qualify(installation, installation_file, host)
+    def check_configuration():
         need(
             load_controller_config(Path(installation["hub_config"])) == config
             and deploy.load_installation(installation_file) == installation,
-            "installation configuration changed during preparation",
+            "installation configuration changed",
         )
+
+    def bound_qualification():
+        result = qualify(installation, installation_file, host)
+        check_configuration()
         return result
+
+    def recheck(offer: InstallOffer) -> None:
+        recheck_latest(installation, offer)
+        check_configuration()
 
     return prepare_and_listen(
         config,
@@ -239,4 +257,7 @@ def prepare(installation_file: Path, host: Host) -> bool:
         qualify=bound_qualification,
         identify=host.identify,
         arm=host.arm,
+        recheck=recheck,
+        published=host.published,
+        withdrawn=host.withdrawn,
     )

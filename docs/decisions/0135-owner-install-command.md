@@ -33,10 +33,22 @@ supporting release uses an already approved bootstrap path.
 
 The installer sends one exact Hub-bot keyboard and verifies its receipt.
 Bind a fresh opaque token to the route, full offer including plan digest,
-and original request. Keep the exact bot message ID in memory. Telegram
-provides no press time. Limit publication through admission to 90 seconds
-by monotonic time and wall clock, bounded by plan expiry. Neither a restart
-nor a delayed update extends it. No automatic republication.
+and original request. Keep the exact bot message ID in memory.
+
+Owner amendment, 2026-12-18. The age of a message says nothing about when
+the owner pressed its button. Remove both the card countdown and the prepared
+offer timeout. Signal verified publication so the foreground command can end.
+Only the independent supervisor keeps waiting, with one offer and a separate
+preparation lock. It holds no deployment lock or worker lease. Withdraw before
+replacing an offer. A lost listener or Controller invalidates it permanently.
+
+Telegram supplies no press timestamp. Require a positive answerCallbackQuery
+result for this exact press before sending the notice. An old queued callback
+that Telegram refuses cannot launch anything. Bound the local exchange and
+the time from connection through submission, including machine suspend.
+Re-read the latest stable tag and revision, configuration and saved plan after
+the press. A change requires fresh preparation. Never retarget the button,
+resume an old grant or automatically republish.
 
 Only the central Controller claims the owner's callback via HubState and
 checks the accessible original card against the live offer. On the private

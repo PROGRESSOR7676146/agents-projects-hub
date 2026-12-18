@@ -78,7 +78,7 @@ def check_plan(
     plan = deploy.verify_saved_plan(directory)
     deploy.need(
         offer.valid(int(time.time())) and deploy.bind_plan(plan)["sha256"] == offer.plan_sha256,
-        "expired or different attended plan",
+        "invalid or different attended plan",
     )
     deploy.need(
         "service_inputs" not in plan
@@ -124,6 +124,8 @@ def dispatch_prepared(
     live: LiveCard,
     pair: MigrationPair | None = None,
     arm: Callable[[Path, InstallAdmission], None],
+    recheck: Callable[[InstallOffer], None],
+    withdrawn: Callable[[], bool],
 ) -> bool:
     """Consume a single live owner request. The host handles refusals and unknown outcomes.
 
@@ -132,16 +134,27 @@ def dispatch_prepared(
     """
     deploy.need(config.source_path is not None, "missing installed configuration")
     assert config.source_path is not None
-    offer = live.offer
-    check_plan(directory, offer, config.state_path, config.source_path, pair=pair)
-    admission = receive_install(connection, config, controller, live)
-    if admission is None:
-        return False
-    check_plan(directory, offer, config.state_path, config.source_path, pair=pair)
-    deploy.need(
-        live.current() and process_identity(controller.pid) == controller,
-        "Controller changed or button expired before submission",
-    )
+    try:
+        # The Controller connected for a press. Bound machine work including Linux suspend.
+        deadline = time.clock_gettime(time.CLOCK_BOOTTIME) + 90
+        offer = live.offer
+        check_plan(directory, offer, config.state_path, config.source_path, pair=pair)
+        admission = receive_install(connection, config, controller, live)
+        if admission is None:
+            return False
+        deploy.need(not withdrawn(), "installation withdrawn after admission")
+        recheck(offer)
+        check_plan(directory, offer, config.state_path, config.source_path, pair=pair)
+        deploy.need(
+            not withdrawn() and live.current() and process_identity(controller.pid) == controller,
+            "installation withdrawn or Controller changed before submission",
+        )
+        deploy.need(time.clock_gettime(time.CLOCK_BOOTTIME) < deadline, "stalled submission")
+    except deploy.Refused:
+        raise
+    except Exception as exc:
+        raise deploy.Refused("attended installation check failed before submission") from exc
+    # Never classify a launcher exception as a pre-submission refusal.
     arm(directory, admission)
     return True
 
@@ -153,6 +166,9 @@ def prepare_and_listen(
     qualify: Callable[[], tuple[Path, InstallOffer, MigrationPair | None]],
     identify: Callable[[], ProcessIdentity],
     arm: Callable[[Path, InstallAdmission], None],
+    recheck: Callable[[InstallOffer], None],
+    withdrawn: Callable[[], bool],
+    published: Callable[[], None],
 ) -> bool:
     """Single supervised entry outside the restart set. The host supplies fixed hooks."""
     path = endpoint(config.state_path)
@@ -173,15 +189,14 @@ def prepare_and_listen(
             live = None
             try:
                 listener.listen(2)
-                deploy.need(controller == identify(), "Controller changed during preparation")
+                deploy.need(not withdrawn() and controller == identify(), "preparation invalidated")
                 live = publish(config, api, request, offer)
-                while live.current() and not os.path.lexists(fence):
-                    remaining = min(
-                        live.deadline - time.monotonic(), offer.expires_at - time.time()
-                    )
-                    if remaining <= 0 or process_identity(controller.pid) != controller:
+                deploy.need(not withdrawn() and controller == identify(), "publication invalidated")
+                published()  # Release the foreground caller. Only this supervisor waits.
+                listener.settimeout(1.0)
+                while not withdrawn() and live.current() and not os.path.lexists(fence):
+                    if process_identity(controller.pid) != controller:
                         return False
-                    listener.settimeout(min(remaining, 1.0))
                     try:
                         connection, _ = listener.accept()
                     except TimeoutError:
@@ -195,6 +210,8 @@ def prepare_and_listen(
                             live=live,
                             pair=pair,
                             arm=arm,
+                            recheck=recheck,
+                            withdrawn=withdrawn,
                         ):
                             return True
                 return False
