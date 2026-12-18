@@ -40,7 +40,7 @@ class InstallRoute:
     owner_user_id: int
     project_id: str
     telegram_chat_id: int
-    telegram_thread_id: int
+    telegram_thread_id: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -588,16 +588,21 @@ def _install_route(
     if "attended_install" not in root:
         return None
     data = _object(root["attended_install"], "attended_install")
-    if set(data) != {"owner_user_id", "project_id", "telegram_chat_id", "telegram_thread_id"}:
-        raise HubConfigError("attended_install requires an exact local route")
+    pins = {"owner_user_id", "project_id", "telegram_chat_id"}
+    if set(data) == pins | {"request_topics"} and data["request_topics"] is True:
+        data = {**{key: data[key] for key in pins}, "telegram_thread_id": None}
+    elif (
+        set(data) != pins | {"telegram_thread_id"}
+        or type(data["telegram_thread_id"]) is not int
+        or data["telegram_thread_id"] <= 1
+    ):
+        raise HubConfigError("attended_install requires one explicit local route")
     route = InstallRoute(**data)
     if (
         type(route.owner_user_id) is not int
         or route.owner_user_id not in owners
         or type(route.telegram_chat_id) is not int
         or route.telegram_chat_id >= 0
-        or type(route.telegram_thread_id) is not int
-        or route.telegram_thread_id <= 1
         or ProjectBinding(route.project_id, route.telegram_chat_id) not in projects
     ):
         raise HubConfigError("attended_install requires a configured owner and bound project topic")

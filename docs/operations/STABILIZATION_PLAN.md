@@ -52,11 +52,14 @@ deterministic install.
   refuse. Because the press carries the authority, a
   shared-server conversation needs no provider change
   ([owner-step defect](OWNER_STEP_DEFECTS.md)).
-- **Before code:** amend ADR 0135 and REQ-OPS-010 after an architectural consult.
-  That covers the button replacing the typed command, the request topic replacing
-  the single configured topic, and how the installer listener starts. Changing
-  `attended_install` from one topic to the owner's request topics is a
-  trust-configuration change that the owner approves.
+- **Source checkpoint (2026-12-18):** ADR and REQ-OPS-010 amended. Offline tests
+  cover publication in General and a numbered topic, Controller admission over
+  a real local socket, release and rollback gates. The
+  [supervisor entry](HUB_RESTART.ru.md#одна-кнопка-владельца-adr-0135) needs a
+  separately qualified installation package. Next, bind its fixed launcher,
+  local checks and observer, rehearse the complete path, bootstrap a supporting
+  release and obtain owner approval before widening the topic configuration.
+  The old exact pin remains binding. No installed or Telegram acceptance yet.
 
 Close after one ordinary owner request ends in a press in that topic, and the
 press yields an independently verified installation. The agent runs only the one

@@ -270,14 +270,14 @@ re-pin. `status` lists the amendments and the manifest that binds the
 installed config; when the installed bytes differ from the recorded ones, it
 reports `config_drift` instead of a manifest.
 
-For the [one-command installer](HUB_RESTART.ru.md#одна-команда-владельца-adr-0135),
-first install v0.11.59 or a compatible successor through the existing attended
-procedure with the key absent. Use its matching deployment tools. After a
-separate owner decision, supply a private `--config` candidate with the exact
-`attended_install` route. Remove the entire key to disable it. The Controller
-alone uses this route. The owner list, project bindings and Hub bot stay fixed.
-Keep the independent listener stopped during amendments. Recheck the archive
-consumer, Controller identity and route before qualifying another plan.
+For the [owner installation button](HUB_RESTART.ru.md#одна-кнопка-владельца-adr-0135),
+bootstrap the first supporting release with attendance and the listener stopped.
+An existing `attended_install` topic remains a hard limit. Only after a separate
+owner decision may a private config amendment replace `telegram_thread_id` with
+`request_topics: true` in that block. Older readers may reject the new shape.
+Remove the entire key to disable it. Keep the owner, project binding and bot
+fixed. Keep the independent listener stopped during amendments. Recheck the
+archive consumer, Controller identity and route before qualifying another plan.
 
 The installed `validate-hub` must report `attended_install_configured` as
 true for a configured route or false for its removal. Older versions can

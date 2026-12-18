@@ -631,6 +631,20 @@ class HubConfigTests(unittest.TestCase):
         self.assertIsNotNone(
             load_hub_config(self.write_config(attended_install=route, **params)).attended_install
         )
+        any_topic = {k: v for k, v in route.items() if k != "telegram_thread_id"}
+        selected = load_hub_config(
+            self.write_config(attended_install=dict(any_topic, request_topics=True), **params)
+        ).attended_install
+        assert selected
+        self.assertIsNone(selected.telegram_thread_id)
+        for invalid in (
+            dict(route, request_topics=True),
+            dict(any_topic, request_topics=1),
+            dict(any_topic, request_topics=False),
+            dict(any_topic, telegram_thread_id=None),
+        ):
+            with self.assertRaisesRegex(HubConfigError, "attended_install"):
+                load_hub_config(self.write_config(attended_install=invalid, **params))
         self.registry.write_text(
             json.dumps({"schema_version": 1, "allowed_roots": [str(self.base)], "projects": []})
         )

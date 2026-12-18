@@ -83,14 +83,16 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
   artifacts, configuration, consistent backup and target schema; both executables MUST support
   retained state and use the candidate's hash-locked dependencies. Manifest preparation/checking
   MUST remain read-only, without migration, services or provider calls.
-  - With local opt-in, one fresh, standalone owner message in the configured project topic
-    MAY request exactly one already-qualified same-schema release without another confirmation
-    (ADR 0135). Only the central Hub Controller MAY submit it; indirect, stale or ambiguous
-    input, mismatched plan, caller or destination and unconfirmed acknowledgement MUST NOT
-    start installation. The installer MUST fence the request and plan before acknowledgement,
-    recheck the exact plan before handoff and never retry an uncertain submission. No model,
-    service command, path or provider approval is part of the request. Activation and recovery
-    keep their independent gates.
+  - With explicit local opt-in, only the configured numeric owner's single press on
+    the Hub's verified reply in the requesting project topic MAY submit one already
+    qualified release (ADR 0135). An existing exact-topic pin MUST NOT widen on upgrade.
+    The topic MUST come from unambiguous Hub execution and original Telegram evidence.
+    Only the central Controller MAY claim the exact callback. Bind the live card, bot,
+    destination, release and plan digest for at most 90 seconds and never beyond plan
+    expiry. Text, model output, stale or indirect input and ambiguous evidence MUST NOT
+    authorize installation. The independent installer MUST fence the update and plan
+    before acknowledgement, verify receipt, recheck the plan and never retry uncertain
+    submission. Migration, recovery, deployment and provider approval gates stay independent.
   - Paired handoff compatibility MUST cover retained decisions and new input from first
     startup through rollback, including interrupted recovery. Unknown evidence MUST NOT
     authorize an incompatible reader, even with an idle queue and equal schemas (ADR 0131).

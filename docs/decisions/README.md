@@ -159,6 +159,6 @@ introduces a durable trade-off whose rationale must outlive its implementation.
 - [0132: One project recipient](0132-one-project-recipient.md) — independent topic histories and a single-job handoff; no new pairs.
 - [0133: Project routing entry](0133-project-routing-entry.md) — preserve unanswered handoffs at cutover.
 - [0134: Independent topic recipients](0134-topic-recipients.md) — supersedes the project switch in ADR 0132.
-- [0135: One owner install command](0135-owner-install-command.md) — model-free, one-use admission to a qualified attended plan; no second confirmation.
+- [0135: One owner install press](0135-owner-install-command.md) — model-free, one-use admission to a qualified attended plan; no second confirmation.
 - [0136. Missing parts in the original topic](0136-topic-part-recovery.md) — one owner-authorized copy, separate evidence and ordered continuation.
 - [0137: Topic routing across a migration](0137-topic-routing-across-migration.md) — a migration involving project or topic routing needs topic readers for installed, rollback and candidate.

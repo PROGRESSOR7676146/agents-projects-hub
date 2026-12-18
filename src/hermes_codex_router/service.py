@@ -44,7 +44,7 @@ from .controller_commands import (
     TextCommandDecision,
 )
 from .controller_ingress_polls import ControllerIngressPolls
-from .controller_reserved import handle_reserved_message
+from .controller_reserved import handle_reserved_callback, handle_reserved_message
 from .controller_result_publication import (
     PreparedResultPublication,
     PreparedResultPublisher,
@@ -137,9 +137,6 @@ from .telegram import (
     parse_topic_callback,
     parse_topic_message,
     parse_topic_rename,
-)
-from .telegram_delivery_hold_ingress import (
-    try_handle_telegram_delivery_hold_callback,
 )
 from .telegram_interaction import (
     telegram_contract_checkpoint,
@@ -2722,7 +2719,7 @@ class ProjectHubService:
         else:
             callback = parse_topic_callback(update) or parse_direct_callback(update)
         if callback is not None:
-            if (handled := try_handle_telegram_delivery_hold_callback(self, callback)) is not None:
+            if (handled := handle_reserved_callback(self, callback, update)) is not None:
                 return handled
             return self._handle_callback(callback)
         if direct_messages_only:
