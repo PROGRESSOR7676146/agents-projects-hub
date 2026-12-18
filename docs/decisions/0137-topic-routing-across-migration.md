@@ -17,15 +17,17 @@ schema-64 topic-reader rollback. No schema-64 release could be installed.
 
 In a migration from schema 63, the deployer also reads the capability of the
 installed runtime. It uses the same exact clean `release-info` identity check
-as the other two. Admission continues only if the installed runtime, the
-rollback runtime and the candidate all report `topic-reader`. Routing then
+as the other two. If any of the three reports `project-reader` or
+`topic-reader`, admission continues only if all three report `topic-reader`. Routing then
 stays the same on the way forward and on rollback. No selection changes, so
 no data check is needed beyond the one that already applies to same-schema
 topic windows.
 
 The deployer checks again at the same points as before: before stopping and
 after quiescence. Every other migration involving a project or topic reader is
-still refused, including a missing or unknown installed capability. Entering
+still refused, now including an installed project reader. A missing or unknown
+installed capability is refused. Migrations among other readers and writers keep
+their existing rules. Entering
 or leaving project or topic routing still needs its own attended same-schema
 window, and a return still uses the original rollback window. Installed
 evidence is not accepted for a same-schema window, where the previous runtime

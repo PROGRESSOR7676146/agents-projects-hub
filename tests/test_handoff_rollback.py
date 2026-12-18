@@ -153,9 +153,10 @@ class RetainedTests(unittest.TestCase):
         for installed in modes:
             for rollback in modes[:-1]:
                 for candidate in modes[:-1]:
-                    if (installed, rollback, candidate) == (topic, topic, topic):
+                    triple = (installed, rollback, candidate)
+                    if triple == (topic, topic, topic):
                         continue
-                    if topic not in (installed, rollback, candidate):
+                    if not {topic, "project-reader"} & set(triple):
                         continue
                     with (
                         self.subTest(installed=installed, rollback=rollback, candidate=candidate),
@@ -406,6 +407,11 @@ class WindowTests(windows.WindowFixture):
                 self.assertEqual(self.manager.calls, [])
         with self.assertRaisesRegex(ValueError, "same-schema"):
             self.migration("topic-reader", "project-reader", "topic-reader")
+        self.assertEqual(self.manager.calls, [])
+
+    def test_migration_cannot_leave_installed_project_routing(self):
+        with self.assertRaisesRegex(ValueError, "same-schema"):
+            self.migration("project-reader", "reader", "reader")
         self.assertEqual(self.manager.calls, [])
 
     def test_migration_refuses_installed_release_without_a_known_capability(self):

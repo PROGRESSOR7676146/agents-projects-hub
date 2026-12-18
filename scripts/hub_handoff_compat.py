@@ -48,7 +48,7 @@ def require_transition(
         if installed == previous == candidate == TOPIC:
             return
         raise ValueError("topic routing requires a separate same-schema transition")
-    if migrating and PROJECT in (previous, candidate):
+    if migrating and PROJECT in (installed, previous, candidate):
         raise ValueError("project routing requires a separate same-schema transition")
     if previous == PROJECT and candidate not in (PROJECT, TOPIC):
         raise ValueError("use the verified rollback window to leave project routing")
