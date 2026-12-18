@@ -146,6 +146,28 @@ class RetainedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rollback window"):
             self.compat.require_transition(self.db, "topic-reader", "project-reader")
 
+    def test_migration_keeps_topic_routing_only_when_all_three_runtimes_prove_it(self):
+        topic = "topic-reader"
+        self.compat.require_transition(self.db, topic, topic, migrating=True, installed=topic)
+        modes = ("legacy", "reader", "writer", "project-reader", topic, None)
+        for installed in modes:
+            for rollback in modes[:-1]:
+                for candidate in modes[:-1]:
+                    if (installed, rollback, candidate) == (topic, topic, topic):
+                        continue
+                    if topic not in (installed, rollback, candidate):
+                        continue
+                    with (
+                        self.subTest(installed=installed, rollback=rollback, candidate=candidate),
+                        self.assertRaisesRegex(ValueError, "same-schema"),
+                    ):
+                        self.compat.require_transition(
+                            self.db, rollback, candidate, migrating=True, installed=installed
+                        )
+        # Never assumed for a same-schema window, whose previous is the live runtime.
+        with self.assertRaisesRegex(ValueError, "installed"):
+            self.compat.require_transition(self.db, topic, topic, installed=topic)
+
     def test_project_return_refuses_a_closeout_that_can_change_one_selection(self):
         self.o.click(1, first=True)
         self.o.click(1)
@@ -331,6 +353,64 @@ class WindowTests(windows.WindowFixture):
             db.execute("DROP TABLE observed_callbacks")
         with self.assertRaisesRegex(ValueError, "project routing"):
             self.execute()
+        self.assertEqual(self.manager.calls, [])
+
+    def migration(self, installed, rollback, candidate):
+        for tag in ("v2.0.0", "v3.0.0"):
+            shutil.rmtree(self.assets / tag, ignore_errors=True)
+        self.make_assets("v2.0.0", self.new_sha, schema=64, explicit_artifact_loss_declaration=True)
+        self.make_assets("v3.0.0", "d" * 40, schema=64, explicit_artifact_loss_declaration=False)
+        modes = {self.old_sha: installed, self.new_sha: candidate, "d" * 40: rollback}
+        real = self.window_runner
+
+        def info(argv, **kwargs):
+            result = real(argv, **kwargs)
+            if "release-info" in argv:
+                value = json.loads(result.stdout)
+                value["paired_handoff"] = modes[value["git_sha"]]
+                result.stdout = json.dumps(value)
+            return result
+
+        old = deploy.discover_installation(self.install, self.runner, lambda *_: True, lambda _: 0)
+        new = deploy.prepare_stage(
+            self.install, old, "v2.0.0", self.runner, rollback_release="v3.0.0"
+        )
+        self.plan = deploy.create_plan(self.install, old, new, self.runner)
+
+        def commit_on_wait(seconds):
+            self.sleeps.append(seconds)
+            with closing(sqlite3.connect(self.db)) as db:
+                db.execute("PRAGMA user_version=64")
+
+        return deploy.apply_window(
+            self.install,
+            self.plan,
+            self.manager,
+            info,
+            commit_on_wait,
+            load=lambda: 0,
+        )
+
+    def test_topic_routing_migration_with_three_topic_readers_is_admitted(self):
+        self.inject_wait()  # An open topic wait stays readable by every topic reader.
+        record = self.migration("topic-reader", "topic-reader", "topic-reader")
+        self.assertEqual(record["outcome"], "ACCEPTED", record)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 64)
+
+    def test_migration_refuses_unproven_installed_routing_before_stops(self):
+        for installed in ("project-reader", "reader"):
+            with self.subTest(installed=installed):
+                with self.assertRaisesRegex(ValueError, "same-schema"):
+                    self.migration(installed, "topic-reader", "topic-reader")
+                self.assertEqual(self.manager.calls, [])
+        with self.assertRaisesRegex(ValueError, "same-schema"):
+            self.migration("topic-reader", "project-reader", "topic-reader")
+        self.assertEqual(self.manager.calls, [])
+
+    def test_migration_refuses_installed_release_without_a_known_capability(self):
+        with self.assertRaisesRegex(ValueError, "capability"):
+            self.migration(True, "topic-reader", "topic-reader")
         self.assertEqual(self.manager.calls, [])
 
     def test_writer_with_old_fallback_is_refused_before_stops(self):

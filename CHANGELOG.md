@@ -5,6 +5,10 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- The deployer admits a schema migration that keeps independent topic routing.
+  The installed, rollback and candidate runtimes must all report `topic-reader`.
+  Every other routing change in a migration is still refused (ADR 0137).
+
 ## [0.11.61] - 2026-12-18
 
 - Recover missing parts of a saved answer in its original Telegram topic.

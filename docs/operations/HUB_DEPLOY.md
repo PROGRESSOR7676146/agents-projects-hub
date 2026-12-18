@@ -141,6 +141,12 @@ recovery has already stopped it, use independent recovery with a compatible read
 never edit selections, clear waits or restore a database to force a return. After
 a safe return, a mixed project needs an explicit owner selection on the old reader.
 
+A [schema migration that keeps topic routing](../decisions/0137-topic-routing-across-migration.md)
+is admitted only when the installed runtime, the bound rollback release and the
+candidate all report `topic-reader`. Use the deployer from the candidate release;
+older deployers refuse. Any other routing mode, or an unknown one, is refused
+before stopping.
+
 ```text
 python3.12 -I scripts/hub_deploy.py deploy --installation /home/example/private/installation.json --release v1.2.3
 python3.12 -I scripts/hub_deploy.py apply --installation /home/example/private/installation.json --plan /home/example/private/ops/plan-example

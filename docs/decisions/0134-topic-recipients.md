@@ -36,6 +36,8 @@ This does not put an independent native Gateway under a Hub worker lease.
 ## Compatibility
 
 Advertise `topic-reader` so older deployers refuse an unfamiliar transition.
+A schema migration that keeps topic routing is admitted only under
+[ADR 0137](0137-topic-routing-across-migration.md).
 Feature-defaults epoch 5 requires an attended baseline on schema 63. No data
 rewrite or restore. On return to a `project-reader`, divergent selections can
 prevent a pending typed reply from reaching its session. Reuse the read-only
