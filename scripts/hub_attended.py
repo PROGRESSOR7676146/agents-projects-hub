@@ -134,20 +134,27 @@ def dispatch_prepared(
     """
     deploy.need(config.source_path is not None, "missing installed configuration")
     assert config.source_path is not None
-    # The Controller connected for a press. Bound machine work including Linux suspend.
-    deadline = time.clock_gettime(time.CLOCK_BOOTTIME) + 90
-    offer = live.offer
-    check_plan(directory, offer, config.state_path, config.source_path, pair=pair)
-    admission = receive_install(connection, config, controller, live)
-    if admission is None or withdrawn():
-        return False
-    recheck(offer)
-    check_plan(directory, offer, config.state_path, config.source_path, pair=pair)
-    deploy.need(
-        not withdrawn() and live.current() and process_identity(controller.pid) == controller,
-        "installation withdrawn or Controller changed before submission",
-    )
-    deploy.need(time.clock_gettime(time.CLOCK_BOOTTIME) < deadline, "stalled submission")
+    try:
+        # The Controller connected for a press. Bound machine work including Linux suspend.
+        deadline = time.clock_gettime(time.CLOCK_BOOTTIME) + 90
+        offer = live.offer
+        check_plan(directory, offer, config.state_path, config.source_path, pair=pair)
+        admission = receive_install(connection, config, controller, live)
+        if admission is None:
+            return False
+        deploy.need(not withdrawn(), "installation withdrawn after admission")
+        recheck(offer)
+        check_plan(directory, offer, config.state_path, config.source_path, pair=pair)
+        deploy.need(
+            not withdrawn() and live.current() and process_identity(controller.pid) == controller,
+            "installation withdrawn or Controller changed before submission",
+        )
+        deploy.need(time.clock_gettime(time.CLOCK_BOOTTIME) < deadline, "stalled submission")
+    except deploy.Refused:
+        raise
+    except Exception as exc:
+        raise deploy.Refused("attended installation check failed before submission") from exc
+    # Never classify a launcher exception as a pre-submission refusal.
     arm(directory, admission)
     return True
 

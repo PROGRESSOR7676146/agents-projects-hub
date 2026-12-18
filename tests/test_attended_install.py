@@ -192,10 +192,24 @@ class AttendedInstallTests(HubPanelControllerCase):
         self.assertIsNone(self.exchange(self.button()))
         self.answer.assert_called_once()
         self.assertEqual(self.answer.call_args.kwargs["callback_query_id"], "1")
+        self.assertEqual(self.telegram.sent[-1][:2], (CHAT, 7))
+        self.assertIn("Установка не запущена", self.telegram.sent[-1][2])
         self.send.assert_not_called()
         self.assertFalse((self.endpoint.parent / f"ack-{self.offer.plan_sha256}").exists())
         self.assertIsNone(self.exchange(self.button(2)))
         self.answer.assert_called_once()
+
+    def test_failed_refusal_notice_never_reopens_the_attempt(self) -> None:
+        self.answer.side_effect = TelegramError("expired query")
+        with (
+            patch.object(self.telegram, "send_html", side_effect=TelegramError("offline")),
+            self.assertLogs("hermes_codex_router.controller_install", level="WARNING") as logs,
+        ):
+            self.assertIsNone(self.exchange(self.button()))
+        self.assertNotIn("offline", str(logs.output))
+        self.assertIsNone(self.exchange(self.button(2)))
+        self.answer.assert_called_once()
+        self.send.assert_not_called()
 
     def test_malformed_callback_result_is_not_confirmation(self) -> None:
         self.answer.return_value = 1

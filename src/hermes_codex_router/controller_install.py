@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import socket
@@ -127,7 +128,10 @@ def _submit(
                 "Установка не запущена. Нужен новый план."
             )
         )
-        service.telegram.send_html(m.chat_id, m.thread_id, reason)
+        try:
+            service.telegram.send_html(m.chat_id, m.thread_id, reason)
+        except (TelegramError, OSError):
+            logging.getLogger(__name__).warning("Install outcome notice not confirmed")
     return None
 
 

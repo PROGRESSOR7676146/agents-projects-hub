@@ -185,6 +185,28 @@ class InstallListenerTests(HubPanelControllerCase):
         self.arm.assert_not_called()
         self.assertFalse(self.path.exists())
 
+    def test_failed_release_lookup_refuses_before_the_launcher(self) -> None:
+        self.recheck.side_effect = TimeoutError("internal detail")
+        with self.assertRaisesRegex(hub_deploy.Refused, "before submission"):
+            self.exercise(7)
+        self.arm.assert_not_called()
+
+    def test_withdrawal_after_admission_is_an_explicit_refusal(self) -> None:
+        receive = subject.receive_install
+
+        def withdraw(*args: Any) -> Any:
+            result = receive(*args)
+            self.withdraw.set()
+            return result
+
+        with (
+            patch.object(subject, "receive_install", side_effect=withdraw),
+            self.assertRaisesRegex(hub_deploy.Refused, "withdrawn"),
+        ):
+            self.exercise(7)
+        self.recheck.assert_not_called()
+        self.arm.assert_not_called()
+
     def test_withdrawal_during_recheck_refuses_submission(self) -> None:
         self.recheck.side_effect = lambda offer: self.withdraw.set()
         with self.assertRaisesRegex(hub_deploy.Refused, "withdrawn"):
