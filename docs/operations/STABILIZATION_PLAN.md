@@ -24,35 +24,43 @@ Next trigger: [revised delivery scope](#revised-delivery-scope) and the
 [continuation plan](NEXT_DEVELOPMENT_SESSION.md); live/[backup adoption](INSTALLED_BACKUP.md) stays separate.
 Keep deployment and live evidence private.
 
-## Agent-run deterministic installation
+## One-press owner installation
 
-Owner decision, 2026-12-18: the owner will never send the
-[ADR 0135](../decisions/0135-owner-install-command.md) Telegram install command.
-That route existed so agents spend little time preparing an install and the
-install itself is deterministic. Those goals stay. The trigger changes, and the
-owner gets no new step:
+Owner decisions, 2026-12-18: keep the
+[ADR 0135](../decisions/0135-owner-install-command.md) owner-command route, but the
+owner never types the command. The goals stay: little agent preparation and a
+deterministic install.
 
 - **Night:** releases that [ADR 0123](../decisions/0123-model-free-nightly-release-selection.md)
-  admits install in the window without anyone's request.
-- **Day:** the owner asks an agent in ordinary words to install a release
-  ([ADR 0115](../decisions/0115-owner-requested-day-deploys.md)). The agent runs
-  one reviewed command and nothing else. That one command checks the turn's origin,
-  the newest tag, qualification, plan, rollback (including a migration pair), the
-  rehearsal, idle wait, observer binding and arming. Every gap
+  admits install in the window without any request.
+- **Day:** the owner asks an agent in ordinary words ([ADR 0115](../decisions/0115-owner-requested-day-deploys.md)).
+  The agent runs one reviewed command that qualifies the newest tag. It builds the
+  plan, including the rollback and any migration pair, rehearses it and hands the
+  expiring plan to the independent installer. Every gap
   ends in a refusal with an exact reason and no effect. Release-specific values
   come from verified release evidence, not from hand-built kits. Deployment-specific
   pins stay private.
-- **Open design:** a shared-server conversation cannot prove which worker owns the
-  turn, so origin fails closed there
-  ([owner-step defect](OWNER_STEP_DEFECTS.md)). Choose a fix that needs no owner
-  message, through an ADR with an architectural consult, before the one command
-  depends on it. Until then such a request runs from a worker-owned turn.
-- **ADR 0135 route:** no further listener, launcher or bootstrap work. The source
-  stays off by default. Turning it off on an installation and superseding the
-  ADR are separate steps.
+- **Button instead of text:** once the plan is ready, the Hub shows an
+  "Install vX.Y.Z" button in the same topic where the owner asked. The owner's press is the
+  command. It is a Hub-owned control, not model output: the Controller claims the
+  callback through `HubState` and the existing handoff passes it to the
+  installer. The callback is from the configured numeric owner, bound to that exact
+  release and plan digest, accepted only before the plan expires and never replayed.
+  The press replaces the typed message and adds no second confirmation.
+- **Destination:** the topic comes from trusted Hub state for the request, never from
+  model text. When the request's topic cannot be determined unambiguously,
+  refuse. Because the press carries the authority, a
+  shared-server conversation needs no provider change
+  ([owner-step defect](OWNER_STEP_DEFECTS.md)).
+- **Before code:** amend ADR 0135 and REQ-OPS-010 after an architectural consult.
+  That covers the button replacing the typed command, the request topic replacing
+  the single configured topic, and how the installer listener starts. Changing
+  `attended_install` from one topic to the owner's request topics is a
+  trust-configuration change that the owner approves.
 
-Close after one owner request, made in ordinary words, ends in an installation
-where the agent ran only the one command, independently verified.
+Close after one ordinary owner request ends in a press in that topic, and the
+press yields an independently verified installation. The agent runs only the one
+command.
 
 ## Model-free nightly release selection
 
