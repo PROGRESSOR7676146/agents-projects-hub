@@ -27,6 +27,7 @@ _ERROR_MESSAGE = "Claude CLI capabilities could not be verified."
 _REQUIRED_OPTIONS = frozenset(
     {
         "print",
+        "append-system-prompt",
         "output-format",
         "verbose",
         "restricted",
@@ -48,6 +49,7 @@ _REQUIRED_OPTIONS = frozenset(
 _HOST_OPTIONS = frozenset(
     {
         "print",
+        "append-system-prompt",
         "output-format",
         "verbose",
         "permission-mode",
@@ -65,6 +67,11 @@ _OPTION_ENTRY = re.compile(
     r"^ {2}(?:-[A-Za-z],\s*)?--(?P<name>[a-z][a-z0-9-]*)"
     r"(?:[ =](?:<[^>\n]+>|\[[^\]\n]+\]|[A-Z][A-Z0-9_-]*))?"
     r"(?: {2,}.*)?$"
+)
+# The contract is the flag's value; a bare switch would turn it into user text.
+_APPEND_SYSTEM_PROMPT = re.compile(
+    r"^ {2}(?:-[A-Za-z],\s*)?--append-system-prompt[ =]"
+    r"(?:<[^>\n]+>|\[[^\]\n]+\]|[A-Z][A-Z0-9_-]*)(?: |$)"
 )
 _NONE = re.compile(r"(?<![\w-])none(?![\w-])")
 _DONT_ASK = re.compile(r"(?<![\w-])dontAsk(?![\w-])")
@@ -133,6 +140,7 @@ def _has_required_advertisement(
         )
     return (
         confinement
+        and any(_APPEND_SYSTEM_PROMPT.match(stanza) for stanza in entries["append-system-prompt"])
         and (
             not image_input
             or "input-format" in entries

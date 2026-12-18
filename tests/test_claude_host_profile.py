@@ -307,6 +307,12 @@ class ClaudeHostReviewTests(unittest.TestCase):
         )
         unconfined = bypass.replace("  --permission-prompts <mode>", "  --other-prompts <mode>")
         self.assertTrue(_has_required_advertisement(unconfined.encode(), host=True))
+        without_flag = unconfined.replace(
+            "  --append-system-prompt <prompt>  Add text to the end of the default\n", ""
+        )
+        self.assertFalse(_has_required_advertisement(without_flag.encode(), host=True))
+        bare = unconfined.replace("--append-system-prompt <prompt>", "--append-system-prompt")
+        self.assertFalse(_has_required_advertisement(bare.encode(), host=True))
         self.assertFalse(_has_required_advertisement(unconfined.encode()))
         self.assertFalse(_has_required_advertisement(HELP.encode(), host=True))
         self.assertFalse(_has_required_advertisement(bypass.encode(), host=True, image_input=True))

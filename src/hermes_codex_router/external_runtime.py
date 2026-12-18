@@ -57,6 +57,7 @@ from .hub_config import CLAUDE_PROJECT_TOKEN
 from .owned_process_exit import peek_exit_code
 from .provider_limits import ProviderLimit, parse_antigravity_limit, parse_opencode_limit
 from .served_models import LaunchRoute
+from .telegram_interaction import claude_system_prompt
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -455,6 +456,8 @@ class ExternalCliAdapter:
                 "--output-format",
                 "stream-json",
                 "--verbose",
+                "--append-system-prompt",
+                claude_system_prompt(),
                 "--restricted",
                 "--safe-mode",
                 "--settings",

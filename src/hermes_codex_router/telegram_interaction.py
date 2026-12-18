@@ -145,6 +145,16 @@ def telegram_contract_version(runtime: str) -> int:
     )
 
 
+def claude_system_prompt() -> str:
+    """Full contract and Claude note for `--append-system-prompt` (ADR 0013).
+
+    The flag applies to one invocation and is not stored in the session, so
+    every Hub-owned Claude start and resume passes the full text.
+    """
+
+    return telegram_developer_instructions(runtime="claude", new_session=True)
+
+
 def telegram_user_turn_prompt(
     user_turn: str, *, staging_dir: object | None = None, contacts: str = ""
 ) -> str:
@@ -175,8 +185,11 @@ def telegram_turn_prompt(
     staging_dir: object | None = None,
     contacts: str = "",
 ) -> str:
-    """Prompt fallback for runtimes without a native instruction channel."""
+    """Build a provider turn, with the contract only for runtimes without a native channel."""
 
+    if runtime == "claude":
+        # Claude receives the contract through its system prompt instead.
+        return telegram_user_turn_prompt(user_turn, staging_dir=staging_dir, contacts=contacts)
     return "\n\n".join(
         (
             telegram_developer_instructions(runtime=runtime, new_session=new_session),

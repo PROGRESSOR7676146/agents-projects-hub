@@ -1127,6 +1127,44 @@ class ExternalRuntimeTests(unittest.TestCase):
                         session_id=kwargs.get("session_id"),
                     )
 
+    def test_every_claude_invocation_carries_the_contract_in_its_system_prompt(self) -> None:
+        from types import SimpleNamespace
+
+        from hermes_codex_router.claude_file_policy import file_tool_argv
+        from hermes_codex_router.claude_host_profile import ClaudeHostConfig
+        from hermes_codex_router.external_runtime import _sandbox_argv
+        from hermes_codex_router.telegram_interaction import claude_system_prompt
+
+        adapter = ExternalCliAdapter("claude")
+        session = str(uuid.uuid4())
+        with tempfile.TemporaryDirectory() as directory:
+            variants = {
+                "start": adapter.build_argv(
+                    cwd=Path(directory), prompt="start", new_session_id=session
+                ),
+                "resume": adapter.build_argv(
+                    cwd=Path(directory), prompt="next", session_id=session
+                ),
+                "structured": adapter.build_argv(
+                    cwd=Path(directory), prompt="next", session_id=session, structured_input=True
+                ),
+            }
+        host = ClaudeHostConfig(
+            Path("/home/example/project"), Path("/home/example/home"), Path("/usr/bin/claude")
+        )
+        variants["host"] = _sandbox_argv(variants["resume"], host)
+        sandbox = SimpleNamespace(python_executable="python3", profile="editor")
+        variants["file tools"] = file_tool_argv(variants["resume"], cast(Any, sandbox))
+        for name, argv in variants.items():
+            with self.subTest(name):
+                self.assertEqual(argv.count("--append-system-prompt"), 1)
+                self.assertEqual(
+                    argv[argv.index("--append-system-prompt") + 1], claude_system_prompt()
+                )
+                self.assertLess(
+                    argv.index("--append-system-prompt"), argv.index("--permission-mode")
+                )
+
     def test_claude_adapter_verifies_new_identity_and_preserves_terminal_error(self) -> None:
         session = str(uuid.uuid4())
         streams = (
