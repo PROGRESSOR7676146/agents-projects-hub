@@ -77,6 +77,7 @@ class TransitionTests(fixtures.TicketFixture):
             ),
         )
         manifest = json.loads(self.release_manifest.read_bytes())
+        manifest["target_schema_version"] = 62
         manifest["state_backup"]["schema_version"] = 62
         self.write_private(self.release_manifest, deploy.canonical_document(manifest))
         self.enterContext(

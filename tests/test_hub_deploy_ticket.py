@@ -89,6 +89,7 @@ class TicketFixture(StageFixture):
             "configuration": ticket.file_ref(self.hub),
             "active_artifact": {"git_sha": self.old_sha, **ticket.file_ref(old)},
             "rollback_artifact": {"git_sha": "d" * 40, **ticket.file_ref(self.rollback)},
+            "target_schema_version": 7,
             "state_backup": {**ticket.file_ref(self.snapshot), "schema_version": 7},
         }
         self.write_private(self.release_manifest, deploy.canonical_document(data))
@@ -126,6 +127,97 @@ class TicketTests(TicketFixture):
         self.assertNotEqual(result["before"]["consumers"], result["after"]["consumers"])
         self.assertNotIn("manifest", result["after"])
         self.assertNotIn("snapshot", result["after"])
+
+    def test_ordinary_window_still_requires_the_current_snapshot_and_target_schema(self):
+        self.accepted_manifest()
+        manifest = json.loads(self.release_manifest.read_bytes())
+        for change in (
+            {"state_backup": manifest["state_backup"] | {"schema_version": 6}},
+            {"target_schema_version": 8},
+        ):
+            with self.subTest(change=change):
+                self.write_private(
+                    self.release_manifest, deploy.canonical_document(manifest | change)
+                )
+                with self.assertRaises(deploy.Refused):
+                    self.read()
+
+    def migration_baseline(self):
+        self.accepted_manifest()
+        self.snapshot = self.snapshot.rename(self.manifest_dir / "state.db")
+        manifest = json.loads(self.release_manifest.read_bytes())
+        manifest["state_backup"] = {**ticket.file_ref(self.snapshot), "schema_version": 6}
+        self.write_private(self.release_manifest, deploy.canonical_document(manifest))
+        self.write_private(
+            self.manifest_dir / "journal.jsonl",
+            deploy.canonical_document(
+                {
+                    "phase": "manifest_bound",
+                    "sha256": ticket.file_ref(self.release_manifest)["sha256"],
+                }
+            )
+            + b"\n"
+            + b'{"phase":"ACCEPTED"}\n',
+        )
+        prior = self.ops / "plan-migration"
+        shutil.copytree(self.plan_dir, prior)
+        plan = deploy.verify_saved_plan(prior)
+        plan.update(
+            state_schema_before=6,
+            new_runtime=plan["old_runtime"],
+            new_wheel=plan["old_wheel"],
+            new_wheel_sha256=plan["old_wheel_sha256"],
+            rollback_runtime={"git_sha": "d" * 40},
+            rollback_wheel_sha256=manifest["rollback_artifact"]["sha256"],
+        )
+        self.write_prior_plan(prior, plan)
+        return manifest
+
+    def write_prior_plan(self, prior, plan):
+        self.write_private(prior / "plan.json", deploy.canonical_document(deploy.bind_plan(plan)))
+        self.write_private(
+            self.manifest_dir / "metadata.json",
+            deploy.canonical_document({"plan_dir": str(prior), "plan_sha256": ticket.digest(plan)}),
+        )
+
+    def test_same_schema_after_migration_keeps_the_verified_earlier_snapshot(self):
+        manifest = self.migration_baseline()
+        bound = self.read()
+        self.assertEqual(bound, self.read())
+        before = bound["ticket"]["before"]
+        self.assertEqual(before["state_backup"], manifest["state_backup"])
+        self.assertEqual(before["schema"], 7)
+        self.assertEqual(before["databases"]["shared"]["schema_version"], 7)
+        self.assertEqual(bound["ticket"]["rollback"]["git_sha"], self.old_sha)
+
+    def test_snapshot_from_another_window_or_schema_is_not_a_migration(self):
+        manifest = self.migration_baseline()
+        for change in ({"schema_version": 5}, {"schema_version": 8}, {"sha256": "a" * 64}):
+            with self.subTest(change=change):
+                altered = manifest | {"state_backup": manifest["state_backup"] | change}
+                self.write_private(self.release_manifest, deploy.canonical_document(altered))
+                with self.assertRaises(deploy.Refused):
+                    self.read()
+
+    def test_inconsistent_migration_plan_and_missing_binding_refuse(self):
+        self.migration_baseline()
+        prior = self.ops / "plan-migration"
+        original = deploy.verify_saved_plan(prior)
+        for change in (
+            {"state_schema_before": 5},
+            {"state_schema": 8},
+            {"rollback_runtime": {"git_sha": "a" * 40}},
+            {"new_wheel_sha256": "a" * 64},
+        ):
+            with self.subTest(change=change):
+                plan = original | change
+                self.write_prior_plan(prior, plan)
+                with self.assertRaises(deploy.Refused):
+                    self.read()
+        self.write_prior_plan(prior, original)
+        self.write_private(self.manifest_dir / "journal.jsonl", b'{"phase":"ACCEPTED"}\n')
+        with self.assertRaises(deploy.Refused):
+            self.read()
 
     def test_first_project_routing_ticket_refuses_before_archive_on_a_pending_wait(self):
         for tag, sha in (("v1.0.0", self.old_sha), ("v2.0.0", self.new_sha)):

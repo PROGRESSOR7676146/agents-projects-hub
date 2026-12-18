@@ -36,6 +36,14 @@ Configuration bytes, process arguments and environment values stay private to
 their owners. A rollback pauses ticket production until the installation has
 another accepted window.
 
+After an accepted schema migration, the installed manifest still names the
+snapshot taken **before** that migration. Its schema may be older only when
+the accepted plan, the original journal-bound manifest and the verified
+snapshot agree on that history. Configuration amendments retain that snapshot.
+The live databases, installed target, next release and next rollback must
+still agree on the current schema. An older snapshot never authorizes a new
+migration or a database restore.
+
 ## Archived backup evidence
 
 The archive adapter builds the same `before` projection from its verified
