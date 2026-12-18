@@ -153,6 +153,15 @@ class AttendedInstallTests(HubPanelControllerCase):
         self.assertIsNone(self.exchange(raw))
         self.assertEqual(self.send.call_count, 0)
 
+    def test_request_topics_never_follow_a_copied_card(self) -> None:
+        self.service.config = replace(
+            self.config, attended_install=replace(self.route, telegram_thread_id=None)
+        )
+        raw = self.button()
+        raw["callback_query"]["message"]["message_thread_id"] = 8
+        self.assertIsNone(self.exchange(raw))
+        self.assertEqual(self.send.call_count, 0)
+
     def test_other_controller_incarnation_refused(self) -> None:
         self.peer = replace(self.peer, start_ticks=self.peer.start_ticks + 1)
         self.assertIsNone(self.exchange(self.button()))
@@ -183,7 +192,7 @@ class AttendedInstallTests(HubPanelControllerCase):
 
         self.send.side_effect = expire
         with patch(
-            "hermes_codex_router.attended_install.time.monotonic", side_effect=lambda: clock
+            "hermes_codex_router.install_card.time", time=time.time, monotonic=lambda: clock
         ):
             self.assertIsNone(self.exchange(self.button()))
         self.assertTrue((self.endpoint.parent / f"plan-{self.offer.plan_sha256}").exists())

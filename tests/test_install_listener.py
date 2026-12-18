@@ -220,3 +220,61 @@ class InstallListenerTests(HubPanelControllerCase):
         )
         with self.assertRaisesRegex(hub_deploy.Refused, "exactly one"):
             current_request(self.config)
+
+    def test_keyboard_cleanup_failure_cannot_mask_submission(self) -> None:
+        def fail_cleanup(method: str, **kw: Any) -> Any:
+            if method == "editMessageReplyMarkup":
+                raise ValueError("unexpected response")
+            return self.call(method, **kw)
+
+        self.api.call.side_effect = fail_cleanup
+        with self.assertLogs(subject.__name__, level="WARNING") as captured:
+            self.exercise(7)
+        self.assertNotIn("unexpected response", str(captured.output))
+
+    def test_missing_or_mismatched_reply_refuses(self) -> None:
+        self.queue()
+        request = current_request(self.config)
+        for wrong in (None, dict(self.source, message_id=99)):
+
+            def amended(method: str, **kw: Any) -> Any:
+                return dict(self.call(method, **kw), reply_to_message=wrong)
+
+            self.api.call.side_effect = amended
+            with self.assertRaisesRegex(hub_deploy.Refused, "original owner"):
+                publish(self.config, self.api, request, self.offer)
+
+    def test_controller_change_after_publication_stops_listener(self) -> None:
+        self.queue()
+        with (
+            patch.object(subject, "check_plan"),
+            patch.object(
+                subject,
+                "process_identity",
+                return_value=replace(self.peer, start_ticks=self.peer.start_ticks + 1),
+            ),
+        ):
+            self.assertFalse(self.listen())
+        self.assertTrue(self.sent.is_set())
+        self.arm.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_wrong_bot_token_refuses_before_preparation(self) -> None:
+        from scripts import hub_attended_prepare as prep
+
+        with (
+            patch.object(
+                prep.deploy,
+                "load_installation",
+                return_value={
+                    "hub_config": str(self.config.source_path),
+                    "state_db": str(self.config.state_path),
+                },
+            ),
+            patch.object(prep, "load_controller_config", return_value=self.config),
+            patch.object(prep, "read_telegram_token", return_value="654321:fixture"),
+            patch.object(prep, "prepare_and_listen") as listener,
+            self.assertRaisesRegex(hub_deploy.Refused, "bot token"),
+        ):
+            prep.prepare(self.config.registry_path, Mock())
+        listener.assert_not_called()

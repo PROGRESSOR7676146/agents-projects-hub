@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import socket
 import time
@@ -25,7 +26,6 @@ from hermes_codex_router.attended_install import (
 from hermes_codex_router.hub_config import HubConfig
 from hermes_codex_router.install_card import InstallOffer as InstallOffer
 from hermes_codex_router.install_card import LiveCard
-from hermes_codex_router.telegram import TelegramError
 from hermes_codex_router.unix_listener_custody import ProcessIdentity, process_identity
 from scripts import hub_deploy as deploy
 from scripts.hub_install_request import current_request, publish
@@ -199,8 +199,12 @@ def prepare_and_listen(
                             return True
                 return False
             finally:
-                if os.path.lexists(path) and os.path.samestat(path.lstat(), owned):
-                    path.unlink()
+                # Cleanup must preserve both a submission and any uncertain arm error.
+                try:
+                    if os.path.lexists(path) and os.path.samestat(path.lstat(), owned):
+                        path.unlink()
+                except OSError:
+                    logging.getLogger(__name__).warning("Attended socket cleanup failed")
                 if live is not None:
                     try:
                         api.call(
@@ -209,5 +213,5 @@ def prepare_and_listen(
                             message_id=live.card.message_id,
                             reply_markup=json.dumps({"inline_keyboard": []}),
                         )
-                    except (OSError, TelegramError):
-                        pass
+                    except Exception:
+                        logging.getLogger(__name__).warning("Install button cleanup failed")

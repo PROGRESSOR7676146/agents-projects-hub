@@ -135,3 +135,71 @@ class PrepareTests(WindowFixture):
             with self.assertRaisesRegex(deploy.Refused, "temporary rollback"):
                 prep.qualify(self.install, self.input, host, run=self.runner)
             host.review.assert_called_once()
+
+    def test_forward_publications_reach_only_their_bound_plan(self):
+        old = self.prepare_forward()
+        previous = deploy.verify_assets(self.assets / "v1.0.0", "v1.0.0")[1]
+        assets = {tag: deploy.verify_assets(self.assets / tag, tag) for tag in ("v2.0.0", "v3.0.0")}
+
+        def catalog(tag, revision, ops):
+            return {
+                "tag": tag,
+                "git_sha": revision,
+                "catalog_sha256": deploy._asset_catalog_digest(assets[tag][1].parent),
+            }
+
+        publisher, host = Mock(), Mock()
+        publisher.latest.return_value = ("v2.0.0", self.new_sha)
+        publisher.catalog.side_effect = catalog
+        host.review.return_value = True
+
+        def role(tag, sha):
+            return dict(
+                catalog(tag, sha, self.plan),
+                wheel_sha256=hashlib.sha256(assets[tag][1].read_bytes()).hexdigest(),
+            )
+
+        pair = dict(candidate=role("v2.0.0", self.new_sha), rollback=role("v3.0.0", "d" * 40))
+        data = json.dumps(
+            dict(
+                format=1,
+                base=self.old_sha,
+                schema_max=8,
+                attended_only=True,
+                synthetic_rehearsal=True,
+                releases=pair,
+            )
+        ).encode()
+        host.pair.return_value = (data, hashlib.sha256(data).hexdigest())
+        report = Mock(
+            durable_work_preserved=True,
+            manifest_verified=True,
+            rollback_pointer_restored=True,
+            schema_after_rollout=8,
+            schema_after_rollback=8,
+        )
+        for item, name in (
+            (report.active_release, "candidate"),
+            (report.rollback_release, "rollback"),
+        ):
+            item.git_sha = pair[name]["git_sha"]
+            item.sha256 = pair[name]["wheel_sha256"]
+        with (
+            patch.object(prep, "_baseline", return_value=(old, previous, 7, "window")),
+            patch.object(prep, "Publisher", return_value=publisher),
+            patch.object(
+                prep,
+                "verified_assets",
+                side_effect=lambda inst, proof, runner: assets[proof["tag"]],
+            ),
+            patch.object(prep, "run_release_dry_run", return_value=report) as rehearse,
+        ):
+            directory, offer, binding = prep.qualify(
+                self.install, self.input, host, run=self.runner
+            )
+        host.pair.assert_called_once_with(self.new_sha)
+        rehearse.assert_called_once_with(
+            assets["v2.0.0"][1], assets["v3.0.0"][1], same_schema=False
+        )
+        self.assertIsNotNone(binding)
+        admission.check_plan(directory, offer, self.db, self.hub, pair=binding)

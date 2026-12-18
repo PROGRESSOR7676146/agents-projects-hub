@@ -142,12 +142,14 @@ def handle_install_press(service: Any, callback: TopicCallback, update: dict[str
     route = resolve_route(config, callback.thread_id)
     bot = config.hub_bot.telegram_user_id if config.hub_bot else None
     observed = int(time.time())
-    raw = update["callback_query"]
-    msg = raw["message"]
+    raw = update.get("callback_query") if type(update) is dict else None
+    if not isinstance(raw, dict) or not isinstance(raw.get("from"), dict):
+        service.telegram.answer_callback(callback.callback_id, _UNAVAILABLE)
+        return False
+    msg = raw.get("message")
     if (
         getattr(service, "ingress_identity", None) != "hub"
         or getattr(service, "direct_messages_only", False)
-        or type(update) is not dict
         or set(update) != {"update_id", "callback_query"}
         or type(update["update_id"]) is not int
         or not 0 < update["update_id"] < 2**63
@@ -160,6 +162,7 @@ def handle_install_press(service: Any, callback: TopicCallback, update: dict[str
         or raw["from"].get("is_bot") is not False
         or type(bot) is not int
         or bot <= 0
+        or not isinstance(msg, dict)
         or not original(msg, route, bot, bot=True)
         or type(msg.get("date")) is not int
         or msg["date"] <= 0

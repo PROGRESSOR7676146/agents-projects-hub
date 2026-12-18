@@ -66,7 +66,8 @@ def current_request(config: HubConfig) -> Request:
     )
     assert route
     need(
-        row["eligible"] == 1 and row["message_id"] > 0, "missing Hub ingress or fresh worker lease"
+        row["eligible"] == 1 and type(row["message_id"]) is int and row["message_id"] > 0,
+        "missing Hub ingress or fresh worker lease",
     )
     return Request(
         route,
