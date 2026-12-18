@@ -481,6 +481,11 @@ class ExternalQueueWorkerTests(unittest.TestCase):
                 adapter.last_session_id,
             )
             self.assertEqual(adapter.calls, 1)
+            # The contract travels in Claude's system prompt, not in the turn (ADR 0013).
+            self.assertIn("CURRENT USER TURN:\nfictional task", adapter.last_prompt)
+            self.assertNotIn("TELEGRAM INTERACTION CONTRACT", adapter.last_prompt)
+            self.assertNotIn("TELEGRAM TRANSPORT REMINDER", adapter.last_prompt)
+            self.assertNotIn("CLAUDE NOTE", adapter.last_prompt)
         finally:
             worker.close()
 

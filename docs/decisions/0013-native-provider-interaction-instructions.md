@@ -1,6 +1,6 @@
 # ADR 0013: Native provider channels for Telegram interaction instructions
 
-Status: accepted; Codex phase implemented, other provider capability checks planned
+Status: accepted; Codex and Claude phases implemented, other provider capability checks planned
 Date: 2026-09-05
 
 ## Context
@@ -37,6 +37,27 @@ approval, session, and one-writer boundaries.
 6. The Hub continues to own Telegram UI effects and durable delivery. Provider
    instructions cannot send or prove a draft, button, attachment, message part,
    reaction, or delivery receipt.
+
+## Claude phase (2026-12-18)
+
+Claude Code CLI has no thread-level instruction API, but `--append-system-prompt`
+adds text to the system prompt of one invocation and is not stored in the
+session. Every Hub-owned Claude start and resume, including stream-json input
+for images and corrections and the confined and host profiles, therefore passes
+the full current contract and the Claude note there. The user turn keeps the
+per-turn transport metadata, staging directory, optional agent-mail addresses,
+applicable execution-environment orientation and the user text, but no longer
+the stable contract or the Claude note. Claude does not use compact reminders,
+whatever its acknowledged version: the full text costs little after prompt caching,
+and a resumed session would otherwise lose the policy.
+
+The Claude CLI capability check requires `--append-system-prompt` with a text
+argument for confined and host launches; a CLI without it refuses the turn
+before it starts instead of silently dropping the contract. Contract version
+acknowledgement stays as before and is informational for Claude. The channel
+changes no profile permission, tool list or approval owner. Behavioral
+acceptance for short, ambiguous, long and artifact-producing Claude tasks,
+including resumed sessions, remains open as for other providers.
 
 ## Consequences
 

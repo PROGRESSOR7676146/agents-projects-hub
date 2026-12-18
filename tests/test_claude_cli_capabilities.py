@@ -19,6 +19,7 @@ from hermes_codex_router.claude_cli_capabilities import (
 
 OPTIONS = (
     "--print",
+    "--append-system-prompt",
     "--output-format",
     "--verbose",
     "--restricted",
@@ -37,6 +38,9 @@ OPTIONS = (
 )
 HELP = "Usage: claude [options]\nOptions:\n" + "".join(
     f"  {option}  example option\n" for option in OPTIONS
+).replace(
+    "  --append-system-prompt  example option\n",
+    "  --append-system-prompt <prompt>  Add text to the end of the default\n",
 ).replace(
     "  --permission-mode  example option\n",
     "  --permission-mode <mode>  Permission mode\n      Values: default, dontAsk, plan\n",
@@ -149,9 +153,33 @@ class ClaudeCliCapabilitiesTests(unittest.TestCase):
                         "      Values: host, none\n",
                         "",
                     )
+                if option == "--append-system-prompt":
+                    help_text = HELP.replace(
+                        "  --append-system-prompt <prompt>  Add text to the end of the default\n",
+                        "",
+                    )
                 self.help_cli(help_text + f"The {option} switch may exist elsewhere.\n")
                 with self.assertRaises(ClaudeCliCapabilityError):
                     self.require()
+
+    def test_system_prompt_flag_must_take_a_text_argument(self) -> None:
+        row = "  --append-system-prompt <prompt>  Add text to the end of the default\n"
+        for refused in (
+            "  --append-system-prompt  Add text\n",
+            "  --append-system-prompt [default: false]  Enable prompt appending\n",
+            "  --append-system-prompt [deprecated]  Add text\n",
+        ):
+            with self.subTest(refused=refused):
+                self.help_cli(HELP.replace(row, refused))
+                with self.assertRaises(ClaudeCliCapabilityError):
+                    self.require()
+        for accepted in (
+            "  -a, --append-system-prompt <prompt>  Add text\n",
+            "  --append-system-prompt <prompt>\n      Add text to the default system prompt.\n",
+        ):
+            with self.subTest(accepted=accepted):
+                self.help_cli(HELP.replace(row, accepted))
+                self.require()
 
     def test_indented_prose_mention_is_not_an_option_row(self) -> None:
         self.help_cli(

@@ -5,6 +5,11 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Claude receives the Telegram interaction contract through
+  `--append-system-prompt` on every start and resume instead of inside the user
+  turn, so a resumed session keeps the full rules. A Claude CLI without that
+  option refuses the turn (ADR 0013).
+
 ## [0.11.62] - 2026-12-18
 
 - The deployer admits a schema migration that keeps independent topic routing.

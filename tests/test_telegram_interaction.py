@@ -4,6 +4,7 @@ import unittest
 
 from hermes_codex_router.telegram_interaction import (
     TLIVE_APPROVAL_ONLY_MARKER,
+    claude_system_prompt,
     telegram_contract_version,
     telegram_developer_instructions,
     telegram_turn_prompt,
@@ -64,6 +65,37 @@ class TelegramInteractionPromptTests(unittest.TestCase):
         self.assertNotIn(
             "CLAUDE NOTE", telegram_developer_instructions(runtime="codex", new_session=True)
         )
+
+    def test_claude_system_prompt_is_always_the_full_contract_and_note(self) -> None:
+        prompt = claude_system_prompt()
+        self.assertEqual(
+            prompt, telegram_developer_instructions(runtime="claude", new_session=True)
+        )
+        self.assertIn("TELEGRAM INTERACTION CONTRACT v3", prompt)
+        self.assertIn("CLAUDE NOTE", prompt)
+        self.assertNotIn("CURRENT USER TURN", prompt)
+
+    def test_claude_turn_carries_only_transport_metadata_and_user_text(self) -> None:
+        for new_session in (True, False):
+            prompt = telegram_turn_prompt(
+                "Create a report.",
+                runtime="claude",
+                new_session=new_session,
+                staging_dir="/home/example/project/.hub/staging/job",
+                contacts="AGENT MAIL FOR THIS TURN:\nexample",
+            )
+            with self.subTest(new_session=new_session):
+                self.assertEqual(
+                    prompt,
+                    telegram_user_turn_prompt(
+                        "Create a report.",
+                        staging_dir="/home/example/project/.hub/staging/job",
+                        contacts="AGENT MAIL FOR THIS TURN:\nexample",
+                    ),
+                )
+                self.assertNotIn("TELEGRAM INTERACTION CONTRACT", prompt)
+                self.assertNotIn("TELEGRAM TRANSPORT REMINDER", prompt)
+                self.assertNotIn("CLAUDE NOTE", prompt)
 
     def test_existing_session_receives_compact_transport_reminder(self) -> None:
         prompt = telegram_developer_instructions(runtime="opencode", new_session=False)

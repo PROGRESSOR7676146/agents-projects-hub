@@ -200,14 +200,17 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
 - Central Telegram ingress routes ordinary group input and Replies to the selected
   topic executor. Mentions do not route. Forwarded messages remain passive.
 - Versioned provider-neutral Telegram interaction instructions now seed new
-  Codex, OpenCode, Antigravity, Gemini-compatible, and Hermes sessions. Codex
-  receives Contract v2 through native app-server `developerInstructions` on
-  thread start and resume; its stable contract is no longer embedded in the
-  user turn. Other providers retain the bounded prompt fallback until their
-  native channel passes separate capability and behavioral acceptance. Existing
-  sessions receive the full current contract once after rollout; its version is
-  acknowledged only after a successful provider turn, then compact reminders
-  avoid paying the full contract cost repeatedly. Both forms explicitly require
+  Codex, Claude, OpenCode, Antigravity, Gemini-compatible, and Hermes sessions. Codex
+  receives Contract v3 through native app-server `developerInstructions` on
+  thread start and resume. Claude receives the full v3 contract and its note
+  through `--append-system-prompt` on every Hub-owned start and resume, which
+  its CLI capability check requires (ADR 0013); behavioral acceptance is open.
+  Neither embeds the stable contract in the user turn. Other providers retain
+  the bounded prompt fallback until their
+  native channel passes separate capability and behavioral acceptance. Except
+  for Claude, existing sessions receive the full current contract once after
+  rollout; its version is acknowledged only after a successful provider turn,
+  then compact reminders avoid paying the full contract cost repeatedly. Both forms explicitly require
   one focused question before drafting when missing audience, facts, format, or
   language materially changes the requested deliverable. Provider-specific notes tune
   presentation without changing safety authority. Local `doctor` diagnostics
