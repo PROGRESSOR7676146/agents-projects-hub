@@ -2859,7 +2859,12 @@ def apply_window(
                     and info[DECLARATION] == runtime[DECLARATION],
                     "previous runtime declaration capability changed",
                 )
-            if plan["state_schema"] >= 63 and (label != "old_runtime" or same_schema):
+            # A migration from schema 63 also records the installed runtime's own
+            # capability: only it, not the rollback build, proves the live routing.
+            if plan["state_schema"] >= 63 and (
+                label != "old_runtime"
+                or plan.get("state_schema_before", plan["state_schema"]) >= 63
+            ):
                 handoff_modes[label] = handoff.mode(info)
 
         def check_handoff():
@@ -2869,6 +2874,7 @@ def apply_window(
                     handoff_modes["old_runtime" if same_schema else "rollback_runtime"],
                     handoff_modes["new_runtime"],
                     migrating=not same_schema,
+                    installed=None if same_schema else handoff_modes.get("old_runtime"),
                 )
 
         check_handoff()

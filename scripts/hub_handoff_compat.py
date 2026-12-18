@@ -1,4 +1,4 @@
-"""Read-only guard for the schema-63 and schema-64 handoff transitions (ADR 0131–0134).
+"""Read-only guard for the schema-63 and schema-64 handoff transitions (ADR 0131–0134, 0137).
 
 Standalone: a stopped or broken candidate cannot be our state inspector.
 No provider input, session text or deployment path is returned to the journal.
@@ -32,13 +32,23 @@ def mode(info: dict) -> str:
 
 
 def require_transition(
-    path: Path, previous: str, candidate: str, *, migrating: bool = False
+    path: Path,
+    previous: str,
+    candidate: str,
+    *,
+    migrating: bool = False,
+    installed: str | None = None,
 ) -> None:
     # In a migration previous denotes the rollback build, not the live source.
     # Never infer that routing has already changed from that build's capability.
-    if migrating and TOPIC in (previous, candidate):
+    # Only the verified installed runtime proves the routing in effect (ADR 0137).
+    if installed is not None and not migrating:
+        raise ValueError("installed routing evidence applies only to a migration")
+    if migrating and TOPIC in (installed, previous, candidate):
+        if installed == previous == candidate == TOPIC:
+            return
         raise ValueError("topic routing requires a separate same-schema transition")
-    if migrating and PROJECT in (previous, candidate):
+    if migrating and PROJECT in (installed, previous, candidate):
         raise ValueError("project routing requires a separate same-schema transition")
     if previous == PROJECT and candidate not in (PROJECT, TOPIC):
         raise ValueError("use the verified rollback window to leave project routing")
