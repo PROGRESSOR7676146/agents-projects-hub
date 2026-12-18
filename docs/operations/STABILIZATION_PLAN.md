@@ -180,6 +180,11 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   and check the unsupported-client caption separately. A server receipt proves the API operation;
   only the client check establishes what the owner sees. Telegram currently refuses bot
   widgets in production (`INPUT_MEDIA_WIDGET_NOT_ALLOWED`); the owner then gets one notice.
+- Claude contract channel (ADR 0013): after installation, a Claude topic receives the Telegram
+  contract through `--append-system-prompt` on every start and resume. Check a short, an
+  ambiguous, a long and an artifact-producing task, the long one in a resumed session: an early
+  understanding message, progress updates and the artifact rules hold without the contract in
+  the user turn.
 - Definite Claude refusal: after installation, a Claude turn on a model the route refuses
   before any output ends as failed with one "choose another model: /model" notice, and the
   project is not paused. An Antigravity model refusal still pauses unless the launch check of
