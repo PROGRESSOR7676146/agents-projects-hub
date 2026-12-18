@@ -481,6 +481,8 @@ class ExternalQueueWorkerTests(unittest.TestCase):
                 adapter.last_session_id,
             )
             self.assertEqual(adapter.calls, 1)
+            # A rollback must send the full rules on the first transcript-based resume.
+            self.assertEqual(worker.state.telegram_contract_version(session.session_id), 0)
             # The contract travels in Claude's system prompt, not in the turn (ADR 0013).
             self.assertIn("CURRENT USER TURN:\nfictional task", adapter.last_prompt)
             self.assertNotIn("TELEGRAM INTERACTION CONTRACT", adapter.last_prompt)

@@ -30,7 +30,7 @@ class PreparedResultPublication:
     telegram_html: str
     provider_session_id: str | None
     actual_model: str | None
-    telegram_contract_version: int
+    telegram_contract_version: int | None
     artifacts: tuple[ValidatedArtifact, ...] = ()
     safe_metadata_json: str | None = None
     letter: AgentLetterDraft | None = None

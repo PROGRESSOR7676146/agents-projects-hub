@@ -5,6 +5,7 @@ import unittest
 from hermes_codex_router.telegram_interaction import (
     TLIVE_APPROVAL_ONLY_MARKER,
     claude_system_prompt,
+    telegram_contract_checkpoint,
     telegram_contract_version,
     telegram_developer_instructions,
     telegram_turn_prompt,
@@ -19,6 +20,14 @@ class TelegramInteractionPromptTests(unittest.TestCase):
         self.assertEqual(telegram_contract_version("opencode"), 1)
         self.assertEqual(telegram_contract_version("antigravity"), 1)
         self.assertEqual(telegram_contract_version("hermes"), 1)
+
+    def test_only_claude_preserves_the_prior_checkpoint_for_rollback(self) -> None:
+        self.assertIsNone(telegram_contract_checkpoint("claude"))
+        for runtime in ("codex", "opencode", "antigravity", "hermes"):
+            with self.subTest(runtime=runtime):
+                self.assertEqual(
+                    telegram_contract_checkpoint(runtime), telegram_contract_version(runtime)
+                )
 
     def test_choice_rule_reaches_full_contract_and_reminder(self) -> None:
         for runtime in ("codex", "claude"):
