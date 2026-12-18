@@ -5,9 +5,13 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.62] - 2026-12-18
+
 - The deployer admits a schema migration that keeps independent topic routing.
   The installed, rollback and candidate runtimes must all report `topic-reader`.
   Every other routing change in a migration is still refused (ADR 0137).
+- Install over 0.11.59 with attendance and the 0.11.60 rollback. Same
+  application code and epochs as 0.11.61.
 
 ## [0.11.61] - 2026-12-18
 

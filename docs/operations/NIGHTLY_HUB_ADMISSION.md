@@ -214,6 +214,10 @@ rollback as an install target. Reserve feature-defaults epoch 7 for its
 disabled capabilities. Qualify a matching kit and archive reader
 before considering later unattended updates.
 
+Version 0.11.62 keeps the 0.11.61 epochs and adds only the deployer rule
+of ADR 0137. Use it, not 0.11.61, for the attended 63 to 64 upgrade with the
+0.11.60 rollback.
+
 A new epoch requires qualification of a new kit. Repeating capsule activation after
 a lost observation verifies the same generation before recording the outcome. Keep the
 recovery checkout and archived rollback wheels for retained plans.
