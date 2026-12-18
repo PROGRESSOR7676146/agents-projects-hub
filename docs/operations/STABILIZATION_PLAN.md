@@ -24,14 +24,35 @@ Next trigger: [revised delivery scope](#revised-delivery-scope) and the
 [continuation plan](NEXT_DEVELOPMENT_SESSION.md); live/[backup adoption](INSTALLED_BACKUP.md) stays separate.
 Keep deployment and live evidence private.
 
-## Owner-command installation
+## Agent-run deterministic installation
 
-[ADR 0135](../decisions/0135-owner-install-command.md): admission, plan and route
-amendment checks covered offline on schema 63. Before opt-in, qualify the independent listener, exact Controller
-pin and deployment-specific launch adapter, including interruption, no replay, drain,
-backup, guarded return, observer delivery and archive adoption. First install through an
-existing approved route. Close only after a real owner command, not an acceptance actor,
-produces an independently verified result without changing providers.
+Owner decision, 2026-12-18: the owner will never send the
+[ADR 0135](../decisions/0135-owner-install-command.md) Telegram install command.
+That route existed so agents spend little time preparing an install and the
+install itself is deterministic. Those goals stay. The trigger changes, and the
+owner gets no new step:
+
+- **Night:** releases that [ADR 0123](../decisions/0123-model-free-nightly-release-selection.md)
+  admits install in the window without anyone's request.
+- **Day:** the owner asks an agent in ordinary words to install a release
+  ([ADR 0115](../decisions/0115-owner-requested-day-deploys.md)). The agent runs
+  one reviewed command and nothing else. That one command checks the turn's origin,
+  the newest tag, qualification, plan, rollback (including a migration pair), the
+  rehearsal, idle wait, observer binding and arming. Every gap
+  ends in a refusal with an exact reason and no effect. Release-specific values
+  come from verified release evidence, not from hand-built kits. Deployment-specific
+  pins stay private.
+- **Open design:** a shared-server conversation cannot prove which worker owns the
+  turn, so origin fails closed there
+  ([owner-step defect](OWNER_STEP_DEFECTS.md)). Choose a fix that needs no owner
+  message, through an ADR with an architectural consult, before the one command
+  depends on it. Until then such a request runs from a worker-owned turn.
+- **ADR 0135 route:** no further listener, launcher or bootstrap work. The source
+  stays off by default. Turning it off on an installation and superseding the
+  ADR are separate steps.
+
+Close after one owner request, made in ordinary words, ends in an installation
+where the agent ran only the one command, independently verified.
 
 ## Model-free nightly release selection
 

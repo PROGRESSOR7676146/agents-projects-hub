@@ -1,7 +1,7 @@
 # Next session: topic routing and recovery
 
 Qualify [topic rollback](../decisions/0134-topic-recipients.md) and the
-[owner-command installer](STABILIZATION_PLAN.md#owner-command-installation) separately.
+[agent-run installation command](STABILIZATION_PLAN.md#agent-run-deterministic-installation) separately.
 
 ## Model-free nightly release selection
 
