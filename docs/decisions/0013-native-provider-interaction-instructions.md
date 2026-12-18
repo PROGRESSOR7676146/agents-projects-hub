@@ -53,8 +53,10 @@ and a resumed session would otherwise lose the policy.
 
 The Claude CLI capability check requires `--append-system-prompt` with a text
 argument for confined and host launches; a CLI without it refuses the turn
-before it starts instead of silently dropping the contract. Contract version
-acknowledgement stays as before and is informational for Claude. The channel
+before it starts instead of silently dropping the contract. A Claude turn
+leaves the stored contract version unchanged. A previous runtime can then
+send the full contract on resume if the transcript lacks the current version.
+Sessions with a previously acknowledged contract retain that marker. The channel
 changes no profile permission, tool list or approval owner. Behavioral
 acceptance for short, ambiguous, long and artifact-producing Claude tasks,
 including resumed sessions, remains open as for other providers.

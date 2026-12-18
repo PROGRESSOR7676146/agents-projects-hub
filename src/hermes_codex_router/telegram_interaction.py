@@ -145,6 +145,16 @@ def telegram_contract_version(runtime: str) -> int:
     )
 
 
+def telegram_contract_checkpoint(runtime: str) -> int | None:
+    """Preserve the last version a transcript-based rollback can rely on.
+
+    Claude's system prompt is invocation-local. Leave its stored version
+    untouched so an older worker sends the full contract when needed.
+    """
+
+    return None if runtime == "claude" else telegram_contract_version(runtime)
+
+
 def claude_system_prompt() -> str:
     """Full contract and Claude note for `--append-system-prompt` (ADR 0013).
 

@@ -142,6 +142,7 @@ from .telegram_delivery_hold_ingress import (
     try_handle_telegram_delivery_hold_callback,
 )
 from .telegram_interaction import (
+    telegram_contract_checkpoint,
     telegram_contract_version,
     telegram_developer_instructions,
 )
@@ -1162,7 +1163,7 @@ class ProjectHubService:
                     telegram_html=prepared_result.telegram_html,
                     provider_session_id=provider_session_id,
                     actual_model=actual_model,
-                    telegram_contract_version=contract_version,
+                    telegram_contract_version=telegram_contract_checkpoint(agent.runtime),
                     artifacts=artifacts.artifacts,
                 )
             )

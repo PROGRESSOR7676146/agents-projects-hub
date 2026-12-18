@@ -40,7 +40,11 @@ from .telegram import (
     parse_topic_message,
 )
 from .telegram_activity import telegram_activity
-from .telegram_interaction import telegram_contract_version, telegram_turn_prompt
+from .telegram_interaction import (
+    telegram_contract_checkpoint,
+    telegram_contract_version,
+    telegram_turn_prompt,
+)
 from .telegram_multipart import send_telegram_html_parts
 from .telegram_quoted_context import with_quoted_context
 from .topic_execution import require_inline_topic
@@ -438,9 +442,9 @@ class ExternalAgentService:
                 ),
             ),
         )
-        self.state.acknowledge_telegram_contract(
-            session.session_id, telegram_contract_version(self.agent.runtime)
-        )
+        checkpoint = telegram_contract_checkpoint(self.agent.runtime)
+        if checkpoint is not None:
+            self.state.acknowledge_telegram_contract(session.session_id, checkpoint)
         if result.provider_session_id and result.provider_session_id != session.provider_session_id:
             session = self.state.bind_provider_session(
                 session.session_id, result.provider_session_id, None
@@ -707,9 +711,9 @@ class ExternalAgentService:
             )
             return True
         self.state.finish_dispatch(dispatch_id, success=True)
-        self.state.acknowledge_telegram_contract(
-            session.session_id, telegram_contract_version(self.agent.runtime)
-        )
+        checkpoint = telegram_contract_checkpoint(self.agent.runtime)
+        if checkpoint is not None:
+            self.state.acknowledge_telegram_contract(session.session_id, checkpoint)
         if result.provider_session_id and result.provider_session_id != session.provider_session_id:
             session = self.state.bind_provider_session(
                 session.session_id, result.provider_session_id, None
