@@ -61,7 +61,7 @@ from .state_errors import ConnectPermissionSelectionChanged
 from .state_runtime_health import REPEATED_REFUSAL_LIMIT, REQUEST_REFUSAL_CODES
 from .supervisor import CodexAppServerSupervisor
 from .telegram_interaction import (
-    telegram_contract_version,
+    telegram_contract_checkpoint,
     telegram_developer_instructions,
 )
 from .turn_observation import TurnObservation
@@ -1196,7 +1196,7 @@ class ExternalQueueWorker:
                 telegram_html=prepared_result.telegram_html,
                 provider_session_id=thread.thread_id,
                 actual_model=thread.model,
-                telegram_contract_version=telegram_contract_version(self.agent.runtime),
+                telegram_contract_version=telegram_contract_checkpoint(self.agent.runtime),
                 artifacts=artifacts.artifacts,
                 letter=letter.draft,
             )
@@ -1409,7 +1409,7 @@ class ExternalQueueWorker:
                 telegram_html=prepared_result.telegram_html,
                 provider_session_id=result.provider_session_id,
                 actual_model=actual_model,
-                telegram_contract_version=telegram_contract_version(self.agent.runtime),
+                telegram_contract_version=telegram_contract_checkpoint(self.agent.runtime),
                 artifacts=artifacts.artifacts,
                 safe_metadata_json=prepared_result.safe_metadata_json,
                 letter=letter.draft,

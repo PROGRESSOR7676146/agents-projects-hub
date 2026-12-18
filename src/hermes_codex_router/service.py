@@ -139,6 +139,7 @@ from .telegram import (
     parse_topic_rename,
 )
 from .telegram_interaction import (
+    telegram_contract_checkpoint,
     telegram_contract_version,
     telegram_developer_instructions,
 )
@@ -1159,7 +1160,7 @@ class ProjectHubService:
                     telegram_html=prepared_result.telegram_html,
                     provider_session_id=provider_session_id,
                     actual_model=actual_model,
-                    telegram_contract_version=contract_version,
+                    telegram_contract_version=telegram_contract_checkpoint(agent.runtime),
                     artifacts=artifacts.artifacts,
                 )
             )
