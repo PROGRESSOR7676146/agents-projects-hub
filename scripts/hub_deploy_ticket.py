@@ -146,6 +146,45 @@ def consumers(plan, source, runner):
     return before, after
 
 
+def check_installed_snapshot(installation, status, manifest, schema):
+    """The accepted window took its snapshot before any migration (ADR 0117)."""
+    backup = manifest["state_backup"]
+    source = backup["schema_version"]
+    deploy.need(
+        type(source) is int
+        and 0 < source <= schema
+        and manifest["target_schema_version"] == status["schema"] == schema,
+        "accepted manifest schema differs from the live baseline",
+    )
+    if status["rollback_target"] == "previous":
+        deploy.need(source == schema, "snapshot schema differs without an accepted migration")
+        return
+
+    # Prove the historical snapshot from the accepted migration. The next
+    # deployment and its rollback still have to use the current schema.
+    window, _, prior = deploy._accepted_window(installation)
+    original = window / deploy.MANIFEST
+    raw = deploy._private_bytes(original)
+    bound = [
+        row["sha256"]
+        for row in deploy._journal_rows(window / "journal.jsonl")
+        if row["phase"] == "manifest_bound"
+    ]
+    deploy.need(
+        status["rollback_target"] == "rollback_release"
+        and window.name == status["id"]
+        and source == prior["state_schema_before"] < prior["state_schema"] == schema
+        and bound == [hashlib.sha256(raw).hexdigest()]
+        and deploy._manifest_document(raw, original)["state_backup"] == backup
+        and backup["path"] == str(window / "state.db")
+        and prior["new_runtime"]["git_sha"] == manifest["active_artifact"]["git_sha"]
+        and prior["new_wheel_sha256"] == manifest["active_artifact"]["sha256"]
+        and prior["rollback_runtime"]["git_sha"] == manifest["rollback_artifact"]["git_sha"]
+        and prior["rollback_wheel_sha256"] == manifest["rollback_artifact"]["sha256"],
+        "installed snapshot does not match the accepted migration",
+    )
+
+
 def installed_manifest(installation, plan, previous, runner):
     status = deploy.window_status(installation)
     deploy.need(
@@ -169,10 +208,10 @@ def installed_manifest(installation, plan, previous, runner):
         and active["git_sha"] == previous["git_sha"]
         and active["sha256"] == previous["wheel"]["sha256"]
         and manifest["configuration"] == file_ref(Path(installation["hub_config"]))
-        and manifest["state_backup"]["schema_version"] == plan["state_schema"]
         and descriptor == file_ref(path),
         "accepted manifest differs from the live baseline",
     )
+    check_installed_snapshot(installation, status, manifest, plan["state_schema"])
     return {
         "installation_manifest": descriptor,
         "active_artifact": active,
