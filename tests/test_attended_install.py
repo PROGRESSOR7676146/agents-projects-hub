@@ -16,8 +16,9 @@ from typing import Any, cast
 from unittest.mock import Mock, patch
 
 from hermes_codex_router import _build_info
-from hermes_codex_router.attended_install import InstallOffer, endpoint, receive_install
+from hermes_codex_router.attended_install import endpoint, receive_install
 from hermes_codex_router.hub_config import InstallRoute
+from hermes_codex_router.install_card import InstallCard, InstallOffer, LiveCard
 from hermes_codex_router.telegram import TelegramError, _InternalSyntheticTopicUpdate
 from hermes_codex_router.unix_listener_custody import process_identity
 from tests.test_topic_panel_controller import (
@@ -26,6 +27,7 @@ from tests.test_topic_panel_controller import (
     HUB_BOT_ID,
     HubPanelControllerCase,
     message_update,
+    press,
 )
 
 
@@ -37,6 +39,13 @@ class AttendedInstallTests(HubPanelControllerCase):
         self.now = int(time.time())
         self.offer = InstallOffer(
             "v1.2.58", "a" * 40, "b" * 40, "c" * 64, self.now - 1, self.now + 120
+        )
+        self.live = LiveCard(
+            self.route,
+            self.offer,
+            HUB_BOT_ID,
+            InstallCard(5, 100, self.now, "1" * 32),
+            time.monotonic() + 90,
         )
         self.peer = process_identity(os.getpid())
         self.endpoint = endpoint(self.config.state_path)
@@ -50,6 +59,7 @@ class AttendedInstallTests(HubPanelControllerCase):
         self.addCleanup(self.pool.shutdown)
         self.receipt: dict[str, Any] = {
             "message_id": 500,
+            "is_topic_message": True,
             "message_thread_id": 7,
             "chat": {"id": CHAT, "type": "supergroup"},
             "from": {"id": HUB_BOT_ID, "is_bot": True},
@@ -63,9 +73,16 @@ class AttendedInstallTests(HubPanelControllerCase):
     def update(self, n: int = 1, text: str = "Ставь .58", **kw: Any) -> dict[str, object]:
         return message_update(n, text, date=self.now, **kw)
 
+    def button(self, n: int = 1, **changes: Any) -> dict[str, Any]:
+        raw = cast(dict[str, Any], press(str(n), self.live.token, message_id=100, **changes))
+        raw["update_id"] = n
+        msg = raw["callback_query"]["message"]
+        msg.update(text=self.live.text, reply_markup=self.live.markup, date=self.now)
+        return raw
+
     def listen(self) -> Any:
         with self.listener.accept()[0] as conn:
-            return receive_install(conn, self.service.config, self.peer, self.offer)
+            return receive_install(conn, self.service.config, self.peer, self.live)
 
     def exchange(self, update: dict[str, object]) -> Any:
         pending = self.pool.submit(self.listen)
@@ -73,80 +90,103 @@ class AttendedInstallTests(HubPanelControllerCase):
         self.assertEqual(self.jobs(), 0)
         return pending.result(timeout=4)
 
-    def test_exact_owner_handoff_and_one_use(self) -> None:
-        update = self.update(
-            reply_to_message={"message_id": 7, "forum_topic_created": {"name": "test"}}
-        )
-        result = self.exchange(update)
-        self.assertEqual(result.offer, self.offer)
-        self.assertEqual((result.update_id, result.message_id, result.receipt_id), (1, 1, 500))
-        self.assertEqual(result.route, self.route)
-        self.assertFalse(self.handle(update))
-        self.assertIsNone(self.exchange(self.update(2, "/install v1.2.58")))
-        self.assertEqual(self.send.call_count, 1)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM agent_sessions").fetchone()[0], 0)
-
-    def test_only_plain_owner_command(self) -> None:
-        for n, fields in enumerate(
-            (
-                {"sender_id": ACTOR},
-                {"message_thread_id": 8},
-                {"sender_chat": {}},
-                {"via_bot": {}},
-                {"edit_date": 1},
-                {"quote": {}},
-                {"external_reply": {}},
-                {"reply_to_message": {"message_id": 8}},
-                {"entities": [{"type": "blockquote"}]},
-                {"photo": [{}]},
-                {"media_group_id": "group"},
-                {"business_connection_id": "x"},
-                {"chat_id": -200},
-                {"from": {"id": 42}},
-            ),
-            1,
-        ):
-            with self.subTest(fields=fields):
-                self.handle(self.update(n, **cast(dict[str, Any], fields)))
-        for n, text in enumerate(
-            (
-                "/install latest",
-                "/install v1.2.58 --yes",
-                "/install@example_other_bot v1.2.58",
-                "/install v1.2.58\nсейчас",
-            ),
-            100,
-        ):
-            self.handle(self.update(n, text))
-        self.assertEqual((self.send.call_count, self.jobs()), (0, 0))
+    def test_retired_text_never_arms(self) -> None:
+        for n, text in enumerate(("Ставь .58", "/install v1.2.58"), 1):
+            self.assertTrue(self.handle(self.update(n, text)))
+        self.assertEqual((self.jobs(), self.send.call_count), (0, 0))
         self.listener.settimeout(0.02)
         with self.assertRaises(TimeoutError):
             self.listener.accept()
 
-    def test_stale_and_wrong_target_are_not_commands_for_another_offer(self) -> None:
-        self.assertIsNone(self.exchange(self.update(text="Ставь .59")))
-        self.assertIsNone(self.exchange(self.update(2, "/install v2.2.58")))
-        self.offer = replace(self.offer, source_sha="d" * 40)
-        self.assertIsNone(self.exchange(self.update(3)))
-        self.assertEqual(self.send.call_count, 0)
-
-    def test_no_receiver_never_falls_back_to_a_model(self) -> None:
-        self.listener.close()
-        self.assertTrue(self.handle(self.update()))
-        self.assertIn("не запущена", self.telegram.sent[-1][2])
-        self.assertEqual(self.jobs(), 0)
-
-    def test_ack_loss_burns_offer_without_launch_or_retry(self) -> None:
-        self.receipt["message_thread_id"] = 9
-        self.assertIsNone(self.exchange(self.update()))
-        self.receipt["message_thread_id"] = 7
-        self.assertIsNone(self.exchange(self.update(2)))
+    def test_exact_owner_handoff_and_one_use(self) -> None:
+        update = self.button()
+        result = self.exchange(update)
+        self.assertEqual(result.offer, self.offer)
+        self.assertEqual((result.update_id, result.message_id, result.receipt_id), (1, 100, 500))
+        self.assertEqual(result.route, self.route)
+        self.assertEqual(result.callback_id, "1")
+        self.assertFalse(self.handle(update))
+        self.assertIsNone(self.exchange(self.button(2)))
         self.assertEqual(self.send.call_count, 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM agent_sessions").fetchone()[0], 0)
+
+    def test_wrong_author_origin_or_inaccessible_never_opens_socket(self) -> None:
+        for n, changes in enumerate(
+            (
+                dict(date=0),
+                dict(forward_origin={}),
+                dict(is_topic_message=False),
+                dict(message_thread_id=8),
+                dict(via_bot={}),
+                dict(edit_date=self.now),
+            ),
+            1,
+        ):
+            update = self.button(n)
+            update["callback_query"]["message"].update(changes)
+            self.handle(update)
+        self.handle(self.button(8, sender_id=ACTOR))
+        self.handle(self.button(9, author_id=HUB_BOT_ID + 1))
+        self.handle(_InternalSyntheticTopicUpdate(self.button(10)))
+        self.service.ingress_identity = "codex"
+        self.handle(self.button(11))
+        self.service.ingress_identity = "hub"
+        self.service.config = self.config
+        self.handle(self.button(12))
+        self.assertEqual((self.jobs(), self.send.call_count), (0, 0))
+        self.listener.settimeout(0.02)
+        with self.assertRaises(TimeoutError):
+            self.listener.accept()
+
+    def test_copied_card_tampered_data_and_misleading_button(self) -> None:
+        for n, changes in enumerate(
+            (dict(message_id=101), dict(text="other"), dict(reply_markup={})), 1
+        ):
+            raw = self.button(n)
+            raw["callback_query"]["message"].update(changes)
+            self.assertIsNone(self.exchange(raw))
+        raw = self.button(4)
+        raw["callback_query"]["data"] = "hi:" + "0" * 40
+        self.assertIsNone(self.exchange(raw))
+        raw = self.button(5)
+        self.live = replace(self.live, offer=replace(self.offer, plan_sha256="e" * 64))
+        self.assertIsNone(self.exchange(raw))
+        self.assertEqual(self.send.call_count, 0)
 
     def test_other_controller_incarnation_refused(self) -> None:
         self.peer = replace(self.peer, start_ticks=self.peer.start_ticks + 1)
-        self.assertIsNone(self.exchange(self.update()))
+        self.assertIsNone(self.exchange(self.button()))
+
+    def test_controller_must_be_clean_and_target_newer(self) -> None:
+        for n, fields in enumerate(
+            (dict(CLEAN_TREE=False), dict(GIT_SHA="b" * 40), dict(PACKAGE_VERSION="1.2.58")), 1
+        ):
+            with patch.multiple(_build_info, **cast(dict[str, Any], fields)):
+                self.assertIsNone(self.exchange(self.button(n)))
         self.assertEqual(self.send.call_count, 0)
+
+    def test_monotonic_expiry_and_plan_expiry(self) -> None:
+        live = self.live
+        self.live = replace(live, deadline=time.monotonic() - 1)
+        self.assertIsNone(self.exchange(self.button()))
+        self.live = replace(live, offer=replace(self.offer, expires_at=self.now))
+        self.assertIsNone(self.exchange(self.button(2)))
+        self.assertEqual(self.send.call_count, 0)
+
+    def test_expiry_after_ack_is_not_a_grant(self) -> None:
+        clock = time.monotonic()
+
+        def expire(method: str, **kwargs: Any) -> dict[str, Any]:
+            nonlocal clock
+            clock += 100
+            return {**self.receipt, "text": kwargs["text"]}
+
+        self.send.side_effect = expire
+        with patch(
+            "hermes_codex_router.attended_install.time.monotonic", side_effect=lambda: clock
+        ):
+            self.assertIsNone(self.exchange(self.button()))
+        self.assertTrue((self.endpoint.parent / f"plan-{self.offer.plan_sha256}").exists())
 
     def test_fresh_full_version_reaches_separate_process_with_real_peer_identity(self) -> None:
         # The server gets the Controller PID from an independent supervisor, not the packet.
@@ -161,14 +201,7 @@ class AttendedInstallTests(HubPanelControllerCase):
         process = context.Process(target=accept)
         process.start()
         try:
-            self.assertTrue(
-                self.handle(
-                    self.update(
-                        text="/install v1.2.58",
-                        entities=[{"offset": 0, "length": 8, "type": "bot_command"}],
-                    )
-                )
-            )
+            self.assertTrue(self.handle(self.button()))
             self.assertTrue(receiver.poll(4))
             pid, admission = receiver.recv()
             self.assertNotEqual(os.getpid(), pid)
@@ -181,20 +214,6 @@ class AttendedInstallTests(HubPanelControllerCase):
                 process.terminate()
                 process.join(4)
         self.assertEqual(process.exitcode, 0)
-
-    def test_synthetic_stale_and_disabled_input_cannot_open_socket(self) -> None:
-        self.handle(_InternalSyntheticTopicUpdate(self.update()))
-        self.now -= 120
-        self.handle(self.update(2))
-        self.now += 120
-        self.service.config = self.config
-        self.handle(self.update(3, "/install v1.2.58"))
-        self.service.config = replace(self.config, attended_install=self.route)
-        self.handle(self.update(3, "/install v1.2.58"))
-        self.assertEqual((self.jobs(), self.send.call_count), (0, 0))
-        self.listener.settimeout(0.02)
-        with self.assertRaises(TimeoutError):
-            self.listener.accept()
 
     def test_install_does_not_steal_ordinary_prose_or_other_bot_input(self) -> None:
         from hermes_codex_router.controller_install import try_install
@@ -228,61 +247,40 @@ class AttendedInstallTests(HubPanelControllerCase):
             return value
 
         with patch("hermes_codex_router.controller_install.read_packet", side_effect=lose_final):
-            self.assertEqual(self.exchange(self.update()).offer, self.offer)
-        self.assertIn("Не повторяйте", self.telegram.sent[-1][2])
-        self.assertIsNone(self.exchange(self.update(2)))
-        self.assertIn("попытк", self.telegram.sent[-1][2])
+            self.assertEqual(self.exchange(self.button()).offer, self.offer)
+        self.assertIn("Не повторяйте", self.telegram.callbacks[-1][1])
+        self.assertIsNone(self.exchange(self.button(2)))
+        self.assertIn("попытк", self.telegram.callbacks[-1][1])
         self.assertEqual(self.send.call_count, 1)
 
     def test_wrong_listener_and_uid_cannot_issue_an_offer(self) -> None:
         wrong, other = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with wrong, other:
-            self.assertIsNone(receive_install(wrong, self.service.config, self.peer, self.offer))
+            self.assertIsNone(receive_install(wrong, self.service.config, self.peer, self.live))
         self.peer = replace(self.peer, uid=self.peer.uid + 1)
-        self.assertIsNone(self.exchange(self.update()))
+        self.assertIsNone(self.exchange(self.button()))
         self.assertEqual(self.send.call_count, 0)
 
     def test_real_forward_stays_passive(self) -> None:
         self.handle(self.update(forward_origin={"type": "user"}))
         self.assertEqual((self.jobs(), self.send.call_count), (0, 0))
 
-    def test_before_offer_expired_and_patch_crossing_release_line(self) -> None:
-        self.offer = replace(self.offer, ready_at=self.now + 10)
-        self.assertIsNone(self.exchange(self.update()))
-        self.offer = replace(self.offer, ready_at=self.now - 100, expires_at=self.now - 1)
-        self.assertIsNone(self.exchange(self.update(2)))
-        self.offer = replace(self.offer, expires_at=self.now + 100, tag="v1.3.58")
-        self.assertIsNone(self.exchange(self.update(3)))
-        self.assertEqual(self.send.call_count, 0)
-
     def test_ambiguous_telegram_call_stops_and_preserves_fence(self) -> None:
         self.send.side_effect = TelegramError("timeout")
-        self.assertIsNone(self.exchange(self.update()))
+        self.assertIsNone(self.exchange(self.button()))
         self.assertTrue((self.endpoint.parent / f"plan-{self.offer.plan_sha256}").exists())
         self.assertFalse((self.endpoint.parent / f"ack-{self.offer.plan_sha256}").exists())
-        self.assertIsNone(self.exchange(self.update(2)))
+        self.assertIsNone(self.exchange(self.button(2)))
         self.assertEqual(self.send.call_count, 1)
 
     def test_wrong_ack_and_updated_offer_cannot_reuse_update_id(self) -> None:
         self.receipt["from"] = {"id": HUB_BOT_ID + 1, "is_bot": True}
-        self.assertIsNone(self.exchange(self.update()))
+        self.assertIsNone(self.exchange(self.button()))
         self.offer = replace(self.offer, plan_sha256="e" * 64)
+        self.live = replace(self.live, offer=self.offer)
         self.receipt["from"] = {"id": HUB_BOT_ID, "is_bot": True}
-        self.assertIsNone(self.exchange(self.update(1, message_id=8)))
+        self.assertIsNone(self.exchange(dict(self.button(2), update_id=1)))
         self.assertEqual(self.send.call_count, 1)
-
-    def test_expiry_after_ack_is_not_a_grant(self) -> None:
-        clock = [self.now]
-
-        def expire(method: str, **kwargs: Any) -> dict[str, Any]:
-            clock[0] = self.offer.expires_at
-            return dict(self.receipt, text=kwargs["text"])
-
-        self.send.side_effect = expire
-        with patch("time.time", side_effect=lambda: clock[0]):
-            self.assertIsNone(self.exchange(self.update()))
-        self.assertEqual(self.send.call_count, 1)
-        self.assertIn("Не повторяйте", self.telegram.sent[-1][2])
 
 
 class PreparedPlanTests(HubPanelControllerCase):
@@ -343,6 +341,13 @@ class PreparedPlanTests(HubPanelControllerCase):
         from scripts.hub_attended import dispatch_prepared
         from scripts.hub_deploy import Refused
 
+        live = LiveCard(
+            InstallRoute(42, "project", CHAT, 7),
+            self.offer,
+            HUB_BOT_ID,
+            InstallCard(5, 100, int(time.time()), "1" * 32),
+            time.monotonic() + 90,
+        )
         cfg = self.service.config
         peer = process_identity(os.getpid())
         path = endpoint(cfg.state_path)
@@ -361,7 +366,7 @@ class PreparedPlanTests(HubPanelControllerCase):
                     config=cfg,
                     controller=peer,
                     directory=self.directory,
-                    offer=self.offer,
+                    live=live,
                     arm=arm,
                 )
 
@@ -369,6 +374,7 @@ class PreparedPlanTests(HubPanelControllerCase):
             return dict(
                 text=kw["text"],
                 message_id=500,
+                is_topic_message=True,
                 message_thread_id=7,
                 chat=dict(id=CHAT, type="supergroup"),
                 **{"from": dict(id=HUB_BOT_ID, is_bot=True)},
@@ -384,9 +390,11 @@ class PreparedPlanTests(HubPanelControllerCase):
 
             def submit(n: int) -> bool:
                 pending = pool.submit(accept)
-                self.assertTrue(
-                    self.handle(message_update(n, "/install v2.0.0", date=int(time.time())))
+                raw = cast(dict[str, Any], press(str(n), live.token, message_id=100))
+                raw["callback_query"]["message"].update(
+                    text=live.text, reply_markup=live.markup, date=int(time.time())
                 )
+                self.assertTrue(self.handle(raw))
                 return pending.result(timeout=4)
 
             with self.assertRaisesRegex(TimeoutError, "uncertain submission"):

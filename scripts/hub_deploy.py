@@ -730,6 +730,7 @@ def _systemd_properties(
         and paths[0].startswith("/org/freedesktop/systemd1/unit/"),
         "unknown systemd unit",
     )
+    assert isinstance(paths, list)
     values = []
     for interface, name, signature in properties:
         reply = _json_command(
@@ -1152,6 +1153,7 @@ def prepare_stage(
     rollback_release: str | None = None,
     *,
     verified_assets: tuple[Path, Path] | None = None,
+    verified_rollback: Path | None = None,
 ) -> dict[str, Any]:
     """Verify release assets and DB, then prepare inactive runtimes."""
     candidate_dir = (
@@ -1181,7 +1183,7 @@ def prepare_stage(
     if rollback_release is not None:
         need(bool(rollback_release), "empty --rollback-release")
         need(candidate["schema_max"] != live, SAME_SCHEMA_ROLLBACK)
-        rollback_dir = download_release(installation, rollback_release, runner)
+        rollback_dir = verified_rollback or download_release(installation, rollback_release, runner)
         rollback_info, rollback_wheel = verify_assets(rollback_dir, rollback_release)
     check_schema(previous, candidate, live, rollback_info)
     if rollback_info is not None:

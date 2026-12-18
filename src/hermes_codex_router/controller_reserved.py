@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .controller_install import try_install
+from .controller_install import handle_install_press, try_install
 from .private_turn_widget_controller import try_handle_private_widget_command
-from .telegram import TopicMessage
-from .telegram_delivery_hold_ingress import try_handle_telegram_delivery_hold_command
+from .telegram import TopicCallback, TopicMessage
+from .telegram_delivery_hold_ingress import (
+    try_handle_telegram_delivery_hold_callback,
+    try_handle_telegram_delivery_hold_command,
+)
 from .topic_panel_controller import try_handle_topic_panel_command
 
 
@@ -23,3 +26,11 @@ def handle_reserved_message(
     ) is not None:
         return handled
     return try_handle_topic_panel_command(service, message)
+
+
+def handle_reserved_callback(
+    service: Any, callback: TopicCallback, update: dict[str, Any]
+) -> bool | None:
+    if callback.data.startswith("hi:"):
+        return handle_install_press(service, callback, update)
+    return try_handle_telegram_delivery_hold_callback(service, callback)

@@ -1,0 +1,222 @@
+"""Exercise a real queued Hub request, publication, socket, and the owner callback."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import UTC, datetime
+from threading import Event
+from typing import Any, cast
+from unittest.mock import Mock, patch
+
+from hermes_codex_router import _build_info
+from hermes_codex_router.attended_install import endpoint
+from hermes_codex_router.hub_config import InstallRoute
+from hermes_codex_router.install_card import InstallOffer
+from hermes_codex_router.unix_listener_custody import process_identity
+from scripts import hub_attended as subject
+from scripts import hub_deploy
+from scripts.hub_install_request import current_request, publish
+from tests.test_topic_panel_controller import (
+    CHAT,
+    HUB_BOT_ID,
+    HubPanelControllerCase,
+    message_update,
+    press,
+)
+
+
+class InstallListenerTests(HubPanelControllerCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.service.config = self.config = replace(
+            self.config,
+            source_path=self.config.registry_path,
+            attended_install=InstallRoute(42, "project", CHAT, None),
+        )
+        self.service._publishes_controller_health = True
+        self.now = int(time.time())
+        self.offer = InstallOffer(
+            "v1.2.58", "a" * 40, "b" * 40, "c" * 64, self.now - 2, self.now + 300
+        )
+        self.peer = process_identity(os.getpid())
+        self.sent = Event()
+        self.published: dict[str, Any] = {}
+        self.api = Mock()
+        self.api.call.side_effect = self.call
+        setattr(self.telegram, "call", self.call)
+        self.enterContext(
+            patch.multiple(_build_info, PACKAGE_VERSION="1.2.57", GIT_SHA="a" * 40, CLEAN_TREE=True)
+        )
+        self.path = endpoint(self.config.state_path)
+        self.path.parent.mkdir(mode=0o700)
+        self.arm = Mock()
+
+    def queue(self, thread: int = 7) -> None:
+        raw = message_update(10, "prepare the installation")
+        self.source = cast(dict[str, Any], raw["message"])
+        self.source["chat"]["is_forum"] = True
+        if thread == 1:
+            self.source.pop("message_thread_id")
+            self.source.pop("is_topic_message")
+        self.assertTrue(self.handle(raw))
+        job = self.state.lease_provider_job("codex", "worker")
+        assert job and job.lease_token
+        self.state.mark_provider_job_executing(job.job_id, job.lease_token)
+        now = datetime.now(UTC)
+        self.state.upsert_runtime_health(
+            component="provider_worker",
+            instance_id="worker",
+            pid=os.getpid(),
+            process_start_marker="instance",
+            started_at=now,
+            heartbeat_at=now,
+            runtime="codex",
+            agent_id="codex",
+            activity_state="executing",
+            active_job_id=job.job_id,
+            active_lease_expires_at=datetime.fromisoformat(job.lease_expires_at or ""),
+        )
+
+    def call(self, method: str, **kw: Any) -> Any:
+        if method == "editMessageReplyMarkup":
+            return True
+        receipt = {
+            "from": {"id": HUB_BOT_ID, "is_bot": True},
+            "chat": self.source["chat"],
+            "date": self.now,
+            "text": kw["text"],
+            "message_id": 500,
+        }
+        if "message_thread_id" in kw:
+            receipt.update(message_thread_id=kw["message_thread_id"], is_topic_message=True)
+        if "reply_markup" in kw:
+            self.assertEqual(
+                json.loads(kw["reply_parameters"]),
+                {"message_id": 10, "allow_sending_without_reply": False},
+            )
+            receipt.update(
+                reply_markup=json.loads(kw["reply_markup"]),
+                message_id=100,
+                reply_to_message=self.source,
+            )
+            self.published = receipt
+            self.sent.set()
+        return receipt
+
+    def listen(self) -> bool:
+        return subject.prepare_and_listen(
+            self.config,
+            self.api,
+            qualify=lambda: (self.path.parent, self.offer, None),
+            identify=lambda: self.peer,
+            arm=self.arm,
+        )
+
+    def exercise(self, thread: int) -> None:
+        self.queue(thread)
+        with patch.object(subject, "check_plan"), ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(self.listen)
+            if not self.sent.wait(2):
+                self.fail(str(pending.result(timeout=1)))
+            key = self.published["reply_markup"]["inline_keyboard"][0][0]
+            self.assertIn(self.offer.tag, key["text"])
+            self.assertLessEqual(len(key["callback_data"].encode()), 64)
+            update = cast(dict[str, Any], press("only-once", key["callback_data"], message_id=100))
+            update["callback_query"]["message"] = self.published
+            self.assertTrue(self.handle(update))
+            self.assertTrue(pending.result(timeout=5))
+            self.assertFalse(self.handle(update))
+        self.assertFalse(self.path.exists())
+        self.arm.assert_called_once()
+        admitted = self.arm.call_args.args[1]
+        self.assertEqual((admitted.route.telegram_thread_id, admitted.request_id), (thread, 10))
+        self.assertEqual(self.jobs(), 1)
+
+    def test_request_topic(self) -> None:
+        self.exercise(7)
+
+    def test_general_requires_real_forum_reply(self) -> None:
+        self.exercise(1)
+
+    def test_missing_job_stale_worker_and_exact_ceiling(self) -> None:
+        with self.assertRaises(hub_deploy.Refused):
+            current_request(self.config)
+        self.queue()
+        with self.assertRaises(hub_deploy.Refused):
+            current_request(
+                replace(self.config, attended_install=InstallRoute(42, "project", CHAT, 8))
+            )
+        self.db.execute("UPDATE runtime_health SET heartbeat_at='2001-01-01T00:00:00+00:00'")
+        self.db.commit()
+        with self.assertRaises(hub_deploy.Refused):
+            current_request(self.config)
+
+    def test_wrong_original_author_and_unconfirmed_publication(self) -> None:
+        self.queue()
+        request = current_request(self.config)
+        self.source["from"]["id"] = 77
+        with self.assertRaises(hub_deploy.Refused):
+            publish(self.config, self.api, request, self.offer)
+        self.api.call.side_effect = None
+        self.api.call.return_value = {}
+        with self.assertRaises(hub_deploy.Refused):
+            publish(self.config, self.api, request, self.offer)
+        self.arm.assert_not_called()
+
+    def test_unowned_socket_never_replaced(self) -> None:
+        self.queue()
+        self.path.write_text("occupied")
+        with patch.object(subject, "check_plan"), self.assertRaises(OSError):
+            self.listen()
+        self.assertEqual(self.path.read_text(), "occupied")
+        self.api.call.assert_not_called()
+
+    def test_changed_ownership_during_preparation_refuses_before_send(self) -> None:
+        self.queue()
+
+        def qualify():
+            self.db.execute("UPDATE runtime_health SET process_start_marker='replacement'")
+            self.db.commit()
+            return self.path.parent, self.offer, None
+
+        with (
+            patch.object(subject, "check_plan"),
+            self.assertRaisesRegex(hub_deploy.Refused, "request changed"),
+        ):
+            subject.prepare_and_listen(
+                self.config, self.api, qualify=qualify, identify=lambda: self.peer, arm=self.arm
+            )
+        self.api.call.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_concurrent_preparation_never_publishes(self) -> None:
+        self.queue()
+        with hub_deploy._lock({"ops_dir": str(self.path.parent)}, name="prepare.lock"):
+            with self.assertRaises(BlockingIOError):
+                self.listen()
+        self.api.call.assert_not_called()
+
+    def test_two_worker_claims_never_choose_a_destination(self) -> None:
+        self.queue()
+        worker = self.state.get_runtime_health("provider_worker", "worker")
+        assert worker and worker.active_job_id
+        now = datetime.now(UTC)
+        self.state.upsert_runtime_health(
+            component="provider_worker",
+            instance_id="second",
+            pid=os.getpid(),
+            process_start_marker="another",
+            started_at=now,
+            heartbeat_at=now,
+            runtime="codex",
+            agent_id="codex",
+            activity_state="executing",
+            active_job_id=worker.active_job_id,
+            active_lease_expires_at=now,
+        )
+        with self.assertRaisesRegex(hub_deploy.Refused, "exactly one"):
+            current_request(self.config)

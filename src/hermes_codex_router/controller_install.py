@@ -11,77 +11,31 @@ from dataclasses import asdict
 from typing import Any
 
 from . import _build_info
-from .attended_install import InstallOffer, endpoint, private_directory, read_packet, send_packet
+from .attended_install import endpoint, private_directory, read_packet, send_packet
 from .hub_config import HubConfig, InstallRoute
+from .install_card import InstallCard, InstallOffer, LiveCard, destination, original, resolve_route
 from .project_resolution import ProjectResolutionError, resolve_project_context
-from .telegram import TelegramError, TopicMessage
+from .telegram import TelegramError, TopicCallback, TopicMessage
 
-_UNAVAILABLE = "Новая установка не запущена. Проверьте номер версии и готовность плана."
+_UNAVAILABLE = "Кнопка недоступна или устарела. Новая установка не запущена."
 _NOT_RESERVED = "Новый запуск не подтверждён. План мог быть уже использован. До новой попытки нужна проверка состояния."
-_REFUSED = "Установка не запущена. Нужна отдельная команда владельца в настроенной теме Hub с точным номером версии."
 _UNKNOWN = (
     "Не удалось подтвердить передачу команды установщику. Не повторяйте её до проверки состояния."
 )
 
 
-def _plain(update: dict[str, Any], m: TopicMessage) -> bool:
-    raw = update["message"]
-    # Only a genuine text update. The automatic topic anchor is not a user Reply.
-    if (
-        type(update) is not dict
-        or set(update) != {"update_id", "message"}
-        or m.update_id <= 0
-        or m.message_id <= 0
-        or raw["from"].get("is_bot") is not False
-        or raw.get("is_topic_message") is not True
-        or raw.get("message_thread_id") != m.thread_id
-        or set(raw)
-        - {
-            "from",
-            "chat",
-            "date",
-            "message_id",
-            "message_thread_id",
-            "is_topic_message",
-            "text",
-            "reply_to_message",
-            "entities",
-            "has_protected_content",
-        }
-        or raw.get("text") != m.text
-        or type(raw.get("date")) is not int
-        or not 0 <= int(time.time()) - raw["date"] <= 90
-    ):
-        return False
-    if "reply_to_message" in raw:
-        reply = raw["reply_to_message"]
-        if not (
-            isinstance(reply, dict)
-            and reply.get("message_id") == m.thread_id
-            and isinstance(reply.get("forum_topic_created"), dict)
-        ):
-            return False
-    if "entities" in raw and raw["entities"] != []:
-        return m.text.startswith("/install ") and raw["entities"] == [
-            {"offset": 0, "length": 8, "type": "bot_command"}
-        ]
-    return True
-
-
-def _matches(offer: InstallOffer, text: str, date: int) -> bool:
-    if (
-        not offer.valid(int(time.time()))
-        or date < offer.ready_at
-        or not _build_info.CLEAN_TREE
-        or offer.source_sha != _build_info.GIT_SHA
-    ):
-        return False
-    version = tuple(map(int, offer.tag[1:].split(".")))
-    current = tuple(map(int, _build_info.PACKAGE_VERSION.split(".")))
-    if version <= current:
-        return False
-    return text == f"/install {offer.tag}" or (
-        version[:2] == current[:2] and text in (f"Ставь .{version[2]}", f"ставь .{version[2]}")
+def _matches(live: LiveCard, callback: TopicCallback, msg: dict[str, Any]) -> bool:
+    offer = live.offer
+    return (
+        live.current()
+        and _build_info.CLEAN_TREE
+        and offer.source_sha == _build_info.GIT_SHA
+        and tuple(map(int, offer.tag[1:].split(".")))
+        > tuple(map(int, _build_info.PACKAGE_VERSION.split(".")))
+        and live.token == callback.data
+        and live.card.message_id == callback.message_id
+        and msg.get("text") == live.text
+        and msg.get("reply_markup") == live.markup
     )
 
 
@@ -89,34 +43,24 @@ def _receipt(service: Any, route: InstallRoute, bot: int, tag: str, message: int
     text = (
         f"Проверяю установку Hub {tag}. Дождусь окончания работы. Это ещё не результат обновления."
     )
-    result = service.telegram.call(
-        "sendMessage",
-        chat_id=route.telegram_chat_id,
-        message_thread_id=route.telegram_thread_id,
-        text=text,
-    )
-    if isinstance(result, dict):
-        sender, chat, receipt = result.get("from"), result.get("chat"), result.get("message_id")
-        if (
-            type(receipt) is int
-            and message < receipt < 2**63
-            and result.get("text") == text
-            and isinstance(sender, dict)
-            and sender.get("is_bot") is True
-            and type(sender.get("id")) is int
-            and sender.get("id") == bot
-            and isinstance(chat, dict)
-            and chat.get("type") == "supergroup"
-            and type(chat.get("id")) is int
-            and chat.get("id") == route.telegram_chat_id
-            and type(result.get("message_thread_id")) is int
-            and result.get("message_thread_id") == route.telegram_thread_id
-        ):
-            return receipt
+    result = service.telegram.call("sendMessage", **destination(route), text=text)
+    if (
+        original(result, route, bot, bot=True)
+        and result.get("text") == text
+        and result["message_id"] > message
+    ):
+        return result["message_id"]
     raise ValueError("unconfirmed acknowledgement")
 
 
-def _submit(service: Any, m: TopicMessage, route: InstallRoute, bot: int, date: int) -> str | None:
+def _submit(
+    service: Any,
+    m: TopicCallback,
+    route: InstallRoute,
+    bot: int,
+    update: dict[str, Any],
+    observed: int,
+) -> str | None:
     path = endpoint(service.config.state_path)
     transferred = False
     requested = False
@@ -132,7 +76,7 @@ def _submit(service: Any, m: TopicMessage, route: InstallRoute, bot: int, date: 
             hello = read_packet(conn)
             nonce = hello.get("nonce")
             if (
-                set(hello) != {"nonce", "route", "bot", "offer"}
+                set(hello) != {"nonce", "route", "bot", "offer", "card"}
                 or hello["route"] != asdict(route)
                 or hello["bot"] != bot
                 or not isinstance(nonce, str)
@@ -140,10 +84,19 @@ def _submit(service: Any, m: TopicMessage, route: InstallRoute, bot: int, date: 
             ):
                 return _UNAVAILABLE
             offer = InstallOffer(**hello["offer"])
-            if not _matches(offer, m.text, date):
+            live = LiveCard(route, offer, bot, InstallCard(**hello["card"]), float("inf"))
+            if not _matches(live, m, update["callback_query"]["message"]):
                 return _UNAVAILABLE
             requested = True
-            send_packet(conn, nonce=nonce, update=m.update_id, message=m.message_id, date=date)
+            send_packet(
+                conn,
+                nonce=nonce,
+                update=update["update_id"],
+                message=m.message_id,
+                observed=observed,
+                callback=m.callback_id,
+                token=m.data,
+            )
             if read_packet(conn) != {"reserved": nonce}:
                 return _NOT_RESERVED
             reserved = True
@@ -178,28 +131,52 @@ def try_install(service: Any, message: TopicMessage, update: dict[str, Any]) -> 
         message.chat_id, message.message_id, observer_agent_id="hub"
     ):
         return False
+    service._send_text(
+        message, "Установка по текстовой команде выключена. Попросите подготовить кнопку установки."
+    )
+    return True
+
+
+def handle_install_press(service: Any, callback: TopicCallback, update: dict[str, Any]) -> bool:
+    config = service.config
+    route = resolve_route(config, callback.thread_id)
     bot = config.hub_bot.telegram_user_id if config.hub_bot else None
-    reason: str | None = _REFUSED if route else "Установка по команде выключена в настройках Hub."
+    observed = int(time.time())
+    raw = update["callback_query"]
+    msg = raw["message"]
     if (
-        route
-        and type(bot) is int
-        and bot > 0
-        and message.sender_id in config.owner_user_ids
-        and (message.sender_id, message.chat_id, message.thread_id)
-        == (route.owner_user_id, route.telegram_chat_id, route.telegram_thread_id)
-        and config.dispatch_mode == "queue"
-        and config.queue_runtime == "external"
-        and config.outbox_runtime == "external"
-        and _plain(update, message)
-        and re.fullmatch(r"(?:/install v[0-9]+\.[0-9]+\.[0-9]+|[Сс]тавь \.[0-9]+)", message.text)
+        getattr(service, "ingress_identity", None) != "hub"
+        or getattr(service, "direct_messages_only", False)
+        or type(update) is not dict
+        or set(update) != {"update_id", "callback_query"}
+        or type(update["update_id"]) is not int
+        or not 0 < update["update_id"] < 2**63
+        or "inline_message_id" in raw
+        or "game_short_name" in raw
+        or not re.fullmatch("[!-~]{1,128}", callback.callback_id)
+        or not re.fullmatch("hi:[0-9a-f]{40}", callback.data)
+        or not route
+        or callback.sender_id != route.owner_user_id
+        or raw["from"].get("is_bot") is not False
+        or type(bot) is not int
+        or bot <= 0
+        or not original(msg, route, bot, bot=True)
+        or type(msg.get("date")) is not int
+        or msg["date"] <= 0
     ):
-        try:
-            resolve_project_context(
-                config, service.state, chat_id=message.chat_id, expected_project_id=route.project_id
-            )
-            reason = _submit(service, message, route, bot, update["message"]["date"])
-        except ProjectResolutionError:
-            pass
-    if reason:
-        service._send_text(message, reason)
+        service.telegram.answer_callback(callback.callback_id, _UNAVAILABLE)
+        return False
+    if not service.state.claim_callback(callback.callback_id, observer_agent_id="hub"):
+        service.telegram.answer_callback(callback.callback_id)
+        return False
+    try:
+        resolve_project_context(
+            config, service.state, chat_id=callback.chat_id, expected_project_id=route.project_id
+        )
+        reason = _submit(service, callback, route, bot, update, observed)
+    except ProjectResolutionError:
+        reason = _UNAVAILABLE
+    service.telegram.answer_callback(
+        callback.callback_id, reason or "Команда принята для проверки."
+    )
     return True

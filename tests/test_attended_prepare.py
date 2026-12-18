@@ -1,0 +1,137 @@
+"""Release, rollback and offline rehearsal gates before publishing a card."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from scripts import hub_attended as admission
+from scripts import hub_attended_prepare as prep
+from scripts import hub_deploy as deploy
+from tests.test_hub_deploy import WindowFixture
+
+
+class PrepareTests(WindowFixture):
+    def test_forward_requires_pinned_matching_pair_and_unchanged_rollback(self):
+        old = self.prepare_forward()
+        new = deploy.prepare_stage(
+            self.install, old, "v2.0.0", self.runner, rollback_release="v3.0.0"
+        )
+        directory = deploy.create_plan(self.install, old, new, self.runner)
+        plan = deploy.verify_saved_plan(directory)
+        now = int(time.time())
+        offer = admission.InstallOffer(
+            "v2.0.0",
+            self.old_sha,
+            self.new_sha,
+            deploy.bind_plan(plan)["sha256"],
+            now - 1,
+            now + 100,
+        )
+        args = directory, offer, self.db, self.hub
+        with self.assertRaises(deploy.Refused):
+            admission.check_plan(*args)
+        pair = admission.MigrationPair(
+            offer.plan_sha256,
+            "d" * 40,
+            plan["rollback_wheel_sha256"],
+            deploy._asset_catalog_digest(Path(plan["rollback_wheel"]).parent),
+        )
+        admission.check_plan(*args, pair=pair)
+        Path(plan["rollback_wheel"]).write_bytes(b"replaced")
+        with self.assertRaises(deploy.Refused):
+            admission.check_plan(*args, pair=pair)
+
+    def test_pair_matches_pinned_receipt_and_current_publication(self):
+        publisher = Mock()
+        candidate = dict(
+            repository="example/project",
+            tag="v2.0.0",
+            git_sha=self.new_sha,
+            catalog_sha256="a" * 64,
+        )
+        rollback = dict(
+            repository="example/project", tag="v1.5.0", git_sha="d" * 40, catalog_sha256="b" * 64
+        )
+        publisher.catalog.return_value = rollback
+        receipt = dict(
+            format=1,
+            attended_only=True,
+            base=self.old_sha,
+            schema_max=8,
+            synthetic_rehearsal=True,
+            releases=dict(
+                candidate=dict(candidate, wheel_sha256="1" * 64, directory="candidate"),
+                rollback=dict(rollback, wheel_sha256="2" * 64, directory="rollback"),
+            ),
+        )
+        data = json.dumps(receipt).encode()
+        digest = hashlib.sha256(data).hexdigest()
+        args = self.old_sha, candidate, "1" * 64, 8, publisher, self.plan
+        self.assertEqual(prep.verify_pair((data, digest), *args)["tag"], "v1.5.0")
+        for bad in (None, (data, "0" * 64), (data + b" ", digest)):
+            with self.assertRaises(deploy.Refused):
+                prep.verify_pair(bad, *args)
+        publisher.catalog.return_value = dict(rollback, git_sha="e" * 40)
+        with self.assertRaises(deploy.Refused):
+            prep.verify_pair((data, digest), *args)
+
+    def test_unqualified_or_changed_publisher_never_returns_offer(self):
+        plan = deploy.verify_saved_plan(self.plan)
+        publisher = Mock()
+        publisher.latest.side_effect = [("v2.0.0", self.new_sha), ("v2.0.1", "e" * 40)]
+        host = Mock()
+        host.review.return_value = True
+        with (
+            patch.object(prep, "stage_latest", return_value=(self.plan, None)),
+            patch.object(prep, "Publisher", return_value=publisher),
+        ):
+            with self.assertRaisesRegex(deploy.Refused, "newest"):
+                prep.qualify(self.install, self.input, host)
+        publisher.latest.side_effect = None
+        publisher.latest.return_value = ("v2.0.0", self.new_sha)
+        host.review.return_value = False
+        with (
+            patch.object(prep, "stage_latest", return_value=(self.plan, None)),
+            patch.object(prep, "Publisher", return_value=publisher),
+        ):
+            with self.assertRaisesRegex(deploy.Refused, "rehearsal"):
+                prep.qualify(plan["installation"], self.input, host)
+
+    def test_latest_ordinary_uses_verified_assets_and_rehearsed_previous_runtime(self):
+        old = deploy.discover_installation(self.install, self.runner, lambda *_: True, lambda _: 0)
+        previous = deploy.verify_assets(self.assets / "v1.0.0", "v1.0.0")[1]
+        info, wheel = deploy.verify_assets(self.assets / "v2.0.0", "v2.0.0")
+        publisher, host = Mock(), Mock()
+        publisher.latest.return_value = ("v2.0.0", self.new_sha)
+        host.review.return_value = True
+        rehearsal = Mock(
+            durable_work_preserved=True,
+            manifest_verified=True,
+            rollback_pointer_restored=True,
+            schema_after_rollout=7,
+            schema_after_rollback=7,
+        )
+        rehearsal.active_release.git_sha = self.new_sha
+        rehearsal.active_release.sha256 = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        rehearsal.rollback_release.git_sha = self.old_sha
+        rehearsal.rollback_release.sha256 = hashlib.sha256(previous.read_bytes()).hexdigest()
+        with (
+            patch.object(prep, "_baseline", return_value=(old, previous, 7, "window")),
+            patch.object(prep, "Publisher", return_value=publisher),
+            patch.object(prep, "verified_assets", return_value=(info, wheel)),
+            patch.object(prep, "run_release_dry_run", return_value=rehearsal) as run,
+        ):
+            directory, offer, pair = prep.qualify(self.install, self.input, host, run=self.runner)
+            self.assertIsNone(pair)
+            self.assertEqual(offer.target_sha, self.new_sha)
+            run.assert_called_once_with(wheel, previous, same_schema=True)
+            host.review.assert_called_once_with(directory, offer.plan_sha256)
+            admission.check_plan(directory, offer, self.db, self.hub)
+            rehearsal.rollback_pointer_restored = False
+            with self.assertRaisesRegex(deploy.Refused, "temporary rollback"):
+                prep.qualify(self.install, self.input, host, run=self.runner)
+            host.review.assert_called_once()

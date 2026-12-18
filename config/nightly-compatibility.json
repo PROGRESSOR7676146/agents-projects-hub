@@ -2,9 +2,9 @@
   "format": 1,
   "storage": 3,
   "claude_store": 2,
-  "configuration_semantics": 2,
+  "configuration_semantics": 3,
   "credentials": 1,
   "feature_defaults": 6,
   "service_commands": 3,
-  "source_sha256": "c6d20fb16f779ce4d273fa0b7adc66b827b38d2c326d3e955d885f9200ac2b0b"
+  "source_sha256": "62cfd0ce7ab43893dd8d4210bd79efab31bd3f798dca5dba97798bc9256a094c"
 }

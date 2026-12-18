@@ -19,29 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from .hub_config import HubConfig, InstallRoute
+from .install_card import InstallOffer, LiveCard, resolve_route
 from .unix_listener_custody import ProcessIdentity, process_identity
-
-
-@dataclass(frozen=True)
-class InstallOffer:
-    tag: str
-    source_sha: str
-    target_sha: str
-    plan_sha256: str
-    ready_at: int
-    expires_at: int
-
-    def valid(self, now: int) -> bool:
-        return bool(
-            re.fullmatch(r"v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}", self.tag)
-            and re.fullmatch("[0-9a-f]{40}", self.source_sha)
-            and re.fullmatch("[0-9a-f]{40}", self.target_sha)
-            and self.source_sha != self.target_sha
-            and re.fullmatch("[0-9a-f]{64}", self.plan_sha256)
-            and type(self.ready_at) is int
-            and type(self.expires_at) is int
-            and self.ready_at <= now < self.expires_at <= self.ready_at + 86400
-        )
 
 
 @dataclass(frozen=True)
@@ -51,7 +30,9 @@ class InstallAdmission:
     bot_id: int
     update_id: int
     message_id: int
-    sent_at: int
+    observed_at: int
+    callback_id: str
+    request_id: int
     receipt_id: int
 
 
@@ -118,7 +99,7 @@ def _peer(conn: socket.socket, expected: ProcessIdentity) -> bool:
 
 
 def receive_install(
-    conn: socket.socket, config: HubConfig, controller: ProcessIdentity, offer: InstallOffer
+    conn: socket.socket, config: HubConfig, controller: ProcessIdentity, live: LiveCard
 ) -> InstallAdmission | None:
     """Called on an accepted SOCK_SEQPACKET connection. Close it on return.
 
@@ -126,36 +107,50 @@ def receive_install(
     are replay fences and audit evidence, not a work queue. Refusals close the
     channel; the Controller never resubmits on disconnect.
     """
-    route = config.attended_install
+    route, offer = live.route, live.offer
     bot = config.hub_bot.telegram_user_id if config.hub_bot else None
     try:
         directory = endpoint(config.state_path).parent
         private_directory(directory)
         if (
-            not route
+            route != resolve_route(config, route.telegram_thread_id)
+            or live.bot != bot
             or type(bot) is not int
             or bot <= 0
             or conn.getsockname() != str(endpoint(config.state_path))
             or not _peer(conn, controller)
-            or not offer.valid(int(time.time()))
+            or not live.current()
         ):
             return None
         conn.settimeout(3)
         nonce = secrets.token_hex(16)
-        hello = dict(nonce=nonce, offer=asdict(offer), route=asdict(route), bot=bot)
+        hello = dict(
+            nonce=nonce, offer=asdict(offer), route=asdict(route), bot=bot, card=asdict(live.card)
+        )
         send_packet(conn, **hello)
         request = read_packet(conn)
-        if set(request) != {"nonce", "update", "message", "date"} or request["nonce"] != nonce:
+        if (
+            set(request) != {"nonce", "update", "message", "observed", "callback", "token"}
+            or request["nonce"] != nonce
+        ):
             return None
-        update, message, date = (request[k] for k in ("update", "message", "date"))
-        if not all(type(n) is int and 0 < n < 2**63 for n in (update, message, date)):
+        update, message, observed = (request[k] for k in ("update", "message", "observed"))
+        callback = request["callback"]
+        if (
+            not isinstance(callback, str)
+            or not re.fullmatch("[!-~]{1,128}", callback)
+            or request["token"] != live.token
+            or message != live.card.message_id
+        ):
+            return None
+        if not all(type(n) is int and 0 < n < 2**63 for n in (update, message, observed)):
             return None
 
         def current() -> bool:
             now = int(time.time())
             return (
-                offer.valid(now)
-                and max(offer.ready_at, now - 90) <= date <= now
+                live.current()
+                and live.card.issued_at <= observed <= now
                 and _peer(conn, controller)
             )
 
@@ -176,7 +171,9 @@ def receive_install(
             or not current()
         ):
             return None
-        admission = InstallAdmission(route, offer, bot, update, message, date, receipt)
+        admission = InstallAdmission(
+            route, offer, bot, update, message, observed, callback, live.card.request_id, receipt
+        )
         _record(directory, f"ack-{offer.plan_sha256}", asdict(admission))
         if not current():
             return None

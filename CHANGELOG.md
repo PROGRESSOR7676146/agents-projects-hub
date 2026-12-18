@@ -5,6 +5,10 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- A one-use Hub button in the requesting topic replaces typed installation
+  commands. Existing topic pins stay narrow. The new supervisor integration
+  requires an attended bootstrap and separate local qualification (ADR 0135).
+
 - Claude receives the Telegram interaction contract through
   `--append-system-prompt` on every start and resume instead of inside the user
   turn, so a resumed session keeps the full rules. A Claude CLI without that

@@ -207,6 +207,10 @@ The first release supporting the owner installation route (v0.11.59) uses
 configuration semantics epoch 2. Install it with attendance and the route
 absent. Keep the listener off until the separate local opt-in and qualification.
 
+The one-press installer changes configuration semantics to epoch 3. Bootstrap
+with attendance and the listener stopped. An existing topic pin remains
+narrow. Qualify a matching kit before resuming unattended selection.
+
 Version 0.11.61 introduces the recovery journal (storage epoch 3) and the
 default topic recovery path (feature-defaults epoch 6). The 63 to 64 upgrade
 requires attendance and the separate 0.11.60 rollback. Do not select that
