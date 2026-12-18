@@ -36,7 +36,7 @@ deterministic install.
 - **Day:** the owner asks an agent in ordinary words ([ADR 0115](../decisions/0115-owner-requested-day-deploys.md)).
   The agent runs one reviewed command that qualifies the newest tag. It builds the
   plan, including the rollback and any migration pair, rehearses it and hands the
-  expiring plan to the independent installer. Every gap
+  exact plan to the independent installer. Every gap
   ends in a refusal with an exact reason and no effect. Release-specific values
   come from verified release evidence, not from hand-built kits. Deployment-specific
   pins stay private.
@@ -45,7 +45,8 @@ deterministic install.
   command. It is a Hub-owned control, not model output: the Controller claims the
   callback through `HubState` and the existing handoff passes it to the
   installer. The callback is from the configured numeric owner, bound to that exact
-  release and plan digest, accepted only before the plan expires and never replayed.
+  release and plan digest and never replayed. Release the agent after publication.
+  The owner has no time limit. Recheck the press, release and plan at submission.
   The press replaces the typed message and adds no second confirmation.
 - **Destination:** the topic comes from trusted Hub state for the request, never from
   model text. When the request's topic cannot be determined unambiguously,
@@ -53,7 +54,7 @@ deterministic install.
   shared-server conversation needs no provider change
   ([owner-step defect](OWNER_STEP_DEFECTS.md)).
 - **Source checkpoint (2026-12-18):** ADR and REQ-OPS-010 amended. Offline tests
-  cover publication in General and a numbered topic, Controller admission over
+  cover a long wait after the job ends, General and a numbered topic, admission over
   a real local socket, release and rollback gates. The
   [supervisor entry](HUB_RESTART.ru.md#одна-кнопка-владельца-adr-0135) needs a
   separately qualified installation package. Next, bind its fixed launcher,

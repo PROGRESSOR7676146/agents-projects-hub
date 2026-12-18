@@ -85,11 +85,10 @@ def publish(config: HubConfig, api: Any, request: Request, offer: InstallOffer) 
     need(type(bot) is int and bot > 0, "missing Hub bot identity")
     assert bot is not None
     need(request == current_request(config), "request changed before publication")
-    deadline = time.monotonic() + 90
     now = int(time.time())
-    need(offer.valid(now), "expired prepared offer")
+    need(offer.valid(now), "invalid prepared offer")
     card = InstallCard(request.message_id, 0, now, secrets.token_hex(16))
-    live = LiveCard(route, offer, bot, card, deadline)
+    live = LiveCard(route, offer, bot, card)
     result = api.call(
         "sendMessage",
         **destination(route),
@@ -112,5 +111,5 @@ def publish(config: HubConfig, api: Any, request: Request, offer: InstallOffer) 
         "unconfirmed original owner request",
     )
     live = replace(live, card=replace(card, message_id=result["message_id"]))
-    need(live.current() and request == current_request(config), "expired card or changed request")
+    need(live.current() and request == current_request(config), "invalid card or changed request")
     return live

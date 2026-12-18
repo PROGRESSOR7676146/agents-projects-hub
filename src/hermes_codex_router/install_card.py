@@ -19,7 +19,6 @@ class InstallOffer:
     target_sha: str
     plan_sha256: str
     ready_at: int
-    expires_at: int
 
     def valid(self, now: int) -> bool:
         return bool(
@@ -29,8 +28,7 @@ class InstallOffer:
             and self.source_sha != self.target_sha
             and re.fullmatch("[0-9a-f]{64}", self.plan_sha256)
             and type(self.ready_at) is int
-            and type(self.expires_at) is int
-            and self.ready_at <= now < self.expires_at <= self.ready_at + 86400
+            and 0 < self.ready_at <= now
         )
 
 
@@ -64,7 +62,6 @@ class LiveCard:
     offer: InstallOffer
     bot: int
     card: InstallCard
-    deadline: float
 
     @property
     def token(self) -> str:
@@ -81,7 +78,7 @@ class LiveCard:
 
     @property
     def text(self) -> str:
-        return f"Установить Hub {self.offer.tag}? Кнопка действует до 90 секунд."
+        return f"Установить Hub {self.offer.tag}? Перед запуском ещё раз проверю версию и план."
 
     @property
     def markup(self) -> dict[str, Any]:
@@ -97,8 +94,7 @@ class LiveCard:
         return (
             type(card.issued_at) is int
             and self.offer.valid(now)
-            and self.offer.ready_at <= card.issued_at <= now < card.issued_at + 90
-            and time.monotonic() < self.deadline
+            and self.offer.ready_at <= card.issued_at <= now
             and type(card.request_id) is int
             and type(card.message_id) is int
             and 0 < card.request_id < card.message_id < 2**63

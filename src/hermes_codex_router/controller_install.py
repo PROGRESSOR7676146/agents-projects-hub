@@ -84,7 +84,7 @@ def _submit(
             ):
                 return _UNAVAILABLE
             offer = InstallOffer(**hello["offer"])
-            live = LiveCard(route, offer, bot, InstallCard(**hello["card"]), float("inf"))
+            live = LiveCard(route, offer, bot, InstallCard(**hello["card"]))
             if not _matches(live, m, update["callback_query"]["message"]):
                 return _UNAVAILABLE
             requested = True
@@ -100,17 +100,34 @@ def _submit(
             if read_packet(conn) != {"reserved": nonce}:
                 return _NOT_RESERVED
             reserved = True
+            # The card can be old. Telegram must still accept this exact query now.
+            if (
+                service.telegram.call(
+                    "answerCallbackQuery",
+                    callback_query_id=m.callback_id,
+                    text="Проверяю установку.",
+                )
+                is not True
+            ):
+                raise ValueError("unconfirmed installation callback")
             receipt = _receipt(service, route, bot, offer.tag, m.message_id)
             transferred = True
             send_packet(conn, nonce=nonce, receipt=receipt)
             if read_packet(conn) != {"accepted": nonce}:
-                return _UNKNOWN
+                raise ValueError("unconfirmed installation handoff")
     except (ValueError, TypeError, OSError, RecursionError, OverflowError, TelegramError):
-        if transferred:
-            return _UNKNOWN
-        if reserved:
-            return "Установка не запущена: Telegram не подтвердил сообщение в нужной теме. План повторно не используется."
-        return _NOT_RESERVED if requested else _UNAVAILABLE
+        if not reserved:
+            return _NOT_RESERVED if requested else _UNAVAILABLE
+        # Answering a query is one-shot. Report subsequent failure in the exact topic.
+        reason = (
+            _UNKNOWN
+            if transferred
+            else (
+                "Telegram не подтвердил нажатие или сообщение в теме. "
+                "Установка не запущена. Нужен новый план."
+            )
+        )
+        service.telegram.send_html(m.chat_id, m.thread_id, reason)
     return None
 
 
@@ -179,7 +196,6 @@ def handle_install_press(service: Any, callback: TopicCallback, update: dict[str
         reason = _submit(service, callback, route, bot, update, observed)
     except ProjectResolutionError:
         reason = _UNAVAILABLE
-    service.telegram.answer_callback(
-        callback.callback_id, reason or "Команда принята для проверки."
-    )
+    if reason:
+        service.telegram.answer_callback(callback.callback_id, reason)
     return True

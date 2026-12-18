@@ -107,6 +107,8 @@ def receive_install(
     are replay fences and audit evidence, not a work queue. Refusals close the
     channel; the Controller never resubmits on disconnect.
     """
+    # Bound the machine exchange only, starting after the Controller connects.
+    deadline = time.monotonic() + 30
     route, offer = live.route, live.offer
     bot = config.hub_bot.telegram_user_id if config.hub_bot else None
     try:
@@ -149,7 +151,8 @@ def receive_install(
         def current() -> bool:
             now = int(time.time())
             return (
-                live.current()
+                time.monotonic() < deadline
+                and live.current()
                 and live.card.issued_at <= observed <= now
                 and _peer(conn, controller)
             )
@@ -159,7 +162,8 @@ def receive_install(
         intent = {**hello, **request, "controller": asdict(controller)}
         _record(directory, f"update-{bot}-{update}", intent)
         _record(directory, f"plan-{offer.plan_sha256}", intent)
-        conn.settimeout(15)
+        # Two bounded Bot API calls, one for this callback and one for the notice.
+        conn.settimeout(20)
         send_packet(conn, reserved=nonce)
         proof = read_packet(conn)
         receipt = proof.get("receipt")

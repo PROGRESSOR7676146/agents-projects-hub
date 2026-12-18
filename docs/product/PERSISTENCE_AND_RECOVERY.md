@@ -88,8 +88,12 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
     qualified release (ADR 0135). An existing exact-topic pin MUST NOT widen on upgrade.
     The topic MUST come from unambiguous Hub execution and original Telegram evidence.
     Only the central Controller MAY claim the exact callback. Bind the live card, bot,
-    destination, release and plan digest for at most 90 seconds and never beyond plan
-    expiry. Text, model output, stale or indirect input and ambiguous evidence MUST NOT
+    destination, release and plan digest without a deadline for the owner. Waiting MUST
+    release the requesting job after verified publication. A fresh Telegram confirmation
+    of the callback, the same live installer and Controller, a bounded machine exchange
+    and a fresh check of the exact latest release and unchanged plan MUST precede launch.
+    Withdrawal or restart invalidates the card. Text, model output, stale or indirect
+    input and ambiguous evidence MUST NOT
     authorize installation. The independent installer MUST fence the update and plan
     before acknowledgement, verify receipt, recheck the plan and never retry uncertain
     submission. Migration, recovery, deployment and provider approval gates stay independent.

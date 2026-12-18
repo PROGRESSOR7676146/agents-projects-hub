@@ -15,6 +15,26 @@ from tests.test_hub_deploy import WindowFixture
 
 
 class PrepareTests(WindowFixture):
+    def test_qualified_offer_has_no_owner_deadline(self):
+        publisher, host = Mock(), Mock()
+        publisher.latest.return_value = ("v2.0.0", self.new_sha)
+        host.review.return_value = True
+        with (
+            patch.object(prep, "stage_latest", return_value=(self.plan, None)),
+            patch.object(prep, "Publisher", return_value=publisher),
+        ):
+            _, offer, _ = prep.qualify(self.install, self.input, host)
+        self.assertTrue(offer.valid(offer.ready_at + 30 * 86400))
+        self.assertFalse(offer.valid(offer.ready_at - 1))
+        with patch.object(prep, "Publisher", return_value=publisher):
+            prep.recheck_latest(self.install, offer)
+            publisher.latest.return_value = ("v2.0.1", "e" * 40)
+            with self.assertRaisesRegex(deploy.Refused, "release changed"):
+                prep.recheck_latest(self.install, offer)
+            publisher.latest.return_value = (offer.tag, "d" * 40)
+            with self.assertRaisesRegex(deploy.Refused, "release changed"):
+                prep.recheck_latest(self.install, offer)
+
     def test_forward_requires_pinned_matching_pair_and_unchanged_rollback(self):
         old = self.prepare_forward()
         new = deploy.prepare_stage(
@@ -29,7 +49,6 @@ class PrepareTests(WindowFixture):
             self.new_sha,
             deploy.bind_plan(plan)["sha256"],
             now - 1,
-            now + 100,
         )
         args = directory, offer, self.db, self.hub
         with self.assertRaises(deploy.Refused):

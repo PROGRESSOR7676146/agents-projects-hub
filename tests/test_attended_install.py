@@ -37,15 +37,12 @@ class AttendedInstallTests(HubPanelControllerCase):
         self.route = InstallRoute(42, "project", CHAT, 7)
         self.service.config = replace(self.config, attended_install=self.route)
         self.now = int(time.time())
-        self.offer = InstallOffer(
-            "v1.2.58", "a" * 40, "b" * 40, "c" * 64, self.now - 1, self.now + 120
-        )
+        self.offer = InstallOffer("v1.2.58", "a" * 40, "b" * 40, "c" * 64, self.now - 1)
         self.live = LiveCard(
             self.route,
             self.offer,
             HUB_BOT_ID,
             InstallCard(5, 100, self.now, "1" * 32),
-            time.monotonic() + 90,
         )
         self.peer = process_identity(os.getpid())
         self.endpoint = endpoint(self.config.state_path)
@@ -65,7 +62,14 @@ class AttendedInstallTests(HubPanelControllerCase):
             "from": {"id": HUB_BOT_ID, "is_bot": True},
         }
         self.send = Mock(side_effect=lambda method, **kw: {**self.receipt, "text": kw["text"]})
-        setattr(self.telegram, "call", self.send)
+        self.answer = Mock(return_value=True)
+
+        def telegram_call(method: str, **kw: Any) -> Any:
+            if method == "answerCallbackQuery":
+                return self.answer(**kw)
+            return self.send(method, **kw)
+
+        setattr(self.telegram, "call", telegram_call)
         self.enterContext(
             patch.multiple(_build_info, PACKAGE_VERSION="1.2.57", GIT_SHA="a" * 40, CLEAN_TREE=True)
         )
@@ -174,15 +178,31 @@ class AttendedInstallTests(HubPanelControllerCase):
                 self.assertIsNone(self.exchange(self.button(n)))
         self.assertEqual(self.send.call_count, 0)
 
-    def test_monotonic_expiry_and_plan_expiry(self) -> None:
+    def test_future_card_or_qualification_refused(self) -> None:
         live = self.live
-        self.live = replace(live, deadline=time.monotonic() - 1)
+        self.live = replace(live, card=replace(live.card, issued_at=self.now + 600))
         self.assertIsNone(self.exchange(self.button()))
-        self.live = replace(live, offer=replace(self.offer, expires_at=self.now))
+        self.live = replace(live, offer=replace(self.offer, ready_at=self.now + 600))
         self.assertIsNone(self.exchange(self.button(2)))
-        self.assertEqual(self.send.call_count, 0)
+        self.answer.assert_not_called()
+        self.send.assert_not_called()
 
-    def test_expiry_after_ack_is_not_a_grant(self) -> None:
+    def test_unanswerable_press_has_no_authority(self) -> None:
+        self.answer.side_effect = TelegramError("query is too old")
+        self.assertIsNone(self.exchange(self.button()))
+        self.answer.assert_called_once()
+        self.assertEqual(self.answer.call_args.kwargs["callback_query_id"], "1")
+        self.send.assert_not_called()
+        self.assertFalse((self.endpoint.parent / f"ack-{self.offer.plan_sha256}").exists())
+        self.assertIsNone(self.exchange(self.button(2)))
+        self.answer.assert_called_once()
+
+    def test_malformed_callback_result_is_not_confirmation(self) -> None:
+        self.answer.return_value = 1
+        self.assertIsNone(self.exchange(self.button()))
+        self.send.assert_not_called()
+
+    def test_stalled_exchange_after_ack_is_not_a_grant(self) -> None:
         clock = time.monotonic()
 
         def expire(method: str, **kwargs: Any) -> dict[str, Any]:
@@ -192,7 +212,7 @@ class AttendedInstallTests(HubPanelControllerCase):
 
         self.send.side_effect = expire
         with patch(
-            "hermes_codex_router.install_card.time", time=time.time, monotonic=lambda: clock
+            "hermes_codex_router.attended_install.time", time=time.time, monotonic=lambda: clock
         ):
             self.assertIsNone(self.exchange(self.button()))
         self.assertTrue((self.endpoint.parent / f"plan-{self.offer.plan_sha256}").exists())
@@ -257,7 +277,7 @@ class AttendedInstallTests(HubPanelControllerCase):
 
         with patch("hermes_codex_router.controller_install.read_packet", side_effect=lose_final):
             self.assertEqual(self.exchange(self.button()).offer, self.offer)
-        self.assertIn("Не повторяйте", self.telegram.callbacks[-1][1])
+        self.assertIn("Не повторяйте", self.telegram.sent[-1][2])
         self.assertIsNone(self.exchange(self.button(2)))
         self.assertIn("попытк", self.telegram.callbacks[-1][1])
         self.assertEqual(self.send.call_count, 1)
@@ -321,9 +341,7 @@ class PreparedPlanTests(HubPanelControllerCase):
         self.directory = Path(json.loads(output.getvalue())["plan_dir"])
         digest = json.loads((self.directory / "plan.json").read_bytes())["sha256"]
         now = int(time.time())
-        self.offer = InstallOffer(
-            "v2.0.0", stage.old_sha, stage.new_sha, digest, now - 5, now + 100
-        )
+        self.offer = InstallOffer("v2.0.0", stage.old_sha, stage.new_sha, digest, now - 5)
 
     def test_verified_plan_cannot_be_retargeted(self) -> None:
         from scripts.hub_attended import check_plan
@@ -355,7 +373,6 @@ class PreparedPlanTests(HubPanelControllerCase):
             self.offer,
             HUB_BOT_ID,
             InstallCard(5, 100, int(time.time()), "1" * 32),
-            time.monotonic() + 90,
         )
         cfg = self.service.config
         peer = process_identity(os.getpid())
@@ -377,9 +394,13 @@ class PreparedPlanTests(HubPanelControllerCase):
                     directory=self.directory,
                     live=live,
                     arm=arm,
+                    recheck=Mock(),
+                    withdrawn=lambda: False,
                 )
 
-        def reply(method: str, **kw: Any) -> dict[str, Any]:
+        def reply(method: str, **kw: Any) -> Any:
+            if method == "answerCallbackQuery":
+                return True
             return dict(
                 text=kw["text"],
                 message_id=500,
