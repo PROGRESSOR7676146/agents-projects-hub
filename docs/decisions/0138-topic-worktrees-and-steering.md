@@ -42,6 +42,21 @@ retain their history and start a fresh generation on the new checkout. A
 changed selection or pending work prevents the transition. Removing the
 project from the opt-in list stops new creation and preserves existing lanes.
 
+### Optional context on local rotation
+
+An explicit local summary can carry decisions across a directory change
+without moving a native thread. Store it privately beside the database under
+the random successor ID before committing the binding. A failed commit leaves
+an inert file. Keep the note outside the project, queue input and visible
+journal. The external worker checks its binding and the first durable job
+sequence when building the prompt. A restart or another queued message
+cannot claim it for another job. The note grants no execution authority.
+
+This optional context is disposable. A missing note or a compatible older
+reader loses only this hint. A malformed or unsafe note refuses use. This
+keeps rollback on schema 64 and avoids a second delivery or consumption
+transaction. The storage epoch advances for the new private file.
+
 ## Follow-up input
 
 Socket-backed Codex with the explicit local full profile can accept the next

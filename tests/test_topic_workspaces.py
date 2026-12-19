@@ -434,6 +434,153 @@ class TopicWorktreeTests(unittest.TestCase):
         with self.assertRaises(ExecutionRootError):
             self.path(31)
 
+    def test_rotation_summary_only_reaches_first_job_of_exact_generation(self):
+        from hermes_codex_router.rotation_note import rotation_note
+        from hermes_codex_router.topic_workspaces import isolate_topic
+
+        self.h.select_topic_agent(27, "opencode")
+        topic = self.topic(27)
+        first = self.s.active_session(topic.topic_id)
+        assert first
+        self.s.bind_provider_session(first.session_id, "existing", None)
+        isolate_topic(
+            self.h.config,
+            self.s,
+            topic,
+            expected_session_id=first.session_id,
+            summary="Earlier visible result",
+        )
+        self.assertFalse(self.s._connection.execute("SELECT 1 FROM provider_jobs").fetchone())
+        self.send(501, 27, "first")
+        self.send(501, 27, "first")
+        self.send(502, 27, "later")
+        self.h.select_topic_agent(28, "opencode")
+        self.send(503, 28, "other")
+        jobs = [
+            self.s.get_provider_job(r[0])
+            for r in self.s._connection.execute(
+                "SELECT job_id FROM provider_jobs ORDER BY message_id"
+            )
+        ]
+        self.assertEqual([j.payload_text for j in jobs], ["first", "later", "other"])
+        worker = self.h.worker("opencode", object())
+        self.addCleanup(worker.close)
+        self.assertIn("Earlier visible result", rotation_note(worker.state, jobs[0]))
+        for j in jobs[1:]:
+            self.assertNotIn("Earlier visible result", rotation_note(worker.state, j))
+        self.assertFalse(list(self.root.rglob("*rotation-note*")))
+        self.assertFalse(self.s._connection.execute("SELECT 1 FROM pending_handoffs").fetchone())
+        (note,) = self.h.config.state_path.parent.glob("*.rotation-note-*")
+        self.assertEqual(note.stat().st_mode & 0o777, 0o600)
+        note.chmod(0o644)
+        from hermes_codex_router.state import StateError
+
+        with self.assertRaises(StateError):
+            rotation_note(worker.state, jobs[0])
+
+    def test_rotation_note_visible_in_adapter_separate_from_current_input(self):
+        from hermes_codex_router.external_runtime import ExternalTurnResult
+        from hermes_codex_router.topic_workspaces import isolate_topic
+
+        prompts = []
+
+        class Adapter:
+            runtime = "opencode"
+
+            def run_turn(self, **kwargs):
+                prompts.append(kwargs["prompt"])
+                return ExternalTurnResult("opencode", "done", "new-native", "example")
+
+        self.h.select_topic_agent(27, "opencode")
+        topic = self.topic(27)
+        active = self.s.active_session(topic.topic_id)
+        assert active
+        isolate_topic(
+            self.h.config,
+            self.s,
+            topic,
+            expected_session_id=active.session_id,
+            summary="Prior decision",
+        )
+        self.send(501, 27, "new task")
+        worker = self.h.worker("opencode", Adapter())
+        self.addCleanup(worker.close)
+        self.assertTrue(worker.run_cycle())
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(prompts[0].count("Prior decision"), 1)
+        self.assertTrue(prompts[0].endswith("CURRENT USER TURN:\nnew task"))
+
+    def test_bad_note_refuses_before_execution_and_leaves_other_work_available(self):
+        from hermes_codex_router.topic_workspaces import isolate_topic
+
+        self.h.select_topic_agent(27, "opencode")
+        topic = self.topic(27)
+        first = self.s.active_session(topic.topic_id)
+        assert first
+        isolate_topic(
+            self.h.config,
+            self.s,
+            topic,
+            expected_session_id=first.session_id,
+            summary="Prior decision",
+        )
+        (note,) = self.h.config.state_path.parent.glob("*.rotation-note-*")
+        note.chmod(0o644)
+        self.send(501, 27, "first")
+        self.h.select_topic_agent(28, "codex")
+        self.send(502, 28, "independent")
+        worker = self.h.worker("opencode", object())
+        self.addCleanup(worker.close)
+        self.assertTrue(worker.run_cycle())
+        job = self.h.one_job(27)
+        self.assertEqual((job.status, job.error_class), ("failed", "pre_execution"))
+        self.assertIsNone(job.provider_started_at)
+        self.assertEqual(job.error_code, "rotation_note_invalid")
+        self.assertIsNotNone(self.lease(1))
+
+    def test_failed_note_write_rolls_back_lane_and_session(self):
+        from unittest.mock import patch
+
+        from hermes_codex_router.topic_workspaces import isolate_topic
+
+        self.h.select_topic_agent(27, "codex")
+        topic = self.topic(27)
+        first = self.s.active_session(topic.topic_id)
+        assert first
+        with patch("hermes_codex_router.topic_workspaces.save_note", side_effect=OSError):
+            with self.assertRaises(OSError):
+                isolate_topic(
+                    self.h.config,
+                    self.s,
+                    topic,
+                    expected_session_id=first.session_id,
+                    summary="Prior decision",
+                )
+        self.assertEqual(self.s.active_session(topic.topic_id), first)
+        self.assertFalse(self.s.list_lanes())
+        self.assertEqual(len(list(self.root.glob(".hub/topic-worktrees/hub-topic-*"))), 1)
+
+    def test_rotation_summary_validation_precedes_git_and_history_changes(self):
+        from hermes_codex_router.state import StateError
+        from hermes_codex_router.topic_workspaces import isolate_topic
+
+        self.h.select_topic_agent(27, "codex")
+        topic = self.topic(27)
+        previous = self.s.active_session(topic.topic_id)
+        assert previous
+        for bad in ("  ", "a" * 2001, "\x00bad"):
+            with self.assertRaises(StateError):
+                isolate_topic(
+                    self.h.config,
+                    self.s,
+                    topic,
+                    expected_session_id=previous.session_id,
+                    summary=bad,
+                )
+        self.assertEqual(previous, self.s.active_session(topic.topic_id))
+        self.assertFalse(self.s.list_lanes())
+        self.assertFalse((self.root / ".hub/topic-worktrees").exists())
+
     def test_explicit_idle_rotation_archives_old_native_sessions_atomically(self):
         from hermes_codex_router.state import StateError
         from hermes_codex_router.topic_workspaces import isolate_topic

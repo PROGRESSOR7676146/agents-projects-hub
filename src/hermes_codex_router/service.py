@@ -78,6 +78,7 @@ from .ingress_decisions import (
 )
 from .inline_codex_execution import commit_inline_codex_completion, run_inline_codex_turn
 from .local_transfer import LocalTransferError, session_resume_command
+from .maintenance_ingress import wait_before_polling
 from .model_selection import (
     ModelSelectionError,
     available_openai_models,
@@ -3567,6 +3568,10 @@ class ProjectHubService:
         stop = getattr(self, "_stop", None)
         if stop is None:
             stop = self._stop = threading.Event()
+        if not wait_before_polling(
+            getattr(self.state, "_state_path", None), stop, self._publish_runtime_health
+        ):
+            return
         if self.supervisor is not None and not self._uses_external_codex_worker():
             self.supervisor.start()
         self._start_embedded_queue_consumer()

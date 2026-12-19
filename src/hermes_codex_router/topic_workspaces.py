@@ -11,6 +11,7 @@ from .hub_config import HubConfig
 from .project_admin import registry_lock
 from .project_resolution import ProjectResolutionError, resolve_project_context
 from .registry import RegistryError, validate_execution_root
+from .rotation_note import checked_summary, save_note
 from .state import HubState, StateError, TopicRecord
 from .state_values import _now
 from .worktrees import (
@@ -133,6 +134,7 @@ def _create(
     topic: TopicRecord,
     *,
     expected_session_id: str | None = None,
+    summary: str | None = None,
 ) -> None:
     current = resolve_project_context(
         config, state, chat_id=topic.chat_id, expected_project_id=topic.project_id
@@ -185,9 +187,13 @@ def _create(
     with state._immediate_transaction():
         _preflight(state, topic, lane_id, expected_session_id)
         if expected_session_id is not None:
-            state._sessions_state.rotate_active_session_in_transaction(
+            successor = state._sessions_state.rotate_active_session_in_transaction(
                 topic.topic_id, expected_session_id=expected_session_id
             )
+            if summary is not None:
+                if state._state_path is None:
+                    raise StateError("rotation summary requires persistent state")
+                save_note(state._state_path, topic, successor, summary)
             state._connection.execute(
                 """UPDATE agent_sessions SET status='archived',updated_at=?
                    WHERE topic_id=? AND status='satellite'""",
@@ -204,16 +210,23 @@ def _create(
 
 
 def isolate_topic(
-    config: HubConfig, state: HubState, topic: TopicRecord, *, expected_session_id: str
+    config: HubConfig,
+    state: HubState,
+    topic: TopicRecord,
+    *,
+    expected_session_id: str,
+    summary: str | None = None,
 ) -> None:
     """Local explicit transition. Never resume a provider thread under another cwd."""
     if not _managed(config, topic) or not expected_session_id:
         raise StateError(
             "isolation requires an opted-in secondary topic and an exact active session"
         )
+    if summary is not None:
+        summary = checked_summary(summary)
     try:
         with registry_lock(config.registry_path):
-            _create(config, state, topic, expected_session_id=expected_session_id)
+            _create(config, state, topic, expected_session_id=expected_session_id, summary=summary)
     except (sqlite3.IntegrityError, subprocess.SubprocessError) as exc:
         raise WorktreeError("topic worktree creation failed; inspect before retrying") from exc
 

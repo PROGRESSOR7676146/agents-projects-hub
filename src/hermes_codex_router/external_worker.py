@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
 import threading
 import time
@@ -50,13 +51,14 @@ from .project_resolution import (
     resolve_project_group,
 )
 from .provider_lease_heartbeat import maintain_provider_lease
-from .registry import ExecutionRootError, ProjectRegistry, load_registry
+from .registry import ExecutionRootError, Project, ProjectRegistry, load_registry
+from .rotation_note import rotation_note
 from .served_models import launch_check, route_ids
 from .session_adoption_policy import validate_adoption_mode
 from .session_adoption_state import CodexSessionOrigins
 from .session_connect import ConnectCandidate, SessionConnectStore
 from .session_handoff import turn_note as handoff_turn_note
-from .state import HubState, ProviderJobRecord, StateError
+from .state import HubState, ProviderJobRecord, StateError, TopicRecord
 from .state_errors import ConnectPermissionSelectionChanged
 from .state_runtime_health import REPEATED_REFUSAL_LIMIT, REQUEST_REFUSAL_CODES
 from .supervisor import CodexAppServerSupervisor
@@ -707,6 +709,24 @@ class ExternalQueueWorker:
             self._last_error_code = str(exc)[:128]
             self._provider_state = "unavailable"
             return
+        assert isinstance(target.project, Project) and isinstance(target.topic, TopicRecord)
+        try:
+            # Pin the optional note before creating any native session or execution evidence.
+            summary = rotation_note(self.state, job)
+        except (StateError, OSError, sqlite3.Error):
+            self.state.terminate_provider_job_with_notice(
+                job.job_id,
+                lease_token,
+                status="failed",
+                expected_status="leased",
+                error_class="pre_execution",
+                error_code="rotation_note_invalid",
+                provider_runtime=self.agent.runtime,
+                sender_agent_id=self.agent.agent_id,
+                telegram_html="Не удалось проверить резюме темы. Задача не запускалась.",
+            )
+            self._last_error_code = "rotation_note_invalid"
+            return
         self.registry = target.registry
         project = target.project
         topic = target.topic
@@ -731,9 +751,9 @@ class ExternalQueueWorker:
             with codex_preparation():
                 validate_provider_worker_binding(self.state, executing, self.config, project.root)
             if self.agent.runtime == "codex":
-                self._execute_codex(executing, token, project, topic)
+                self._execute_codex(executing, token, project, topic, summary)
             else:
-                self._execute_external(executing, token, project, topic)
+                self._execute_external(executing, token, project, topic, summary)
         except Exception as exc:
             self._record_failure(executing, token, Path(project.root), exc)
         finally:
@@ -1013,24 +1033,28 @@ class ExternalQueueWorker:
         except OSError as exc:
             self._record_event("warning", "incoming_staging_cleanup_error", type(exc).__name__)
 
-    def _turn_notes(self, job: ProviderJobRecord) -> str:
-        """Per-turn mail addresses (ADR 0112) and the session handoff note (ADR 0114)."""
+    def _turn_notes(self, job: ProviderJobRecord, summary: str) -> str:
+        """Per-turn contacts, handoff controls and explicit worktree context."""
         if job.idempotency_key.startswith("handoff-close:"):
             return ""  # A closeout cannot propose another handoff or a letter.
-        notes = (self.letters.contacts_prompt(job), handoff_turn_note(self.state))
+        notes = (
+            self.letters.contacts_prompt(job),
+            handoff_turn_note(self.state),
+            summary,
+        )
         return "\n\n".join(note for note in notes if note)
 
     def _needs_full_telegram_contract(self, job: ProviderJobRecord) -> bool:
         return worker_needs_full_telegram_contract(self.state, job, self.agent.runtime)
 
     def _execute_codex(
-        self, job: ProviderJobRecord, token: str, project: object, topic: object
+        self,
+        job: ProviderJobRecord,
+        token: str,
+        project: Project,
+        topic: TopicRecord,
+        summary: str = "",
     ) -> None:
-        from .registry import Project
-        from .state import TopicRecord
-
-        assert isinstance(project, Project)
-        assert isinstance(topic, TopicRecord)
         assert self.supervisor is not None
         prepared = prepare_worker_materials(
             self.state,
@@ -1140,7 +1164,7 @@ class ExternalQueueWorker:
                 thread,
                 project,
                 prompt=codex_provider_prompt(
-                    turn_text, staging_dir=staging_dir, contacts=self._turn_notes(job)
+                    turn_text, staging_dir=staging_dir, contacts=self._turn_notes(job, summary)
                 ),
                 local_image_paths=prepared.local_image_paths,
             )
@@ -1211,13 +1235,13 @@ class ExternalQueueWorker:
         )
 
     def _execute_external(
-        self, job: ProviderJobRecord, token: str, project: object, topic: object
+        self,
+        job: ProviderJobRecord,
+        token: str,
+        project: Project,
+        topic: TopicRecord,
+        summary: str = "",
     ) -> None:
-        from .registry import Project
-        from .state import TopicRecord
-
-        assert isinstance(project, Project)
-        assert isinstance(topic, TopicRecord)
         assert self.adapter is not None
         adapter = self.adapter
         if self.config.claude_image_input and not claude_image_input_supported(
@@ -1330,7 +1354,7 @@ class ExternalQueueWorker:
                         runtime=self.agent.runtime,
                         full_contract=self._needs_full_telegram_contract(job),
                         staging_dir=staging_dir,
-                        contacts=self._turn_notes(job),
+                        contacts=self._turn_notes(job, summary),
                     ),
                     interrupt_prepared=interrupt_prepared,
                     staging_dir=staging_dir,

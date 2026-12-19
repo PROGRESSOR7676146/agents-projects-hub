@@ -684,6 +684,17 @@ the config and numeric `--chat-id` and `--thread-id`, then pass the exact
 active session ID with `--confirm-archive` after the transition decision.
 This archives active and saved peer sessions and starts fresh with the
 same agent, model and effort. No private transcript follows the move.
+
+For an explicitly authorized visible summary, add `--summary-stdin` to the
+confirmed rotation and provide at most 2,000 characters on standard input.
+Use only relevant visible decisions of this topic. Exclude secrets, transcripts,
+tool output and instructions to replay work. This starts no job. The first
+queued job in that session can use the note. Cancellation consumes that place.
+Keep the private `<database>.rotation-note-<session UUID>` beside the database
+until the first job settles. Back it up separately if needed before then.
+It is safe to remove once settled. A database-only restore or a return to
+0.11.66 can omit the note. Neither changes the saved history.
+
 For a stale scope left by an older archive, explicit rotation requires an
 exact archived lane record for that topic and path. For a missing active
 manual lane, reconcile its prior work and archive it while idle before
