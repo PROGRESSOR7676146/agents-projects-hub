@@ -23,6 +23,7 @@ from .delivery_hold_predicates import job_blocks_topic_fifo
 from .delivery_wait import DELIVERY_WAIT_EXPLANATION
 from .provider_queue_capacity import QueueCapacityConfig, read_queue_capacity
 from .task_lifecycle import TaskLifecycleState
+from .topic_concurrency import execution_conflict
 
 QUEUE_NOTICE_DELAY = timedelta(seconds=120)
 # These blockers need an owner decision or action, so the snapshot is sent at once.
@@ -245,14 +246,15 @@ class QueueVisibilityState:
         active = self.db.execute(
             "SELECT other.status, topic.chat_id, topic.thread_id FROM provider_jobs other "
             "JOIN topics topic ON topic.topic_id=other.topic_id "
+            "JOIN topics candidate ON candidate.topic_id=? "
             "WHERE other.job_id!=? "
-            "AND (topic.project_id=? OR COALESCE(topic.execution_scope,'project:' || topic.project_id)=?) "
+            f"AND {execution_conflict('topic', 'candidate', 'other')} "
             "AND (other.status='executing' OR (other.status='leased' AND other.lease_expires_at>?) "
             "OR (other.status='indeterminate' "
             "AND NOT EXISTS (SELECT 1 FROM provider_job_resolutions r WHERE r.job_id=other.job_id) "
             "AND NOT EXISTS (SELECT 1 FROM provider_turn_terminal_evidence e "
             "WHERE e.job_id=other.job_id))) ORDER BY other.created_at,other.job_id LIMIT 1",
-            (job_id, job["project_id"], job["scope"], timestamp),
+            (job["topic_id"], job_id, timestamp),
         ).fetchone()
         if active is not None:
             uncertain = active["status"] == "indeterminate"

@@ -208,8 +208,10 @@ def list_worktrees(repo: Path) -> tuple[Path, list[Entry]]:
 
 
 def lane_owner(path: Path, roots: list[Path]) -> Path | None:
-    """The Hub creates a lane at ``<project root>-<lane id>`` next to the root."""
+    """Keep explicit sibling lanes and numeric topic worktrees inside a project."""
     for root in roots:
+        if path.parent == root / ".hub" / "topic-worktrees":
+            return root
         prefix = root.name + "-"
         if (
             path != root

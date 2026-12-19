@@ -5,6 +5,15 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.66] - 2026-12-19
+
+- Send compatible text to a running full-profile Codex socket turn with
+  exact turn checks and conservative handling of uncertain replies.
+- Opt selected projects into separate Git worktrees for numeric topics.
+  Topic renames keep the same branch. Existing native sessions stay in
+  place unless explicitly rotated. Qualify a compatible rollback reader
+  before enabling creation. The first upgrade requires attendance.
+
 ## [0.11.65] - 2026-12-19
 
 - Restore the nightly compatibility profile omitted from 0.11.64. The first

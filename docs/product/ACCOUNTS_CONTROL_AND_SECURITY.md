@@ -113,8 +113,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
 
 ### Current behavior
 
-- **REQ-WRITER-001 (Implemented):** Each session MUST have one writer, and each project and canonical root
-  at most one Hub-owned productive writer across topics.
+- **REQ-WRITER-001 (Implemented):** Each session and canonical working root MUST have at most
+  one Hub-owned productive writer. Within one project only the isolated topic routes in
+  REQ-QUEUE-003 MAY run concurrently.
 - **REQ-WRITER-002 (Implemented for Codex tmux takeover):** Terminal takeover/release MUST transfer
   the writer between Telegram and named tmux without changing the thread.
 - **REQ-WRITER-003 (Implemented):** Telegram MUST refuse productive input while the terminal owns
@@ -189,6 +190,8 @@ refuse before inference; exact-session failure MUST NOT create a replacement.
     network, outside-project or implicit temporary writes. Preparation changes require rechecking.
   - Later policy drift MUST trigger bounded interruption while retaining uncertainty until exact
     terminal proof; exact resume MUST NOT replace threads.
+  - A full-profile correction MUST revalidate the exact socket turn, profile, current registered
+    checkout, writer, live leases and stop state before transmission (REQ-ROUTE-010).
   - Unsupported managed steering, inline/pilot and local/tmux execution MUST refuse before effects;
     selection metadata MUST NOT claim read, authority-data or helper isolation.
 - **REQ-SEC-002 (Implemented):** Hub and Hermes MUST NOT approve; Codex/tlive retains human approval

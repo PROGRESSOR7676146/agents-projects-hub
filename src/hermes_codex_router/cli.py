@@ -275,6 +275,13 @@ def _parser() -> argparse.ArgumentParser:
     lane_commands = lane.add_subparsers(dest="lane_command", required=True)
     lane_list = lane_commands.add_parser("list")
     lane_list.add_argument("config", type=Path)
+    isolate = lane_commands.add_parser(
+        "isolate", help="preview or rotate an idle topic into a new worktree"
+    )
+    isolate.add_argument("config", type=Path)
+    isolate.add_argument("--chat-id", required=True, type=int)
+    isolate.add_argument("--thread-id", required=True, type=int)
+    isolate.add_argument("--confirm-archive", metavar="ACTIVE_SESSION_ID")
     lane_create = lane_commands.add_parser("create")
     lane_create.add_argument("config", type=Path)
     lane_create.add_argument("--project", required=True)
@@ -342,6 +349,33 @@ def _lane_command(args: argparse.Namespace) -> int:
     try:
         if args.lane_command == "list":
             _print({"ok": True, "lanes": state.list_lanes()})
+            return 0
+        if args.lane_command == "isolate":
+            from .topic_workspaces import isolate_topic
+
+            topic = state.find_topic(args.chat_id, args.thread_id)
+            if (
+                not topic
+                or topic.thread_id <= 1
+                or topic.chat_id >= 0
+                or topic.project_id not in config.topic_worktree_projects
+            ):
+                raise WorktreeError("expected a registered secondary topic with worktrees enabled")
+            active = state.active_session(topic.topic_id)
+            if not active or state.active_lane_for_topic(topic.topic_id):
+                raise WorktreeError("expected an active session without a worktree")
+            if args.confirm_archive is None:
+                _print(
+                    {
+                        "ok": True,
+                        "preview": "archive active and satellite sessions, keep history, start fresh in a separate worktree",
+                        "active_session_id": active.session_id,
+                        "topic": topic.title,
+                    }
+                )
+                return 0
+            isolate_topic(config, state, topic, expected_session_id=args.confirm_archive)
+            _print({"ok": True, "lane": state.active_lane_for_topic(topic.topic_id)})
             return 0
         if args.lane_command == "archive":
             lane = state.get_lane(args.lane)

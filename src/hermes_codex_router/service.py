@@ -672,6 +672,10 @@ class ProjectHubService:
                 if not self._uses_external_outbox_sender():
                     self._deliver_embedded_blocker_notice(self.state)
                 return True
+            if result.reason == "topic_worktree":
+                from .topic_workspaces import WORKTREE_REFUSAL
+
+                return self._refuse_claimed(message, WORKTREE_REFUSAL)
             if result.reason == "input_too_long":
                 self._send_text(
                     message,

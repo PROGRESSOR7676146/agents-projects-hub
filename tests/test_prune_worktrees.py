@@ -182,6 +182,12 @@ class PruneWorktreesTests(unittest.TestCase):
         locked = self.add("locked", "-b", "long-lived")
         self.git("worktree", "lock", "--reason", "owner keeps it", str(locked))
         lane = self.add("lane", "-b", "lane/alpha", path=parent / "repo-alpha")
+        topic_lane = self.add(
+            "topic-lane",
+            "-b",
+            "hub/topic-7",
+            path=parent / "repo" / ".hub" / "topic-worktrees" / "hub-topic-7",
+        )
         job = self.add("job", "-b", "job", path=parent / "job")
         job_lane = self.add("job-lane", "-b", "lane/beta", path=parent / "job-beta")
         busy = self.add("busy", "-b", "busy")
@@ -205,6 +211,7 @@ class PruneWorktreesTests(unittest.TestCase):
         expected = {
             locked: "locked: owner keeps it",
             lane: "possible Hub lane of repo",
+            topic_lane: "possible Hub lane of repo",
             job: "protected by --protect",
             job_lane: "possible Hub lane of job",
             busy: f"pid {sleeper.pid}",

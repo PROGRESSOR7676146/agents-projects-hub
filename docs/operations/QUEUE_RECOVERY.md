@@ -638,7 +638,7 @@ remaining workers. Wait for active turns in the stopped units to finish before
 stopping them; do not force-stop a productive turn to reclaim capacity. A
 configuration edit does not reconfigure an already running process.
 
-Create and bind a lane only through the local CLI. Binding and archival refuse
+Create and bind manual lanes through the local CLI. Binding and archival refuse
 queued, leased, executing, retrying, result-ready, unresolved, dispatch-owned,
 local-writer-owned, or provider-bound topics. Start a fresh unbound session
 before changing its root; archive first, then clean up. A lane is never
@@ -653,6 +653,45 @@ Restart or age alone does not clear a legacy local writer with no root evidence.
 An unavailable, disabled or invalid registration must be corrected locally before
 retrying archive. See the
 [archive correction](../decisions/0031-bounded-root-concurrency.md#archive-correction-2026-10-08).
+
+## Automatic topic worktrees
+
+Enable only in a trusted Git project with a commit and an external queue.
+Before activation, back up state, drain work and rehearse a rollback with a
+build that understands nested numeric lanes. A release limited to sibling
+lanes cannot run a nested checkout. Keep creation off until the rollback
+reader has been qualified. The project must permit a private ignored directory
+under `.hub`. Git checkout uses the repository's configured filters.
+
+Set `topic_worktree_projects` to a list of registered project IDs in the
+private controller configuration. The default is empty. For a shared budget
+of eight, use `max_parallel_roots` of 8 in **every** worker configuration.
+With five Codex and five Claude workers no provider can take more than five
+slots. The smallest fresh declaration wins. Use the attended configuration
+procedure for topology changes, including separate Claude copies.
+
+A first task from an owner creates `.hub/topic-worktrees/hub-topic-N` on
+`hub/topic-N`, where N is the internal topic key. General keeps the base.
+Check the binding with `/status` or local `lane list`. Equal or changed
+titles have no routing effect. Keep the dedicated branch checked out.
+An existing native session stays on its original root. To move an idle
+topic, preserve the needed visible summary, preview `lane isolate` with
+the config and numeric `--chat-id` and `--thread-id`, then pass the exact
+active session ID with `--confirm-archive` after the transition decision.
+This archives active and saved peer sessions and starts fresh with the
+same agent, model and effort. No private transcript follows the move.
+For a stale scope left by an older archive, explicit rotation requires an
+exact archived lane record for that topic and path. For a missing active
+manual lane, reconcile its prior work and archive it while idle before
+isolating the topic. Never infer either transition from the title.
+
+If creation fails, inspect the branch, linked worktree list and lane record
+together. Preserve unexpected content. A path or branch left by an interrupted
+operation blocks automatic reuse. Reconcile it locally before retrying.
+Removing the opt-in stops new creation. Existing bindings continue to route
+until explicitly archived. Archive and cleanup keep the old identity reserved.
+For rollback, drain first, retain the checkout and use a compatible reader.
+Never repair a mismatch by silently switching to the base directory.
 
 ## Changing provider ownership
 

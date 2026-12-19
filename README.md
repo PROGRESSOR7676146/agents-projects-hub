@@ -4,7 +4,7 @@ Privacy-first orchestration hub connecting Telegram project topics to persistent
 Codex, Hermes, and other agent sessions with explicit context retrieval, model
 switching, approvals, and terminal takeover.
 
-> **Status:** v0.11.65 alpha. Core multi-provider routing, persistent sessions,
+> **Status:** v0.11.66 alpha. Core multi-provider routing, persistent sessions,
 > compact controls, privacy-preserving explicit context, and recovery monitoring
 > are implemented and covered by the repository test gate.
 
@@ -71,9 +71,15 @@ Each topic has its own provider, model, effort and conversation. New topics star
 on Codex. Use `/agent` to resume a provider’s saved session in this topic, `/model`
 to choose its settings, or `/new` to start fresh. On supported handoff cards,
 «Передать» opens a new session with another provider and just the visible summary.
-There is no project-wide switch. Hub still runs at most one writer per project
-and per root, so a task in another topic may have to wait. This limit covers
-Hub workers, not an independent Hermes Gateway or a separate native CLI.
+Send a follow-up in the same topic to clarify a running Codex task. When the
+socket server cannot confirm an active turn before sending, the follow-up waits
+in the queue. Attachments run separately.
+
+[Optional topic worktrees](docs/operations/QUEUE_RECOVERY.md#automatic-topic-worktrees)
+let Hub workers run concurrently in separate Git checkouts. General keeps the
+project checkout. Renaming a topic preserves its session and branch. Hub enforces
+one writer per checkout within its own queue. Independent clients and native
+gateways manage their own access.
 
 A single Hub poller admits group input; providers keep their own response identities.
 Replying to an old answer quotes it to the current topic executor, not its author.

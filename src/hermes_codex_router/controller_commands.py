@@ -16,6 +16,7 @@ from .provider_telemetry import load_antigravity_telemetry
 from .session_controls import bind_controls
 from .state import HubState, SessionRecord, StateError, TopicRecord
 from .status_view import format_accounts, format_session_status
+from .topic_workspaces import workspace_status
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,12 +62,13 @@ class ControllerCommandOrchestrator:
         codex_rate_limits: RateLimits | None,
     ) -> TextCommandDecision:
         active = self.state.active_session(topic.topic_id)
+        workspace = workspace_status(self.config, self.state, topic)
         blocker = self.state.root_blocker_for_topic(topic.topic_id)
         if active is None:
             detail = "No active agent session has been created yet."
             if blocker is not None:
                 detail += "\nThis project is held by another topic. See its blocker notice for the owner-topic link."
-            return TextCommandDecision(detail)
+            return TextCommandDecision(detail + workspace)
 
         agent = self.config.require_agent(active.agent_id)
         limits = codex_rate_limits or RateLimits(None, None)
@@ -192,7 +194,7 @@ class ControllerCommandOrchestrator:
                 detail += (
                     "\nProject held by an unconfirmed earlier turn; review it in the owner topic."
                 )
-        return TextCommandDecision(detail, response_agent_id=active.agent_id)
+        return TextCommandDecision(detail + workspace, response_agent_id=active.agent_id)
 
     def accounts(self, *, now: float | None = None) -> TextCommandDecision:
         observed_at = time.time() if now is None else now

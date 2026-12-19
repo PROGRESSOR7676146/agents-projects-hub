@@ -151,6 +151,23 @@ class HubConfigTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(HubConfigError):
                 load_hub_config(self.write_config(codex_permission_profile=value))
 
+    def test_topic_worktrees_require_explicit_external_configuration(self):
+        settings = dict(
+            dispatch_mode="queue", queue_runtime="external", external_worker_agent_ids=["codex"]
+        )
+        self.assertEqual(load_hub_config(self.write_config()).topic_worktree_projects, ())
+        config = load_hub_config(
+            self.write_config(**settings, topic_worktree_projects=["alpha"], max_parallel_roots=8)
+        )
+        self.assertEqual(
+            (config.topic_worktree_projects, config.max_parallel_roots), (("alpha",), 8)
+        )
+        for invalid in (True, "alpha", ["../bad"], ["alpha", "alpha"], [False]):
+            with self.subTest(value=invalid), self.assertRaises(HubConfigError):
+                load_hub_config(self.write_config(**settings, topic_worktree_projects=invalid))
+        with self.assertRaises(HubConfigError):
+            load_hub_config(self.write_config(topic_worktree_projects=["alpha"]))
+
     def test_full_profile_requires_external_codex_queue(self) -> None:
         full = load_hub_config(
             self.write_config(

@@ -196,6 +196,11 @@ def handle_session_handoff(
     if isinstance(result, DurableAdmissionFailure):
         _answer(service, callback.callback_id, "Hub не смог принять нажатие, попробуй ещё раз")
         return False
+    if isinstance(result, RejectedAdmission) and result.reason == "topic_worktree":
+        from .topic_workspaces import WORKTREE_REFUSAL
+
+        _answer(service, callback.callback_id, WORKTREE_REFUSAL)
+        return True
     if after_model and isinstance(result, RejectedAdmission):
         if result.reason == "persistent_root_blocker":
             _answer(
@@ -402,6 +407,10 @@ def handle_custom_variant(
     if isinstance(result, RejectedAdmission) and not state.message_already_observed(
         message.chat_id, message.message_id
     ):
+        if result.reason == "topic_worktree":
+            from .topic_workspaces import WORKTREE_REFUSAL
+
+            return service._refuse_claimed(message, WORKTREE_REFUSAL)
         service._send_text(message, "Сессия как раз изменилась, напишите вариант ещё раз")
         return True
     close_wait(state, message.chat_id, message.thread_id, card_id, observer=observer)

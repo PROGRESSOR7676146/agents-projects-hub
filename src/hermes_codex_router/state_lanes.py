@@ -39,6 +39,28 @@ class LaneState:
             is not None
         )
 
+    def require_new_topic_lane(self, topic_id: int, lane_id: str, *, rotate: bool = False) -> None:
+        self._require_transaction()
+        self._require_topic_execution_idle_locked(topic_id, retiring_sessions=rotate)
+        if (
+            rotate
+            and self._connection.execute(
+                """SELECT 1 FROM incoming_materials WHERE topic_id=? AND job_id IS NULL
+               UNION ALL SELECT 1 FROM pending_handoffs WHERE topic_id=? LIMIT 1""",
+                (topic_id, topic_id),
+            ).fetchone()
+        ):
+            raise StateError("pending input must stay with its session")
+        if self._connection.execute(
+            """SELECT 1 FROM worktree_lanes WHERE lane_id=? OR (topic_id=? AND status='active')
+                UNION ALL SELECT 1 FROM session_connect_workflows w JOIN topics t
+                  ON t.chat_id=w.destination_chat_id AND t.thread_id=w.destination_thread_id
+                  WHERE t.topic_id=? AND w.stage NOT IN ('completed','cancelled','expired','failed')
+                LIMIT 1""",
+            (lane_id, topic_id, topic_id),
+        ).fetchone():
+            raise StateError("topic has a worktree or pending connection")
+
     def register_in_transaction(
         self,
         *,
@@ -184,7 +206,7 @@ class LaneState:
         )
 
     def _require_topic_execution_idle_locked(
-        self, topic_id: int, *, binding_change: bool = True
+        self, topic_id: int, *, binding_change: bool = True, retiring_sessions: bool = False
     ) -> None:
         """Peer checks retain busy ownership; only relocation checks retained bindings."""
         if control_owner_for_topic(self._connection, topic_id) is not None:
@@ -232,7 +254,7 @@ class LaneState:
             """SELECT 1 FROM agent_sessions
                WHERE topic_id = ? AND status IN ('active', 'satellite')
                  AND provider_session_id IS NOT NULL AND ? LIMIT 1""",
-            (topic_id, binding_change),
+            (topic_id, binding_change and not retiring_sessions),
         ).fetchone()
         if any(item is not None for item in (job, dispatch, writer, bound_session)):
             raise StateError("Telegram topic has active or unresolved execution")

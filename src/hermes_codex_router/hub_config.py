@@ -154,6 +154,7 @@ class HubConfig:
     # Global Hub-owned productive capacity across independent canonical roots.
     # One preserves the serialized rollout and remains the safe default.
     max_parallel_roots: int = 1
+    topic_worktree_projects: tuple[str, ...] = ()
     # Independent Codex queue processes, each with its own client and state connection.
     codex_worker_count: int = 1
     claude_worker_count: int = 1
@@ -1194,6 +1195,21 @@ def _require_hub_queue(key: str, hub_bot: HubTelegramBot | None, topology: Any) 
         raise HubConfigError(f"{key} requires the Hub bot and the external queue and outbox")
 
 
+def _topic_projects(root: dict[str, Any], runtime: str) -> tuple[str, ...]:
+    # Onboarded project bindings live in SQLite. Resolve both kinds again at admission.
+    values = root.get("topic_worktree_projects", [])
+    if (
+        not isinstance(values, list)
+        or any(not isinstance(v, str) or not IDENTIFIER.fullmatch(v) for v in values)
+        or len(set(values)) != len(values)
+        or (values and runtime != "external")
+    ):
+        raise HubConfigError(
+            "topic_worktree_projects requires unique project IDs and an external queue"
+        )
+    return tuple(values)
+
+
 def load_hub_config(
     path: Path,
     *,
@@ -1349,6 +1365,7 @@ def load_hub_config(
         outbox_runtime=topology.outbox_runtime,
         external_worker_agent_ids=topology.external_worker_agent_ids,
         max_parallel_roots=topology.max_parallel_roots,
+        topic_worktree_projects=_topic_projects(root, topology.queue_runtime),
         codex_worker_count=topology.codex_worker_count,
         claude_worker_count=topology.claude_worker_count,
         claude_file_permissions=claude_file_permissions,

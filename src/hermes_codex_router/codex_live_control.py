@@ -13,7 +13,11 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from .codex_appserver import RpcRejectedError, StoredTurnOutcome
-from .codex_control_authority import begin_codex_ingress_or_stop, begin_codex_interrupt
+from .codex_control_authority import (
+    _validated_control_root,
+    begin_codex_ingress_or_stop,
+    begin_codex_interrupt,
+)
 from .codex_control_connection import ControlSendPath
 from .codex_control_recovery import observe_after_control_loss
 from .codex_ingress_notice import prepare_ingress_notice
@@ -415,9 +419,13 @@ class CodexLiveControl:
             return
         if self._steering_rejected:
             return
-        # The state lease rejects every named permission profile. Avoid taking
-        # the sole SQLite writer just to rediscover that on every idle poll.
-        if self.config.codex_permission_profile is not None:
+        profile = self.config.codex_permission_profile
+        if (
+            profile not in (None, "full")
+            or profile != self.job.codex_permission_profile
+            or profile != state.codex_permission_profile
+            or (profile == "full" and self.transport_mode != "socket")
+        ):
             return
         child = state.lease_steer_followup(
             self.job.job_id, f"{self.worker_id}-steer", lease_seconds=120
@@ -487,6 +495,40 @@ class CodexLiveControl:
         self._pending = None
         return None
 
+    def _can_steer_full(
+        self, state: HubState, client: ControlClient, child: ProviderJobRecord
+    ) -> bool:
+        if (
+            getattr(client, "transport_mode", None) != "socket"
+            or getattr(client, "permission_profile", None) != "full"
+            or self.job.codex_permission_profile != "full"
+            or state.codex_permission_profile != "full"
+            or not self.job.lease_token
+            or not child.lease_token
+        ):
+            return False
+        saved = ExecutionJournal(state).read(self.job.job_id)
+        if not saved or not saved["project_root"]:
+            return False
+        root = saved["project_root"]
+        deadline = time.monotonic() + 5
+        observed = client.read_turn_outcome(
+            thread_id=self.thread_id, turn_id=self.turn_id, cwd=Path(root), deadline=deadline
+        )
+        if observed.status != "active":
+            return False
+        proof = ActiveTurnProof(self.thread_id, self.turn_id, root, time.monotonic())
+        checked = _validated_control_root(state, self.config, self.job.job_id, proof, deadline)
+        return checked is not None and state.codex_controls.can_steer_full(
+            parent_id=self.job.job_id,
+            parent_token=self.job.lease_token,
+            child_id=child.job_id,
+            child_token=child.lease_token,
+            proof=proof,
+            validated_root=checked,
+            deadline=deadline,
+        )
+
     def _invoke_steer(self, state: HubState, child: ProviderJobRecord) -> None:
         assert child.lease_token is not None
         client = None
@@ -494,7 +536,15 @@ class CodexLiveControl:
         try:
             try:
                 client = self._acquire_client()
-                if client is None or self._stop.is_set():
+                if (
+                    client is None
+                    or self._stop.is_set()
+                    or (
+                        self.config.codex_permission_profile == "full"
+                        and (not self._can_steer_full(state, client, child) or self._stop.is_set())
+                    )
+                ):
+                    self._steering_rejected = True
                     self._pending = PendingStateOperation(child, "reject")
                 else:
                     rpc_attempted = True
@@ -504,17 +554,19 @@ class CodexLiveControl:
                         text=child.payload_text,
                         client_user_message_id=child.job_id,
                     )
+                    if returned_turn != self.turn_id:
+                        raise CodexLiveControlError("steering receipt for another turn")
                     self._pending = PendingStateOperation(child, "complete", returned_turn)
             except RpcRejectedError as error:
                 # Return the FIFO head to ordinary execution; later polls must
                 # not send it (or a later child) into this rejected parent again.
                 self._steering_rejected = True
-                if not rpc_attempted:
+                if not rpc_attempted and self.config.codex_permission_profile != "full":
                     self._defer_steering_failure(error)
                 self._pending = PendingStateOperation(child, "reject")
             except Exception as error:
                 self._steering_rejected = True
-                if not rpc_attempted:
+                if not rpc_attempted and self.config.codex_permission_profile != "full":
                     self._defer_steering_failure(error)
                 self._pending = PendingStateOperation(
                     child,

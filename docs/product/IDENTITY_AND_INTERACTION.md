@@ -33,7 +33,7 @@ Published examples MUST be fictional.
   topic. Unselected topics default to Codex. Different saved selections are valid.
 - **REQ-ROUTE-002 (Implemented):** Explicit selection MUST change only that topic. There MUST NOT be
   a project-wide switch. Other topics’ work, selections and pending choices MUST remain
-  intact. Accepted work MUST NOT be retargeted. Project and root exclusion still apply.
+  intact. Accepted work MUST NOT be retargeted. Writer exclusion follows REQ-QUEUE-003.
 - **REQ-ROUTE-003 (Implemented):** One central group ingress MUST route allowlisted human input
   using local code.
 - **REQ-ROUTE-004 (Implemented):** OpenCode and Antigravity group pollers MUST stay disabled; their
@@ -62,6 +62,9 @@ addressing (ADR 0111).
   pending; deterministic fallback elsewhere):** Later Codex input SHOULD use safe native steering;
   explicit rejection returns it to FIFO and ambiguity MUST remain uncertain. Unsupported steering
   MUST produce a later FIFO turn without loss or simulation.
+  - Explicit local Codex `full` MAY steer compatible queued Telegram text into the exact running
+    socket turn. Missing pre-send proof MUST leave the text in FIFO. A mismatched turn receipt
+    MUST prevent replay. A correction never grants approval or creates a second writer.
   - Explicit default-off Claude streamed input MAY deliver one compatible text-only FIFO successor
     through the same owned external process, without images; later, material, explicit-context,
     handoff, retry and leading-`/` inputs MUST retain ordinary FIFO, because the native CLI runs
