@@ -254,6 +254,10 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   concurrent writes in two topics, same-topic FIFO, General, rename, restart, /status, live
   socket correction before the first answer, stop priority and a queued attachment. Compare
   configured and observed global and per-provider slots after all workers refresh.
+  [Attended worker windows](HUB_DEPLOY.md#attended-worker-windows) have offline
+  transaction coverage. Require separate supervisor review, both directions
+  with held ingress, interrupted recovery, exact archive confirmation, a
+  saturated queue with an extra waiting job and a restart before live acceptance.
 - [Independent topic recipients](../decisions/0134-topic-recipients.md): on an isolated
   project, switch A by command, model picker and handoff while B has a different model,
   effort and pending choice. Verify B’s next input and native session, a fresh C, Reply

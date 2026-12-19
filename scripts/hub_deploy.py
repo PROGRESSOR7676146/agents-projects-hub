@@ -2222,6 +2222,16 @@ def window_status(installation: dict[str, Any]) -> dict[str, Any] | None:
         json.loads(_private_bytes(plan_dir / "plan.json"))["sha256"] == metadata["plan_sha256"],
         "window plan changed",
     )
+    if "worker_source" in metadata and result["state"] == "ROLLED_BACK":
+        prior = metadata["worker_source"]
+        need(prior["installation"] == installation, "worker recovery inventory changed")
+        result.update(
+            schema=_live_schema(installation),
+            rollback_target="worker_source",
+            rollback_git_sha=plan["new_runtime"]["git_sha"],
+            amendments=[],
+        )
+        return result
     need(plan["installation"] == installation, "installation changed")
     schema = _live_schema(installation)
     before = plan.get("state_schema_before", plan["state_schema"])
@@ -2274,6 +2284,9 @@ def _unfinished(
         rows = _journal_rows(path / "journal.jsonl")
         if not rows or rows[-1]["phase"] not in WINDOW_DONE:
             metadata = json.loads(_private_bytes(path / "metadata.json"))
+            need(
+                "worker_source" not in metadata, "unfinished worker window requires its supervisor"
+            )
             need(
                 "nightly" not in metadata,
                 "unfinished nightly window; use the nightly recovery procedure",
@@ -2787,6 +2800,103 @@ def _recover(
     return {"id": window.name, "outcome": outcome}
 
 
+def _open_window(installation, plan_dir, untouched, nightly=None, *, worker_source=None):
+    window = Path(tempfile.mkdtemp(prefix=".window-preparing-", dir=installation["ops_dir"]))
+    metadata = {
+        "plan_dir": str(plan_dir),
+        "plan_sha256": json.loads(_private_bytes(plan_dir / "plan.json"))["sha256"],
+        "untouched": untouched,
+    }
+    if worker_source is not None:
+        metadata["worker_source"] = worker_source
+    if nightly is not None:
+        metadata["nightly"] = nightly.binding
+    _atomic_file(window / "metadata.json", canonical_document(metadata), 0o600)
+    _journal(window, "started")
+    previous = last_window(installation)
+    sequence = time.time_ns()
+    if previous is not None:
+        match = re.fullmatch(r"window-([0-9]{20})-[a-z0-9_]+", previous["id"])
+        if match is None:
+            raise Refused("invalid previous window ID")
+        sequence = max(sequence, int(match.group(1)) + 1)
+    need(sequence < 10**20, "window sequence exhausted")
+    final = window.with_name(
+        "window-" + f"{sequence:020d}" + "-" + window.name.removeprefix(".window-preparing-")
+    )
+    if nightly is not None:
+        try:
+            nightly.check_budget()
+        except Exception:
+            shutil.rmtree(window)
+            raise
+    window.rename(final)
+    window = final
+    _sync_dir(window.parent)
+    return window, metadata
+
+
+def _backup_window(window, plan, runtime, runner, fault):
+    installation = plan["installation"]
+    backup = window / "state.db"
+
+    def backup_state() -> None:
+        runner(
+            [
+                _runtime_cli(runtime),
+                "backup",
+                installation["state_db"],
+                str(backup),
+            ]
+        )
+        _sync_output(backup)
+
+    need(
+        _live_schema(installation) == plan.get("state_schema_before", plan["state_schema"]),
+        "schema changed under quiescence",
+    )
+    _effect(window, "backup", backup_state, fault)
+
+
+def _bind_manifest(window, plan, runner, fault):
+    installation = plan["installation"]
+    manifest = window / MANIFEST
+    backup = window / "state.db"
+    _effect(
+        window,
+        "manifest-create",
+        lambda: _create_manifest(runner, plan, manifest, backup),
+        fault,
+    )
+    checked = hashlib.sha256(_private_bytes(manifest)).hexdigest()
+    _effect(
+        window,
+        "manifest-verify",
+        lambda: runner(
+            [
+                _runtime_cli(plan["new_runtime"]),
+                "release-manifest",
+                "verify",
+                str(manifest),
+            ]
+            + (
+                ["--state", installation["state_db"]]
+                if plan.get("state_schema_before", plan["state_schema"]) == plan["state_schema"]
+                else []
+            )
+        ),
+        fault,
+    )
+    # Amendments compare their reference against this digest, which must be
+    # that of the bytes read before and after verification.
+    need(
+        hashlib.sha256(_private_bytes(manifest)).hexdigest() == checked,
+        "release manifest changed during verification",
+    )
+    _journal(window, "manifest_bound", sha256=checked)
+    return checked
+
+
 def apply_window(
     installation: dict[str, Any],
     plan_dir: Path,
@@ -2813,6 +2923,7 @@ def apply_window(
             "plan must be in the ops directory",
         )
         plan = verify_saved_plan(plan_dir)
+        need("worker_window" not in plan, "worker plan requires its supervisor")
         need(
             nightly is not None or "service_inputs" not in plan,
             "nightly plan requires hub_deploy_nightly.py execute",
@@ -2903,36 +3014,7 @@ def apply_window(
         _check_window_dependencies(plan, manager)
         if nightly is not None:
             nightly.prepare(plan)
-        window = Path(tempfile.mkdtemp(prefix=".window-preparing-", dir=installation["ops_dir"]))
-        metadata = {
-            "plan_dir": str(plan_dir),
-            "plan_sha256": json.loads(_private_bytes(plan_dir / "plan.json"))["sha256"],
-            "untouched": untouched,
-        }
-        if nightly is not None:
-            metadata["nightly"] = nightly.binding
-        _atomic_file(window / "metadata.json", canonical_document(metadata), 0o600)
-        _journal(window, "started")
-        previous = last_window(installation)
-        sequence = time.time_ns()
-        if previous is not None:
-            match = re.fullmatch(r"window-([0-9]{20})-[a-z0-9_]+", previous["id"])
-            if match is None:
-                raise Refused("invalid previous window ID")
-            sequence = max(sequence, int(match.group(1)) + 1)
-        need(sequence < 10**20, "window sequence exhausted")
-        final = window.with_name(
-            "window-" + f"{sequence:020d}" + "-" + window.name.removeprefix(".window-preparing-")
-        )
-        if nightly is not None:
-            try:
-                nightly.check_budget()
-            except Exception:
-                shutil.rmtree(window)
-                raise
-        window.rename(final)
-        window = final
-        _sync_dir(window.parent)
+        window, metadata = _open_window(installation, plan_dir, untouched, nightly)
         try:
             if nightly is None:
                 _stop(window, plan, manager, fault)
@@ -2941,58 +3023,8 @@ def apply_window(
             need(not _busy(installation), "provider jobs appeared while stopping")
             check_handoff()
             verify_saved_plan(plan_dir)
-            backup = window / "state.db"
-            manifest = window / MANIFEST
-
-            def backup_state() -> None:
-                runner(
-                    [
-                        _runtime_cli(plan["old_runtime"]),
-                        "backup",
-                        installation["state_db"],
-                        str(backup),
-                    ]
-                )
-                _sync_output(backup)
-
-            need(
-                _live_schema(installation) == plan.get("state_schema_before", plan["state_schema"]),
-                "schema changed under quiescence",
-            )
-            _effect(window, "backup", backup_state, fault)
-            _effect(
-                window,
-                "manifest-create",
-                lambda: _create_manifest(runner, plan, manifest, backup),
-                fault,
-            )
-            checked = hashlib.sha256(_private_bytes(manifest)).hexdigest()
-            _effect(
-                window,
-                "manifest-verify",
-                lambda: runner(
-                    [
-                        _runtime_cli(plan["new_runtime"]),
-                        "release-manifest",
-                        "verify",
-                        str(manifest),
-                    ]
-                    + (
-                        ["--state", installation["state_db"]]
-                        if plan.get("state_schema_before", plan["state_schema"])
-                        == plan["state_schema"]
-                        else []
-                    )
-                ),
-                fault,
-            )
-            # Amendments compare their reference against this digest, which must be
-            # that of the bytes read before and after verification.
-            need(
-                hashlib.sha256(_private_bytes(manifest)).hexdigest() == checked,
-                "release manifest changed during verification",
-            )
-            _journal(window, "manifest_bound", sha256=checked)
+            _backup_window(window, plan, plan["old_runtime"], runner, fault)
+            _bind_manifest(window, plan, runner, fault)
             verify_saved_plan(plan_dir)
             _check_window_dependencies(plan, manager)
             if nightly is not None:
@@ -3117,6 +3149,7 @@ def rollback_window(
         need(window.is_dir() and not window.is_symlink(), "window not found")
         metadata = json.loads(_private_bytes(window / "metadata.json"))
         plan = verify_saved_plan(Path(metadata["plan_dir"]), check_live=False)
+        need("worker_source" not in metadata, "use attended worker window recovery")
         need(plan["installation"] == installation, "installation changed")
         previous = last_window(installation)
         need(previous is not None and previous["id"] == window_id, "superseded window")

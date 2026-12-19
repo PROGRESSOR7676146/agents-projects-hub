@@ -126,6 +126,25 @@ amendments across a rollback was rejected: the previous release never ran with
 them, and their keys could be unknown to it. Only the newest window is
 amended; after a rollback a change waits for the next accepted window.
 
+## Amendment — attended worker inventory changes
+
+Changing the workers can change a second configuration, the restart set
+and the external archive projection at once. A configuration amendment
+cannot attest these effects. Use a fresh window in each direction, even
+when the installed runtime stays the same. Keep the previously qualified
+distinct rescue artifact and pin both readers independently of schema.
+The short return on failure restores the source inventory on the running
+release and never installs a different reader.
+
+Reuse the deployer's window, state backup, manifest verification, health
+checks and journal. Bind the manifest **after** installing the target
+configuration under quiescence. A private supervisor owns service effects
+and must keep ingress closed across independent observation and the
+consumer's own change. Reserve dispatch once and fence new writers
+before accepting. Ordinary release rollback does not manage worker
+enablement and cannot recover these windows. See the
+[attended worker procedure](../operations/HUB_DEPLOY.md#attended-worker-windows).
+
 ## Deferred and status
 
 Migration to symlinks and `stack.py` and the separate Codex server start
