@@ -5,10 +5,13 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.64] - 2026-12-19
+
 - Nightly selection can verify the historical backup of an accepted migration
   when the next update keeps the current schema (ADR 0117).
 - A one-use Hub button in the requesting topic replaces typed installation
-  commands. Existing topic pins stay narrow. The new supervisor integration
+  commands. Owners can press it when convenient. Hub rechecks the release
+  and plan at that point. Existing topic pins stay narrow. The new supervisor integration
   requires an attended bootstrap and separate local qualification (ADR 0135).
 
 ## [0.11.63] - 2026-12-18
