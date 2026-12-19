@@ -435,6 +435,7 @@ class TopicWorktreeTests(unittest.TestCase):
             self.path(31)
 
     def test_rotation_summary_only_reaches_first_job_of_exact_generation(self):
+        from hermes_codex_router.rotation_note import rotation_note
         from hermes_codex_router.topic_workspaces import isolate_topic
 
         self.h.select_topic_agent(27, "opencode")
@@ -464,9 +465,9 @@ class TopicWorktreeTests(unittest.TestCase):
         self.assertEqual([j.payload_text for j in jobs], ["first", "later", "other"])
         worker = self.h.worker("opencode", object())
         self.addCleanup(worker.close)
-        self.assertIn("Earlier visible result", worker._turn_notes(jobs[0]))
+        self.assertIn("Earlier visible result", rotation_note(worker.state, jobs[0]))
         for j in jobs[1:]:
-            self.assertNotIn("Earlier visible result", worker._turn_notes(j))
+            self.assertNotIn("Earlier visible result", rotation_note(worker.state, j))
         self.assertFalse(list(self.root.rglob("*rotation-note*")))
         self.assertFalse(self.s._connection.execute("SELECT 1 FROM pending_handoffs").fetchone())
         (note,) = self.h.config.state_path.parent.glob("*.rotation-note-*")
@@ -475,7 +476,7 @@ class TopicWorktreeTests(unittest.TestCase):
         from hermes_codex_router.state import StateError
 
         with self.assertRaises(StateError):
-            worker._turn_notes(jobs[0])
+            rotation_note(worker.state, jobs[0])
 
     def test_rotation_note_visible_in_adapter_separate_from_current_input(self):
         from hermes_codex_router.external_runtime import ExternalTurnResult
@@ -508,6 +509,34 @@ class TopicWorktreeTests(unittest.TestCase):
         self.assertEqual(len(prompts), 1)
         self.assertEqual(prompts[0].count("Prior decision"), 1)
         self.assertTrue(prompts[0].endswith("CURRENT USER TURN:\nnew task"))
+
+    def test_bad_note_refuses_before_execution_and_leaves_other_work_available(self):
+        from hermes_codex_router.topic_workspaces import isolate_topic
+
+        self.h.select_topic_agent(27, "opencode")
+        topic = self.topic(27)
+        first = self.s.active_session(topic.topic_id)
+        assert first
+        isolate_topic(
+            self.h.config,
+            self.s,
+            topic,
+            expected_session_id=first.session_id,
+            summary="Prior decision",
+        )
+        (note,) = self.h.config.state_path.parent.glob("*.rotation-note-*")
+        note.chmod(0o644)
+        self.send(501, 27, "first")
+        self.h.select_topic_agent(28, "codex")
+        self.send(502, 28, "independent")
+        worker = self.h.worker("opencode", object())
+        self.addCleanup(worker.close)
+        self.assertTrue(worker.run_cycle())
+        job = self.h.one_job(27)
+        self.assertEqual((job.status, job.error_class), ("failed", "pre_execution"))
+        self.assertIsNone(job.provider_started_at)
+        self.assertEqual(job.error_code, "rotation_note_invalid")
+        self.assertIsNotNone(self.lease(1))
 
     def test_failed_note_write_rolls_back_lane_and_session(self):
         from unittest.mock import patch
