@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.65] - 2026-12-19
+
+- Restore the nightly compatibility profile omitted from 0.11.64. The first
+  switch to configuration epoch 3 still requires an attended installation
+  with the listener stopped. Qualify a matching kit before nightly updates.
+
 ## [0.11.64] - 2026-12-19
 
 - Nightly selection can verify the historical backup of an accepted migration
