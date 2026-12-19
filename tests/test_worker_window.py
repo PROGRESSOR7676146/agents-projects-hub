@@ -55,6 +55,12 @@ def check_result(identity):
 
 
 class WorkerWindows(WindowFixture):
+    def write_layout(self, pinned=False):
+        super().write_layout(pinned)
+        # Snapshot the same private inputs regardless of the test runner's umask.
+        self.hub.chmod(0o600)
+        (self.configs / f"claude-{self.old_sha[:7]}.json").chmod(0o600)
+
     def setUp(self):
         super().setUp()
         self.small = 2
@@ -273,3 +279,9 @@ class WorkerWindows(WindowFixture):
         with self.assertRaisesRegex(d.Refused, "qualified readers"):
             workers.prepare(self.input, self.large, qualified_releases=(self.new_sha, "e" * 40))
         self.assertFalse(self.host.events)
+
+    def test_public_config_never_reaches_a_worker_stop(self):
+        self.hub.chmod(0o644)
+        with self.assertRaisesRegex(d.Refused, "unsafe private"):
+            self.change(self.large)
+        self.assertNotIn("stop", self.host.events)
