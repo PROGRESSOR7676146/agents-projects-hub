@@ -319,6 +319,24 @@ amendment. The tool runs from the repository checkout, not from the release
 wheel, so it needs no Hub release. It is covered by offline fixture tests,
 not yet by installed use.
 
+## Holding Telegram ingress at startup
+
+For attended changes requiring archive verification before admission,
+stop all polling units through the maintenance window and prove the
+queue is drained. Before starting them, create a regular, operator-owned
+0600 file named `<database>.hold-ingress` next to the resolved state file,
+exclusively and durably. The `controller` and `serve` commands keep an
+open descriptor to that inode and update health while waiting. Verify the
+inode on **every** polling PID. A heartbeat alone proves no hold. This
+does not stop existing pollers, workers, local clients or external gateways.
+
+After independent checks, under the maintenance lock verify the exact
+marker and unlink it, sync the directory and verify polling resumes. Never
+rename or replace it. A stop leaves the file in place. After interruption,
+reconcile the files, services and archive receipt before release. There
+is no timeout or Telegram override. Older releases ignore this file. Never
+depend on it across a switch to an older reader.
+
 ## Switching tlive off
 
 [ADR 0116](../decisions/0116-local-no-tlive-mode.md) lets an installation in

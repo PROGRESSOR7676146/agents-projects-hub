@@ -7,6 +7,8 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [0.11.67] - 2026-12-19
 
+- Hold Telegram polling at process startup during attended maintenance
+  while the archive owner verifies running service identities.
 - Allow an explicit local, private summary for the first job after moving
   an idle topic to a separate worktree. The previous release can still
   read the worktrees. It ignores the optional summary.

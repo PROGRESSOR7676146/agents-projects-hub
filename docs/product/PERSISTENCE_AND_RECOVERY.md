@@ -83,6 +83,10 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
   artifacts, configuration, consistent backup and target schema; both executables MUST support
   retained state and use the candidate's hash-locked dependencies. Manifest preparation/checking
   MUST remain read-only, without migration, services or provider calls.
+  - During attended maintenance a private local startup hold MAY keep the
+    Controller and provider polling processes alive for inspection. While
+    held they MUST NOT poll Telegram or advance offsets. Only explicit local
+    removal releases the hold. A stop MUST leave it in place.
   - With explicit local opt-in, only the configured numeric owner's single press on
     the Hub's verified reply in the requesting project topic MAY submit one already
     qualified release (ADR 0135). An existing exact-topic pin MUST NOT widen on upgrade.

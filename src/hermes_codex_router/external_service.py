@@ -14,6 +14,7 @@ from .diagnostic_log import survived
 from .external_admission import record_external_turn
 from .external_runtime import ExternalCliAdapter, ProviderLimitError, ProviderUnavailableError
 from .hub_config import HubConfig
+from .maintenance_ingress import wait_before_polling
 from .metadata import format_agent_response
 from .model_evidence import menu_mark, rank_models, refused_note
 from .notice_copy import not_started_notice
@@ -783,6 +784,10 @@ class ExternalAgentService:
 
     def run_forever(self) -> None:
         try:
+            if not wait_before_polling(
+                getattr(self.state, "_state_path", None), self._stop, self._publish_health
+            ):
+                return
             self.state.record_runtime_event(
                 self.agent.agent_id,
                 "info",
