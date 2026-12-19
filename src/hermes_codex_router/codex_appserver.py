@@ -947,7 +947,9 @@ class CodexAppServerClient:
         text: str,
         client_user_message_id: str,
     ) -> str:
-        if self._permission_profile is not None:
+        if self._permission_profile is not None and not (
+            self._permission_profile == "full" and self._transport_mode == "socket"
+        ):
             raise CodexPermissionProfileError()
         result = self._request(
             "turn/steer",

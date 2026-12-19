@@ -3,6 +3,8 @@
 Qualify [topic rollback](../decisions/0134-topic-recipients.md) and the
 [one-press owner installation](STABILIZATION_PLAN.md#one-press-owner-installation) separately.
 
+Qualify worktree rollback before opt-in (ADR 0138).
+
 ## Model-free nightly release selection
 
 Qualify the [nightly selector](../decisions/0123-model-free-nightly-release-selection.md),

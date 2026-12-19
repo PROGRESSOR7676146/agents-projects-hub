@@ -19,10 +19,24 @@ class WorktreeError(RuntimeError):
     pass
 
 
+def is_topic_lane(lane_id: str) -> bool:
+    return bool(re.fullmatch(r"hub-topic-[1-9][0-9]*", lane_id))
+
+
 def lane_path(project: Project, lane_id: str) -> Path:
     if not LANE_ID.fullmatch(lane_id):
         raise WorktreeError("invalid lane id")
+    if is_topic_lane(lane_id):
+        return project.root / ".hub" / "topic-worktrees" / lane_id
     return project.root.parent / f"{project.root.name}-{lane_id}"
+
+
+def recorded_lane_path(project: Project, lane_id: str, recorded: Path) -> Path:
+    # An older manual sibling could already have the now-reserved name.
+    # Only the original exact derived sibling is grandfathered.
+    expected = lane_path(project, lane_id)
+    sibling = project.root.parent / f"{project.root.name}-{lane_id}"
+    return sibling if recorded.absolute() == sibling else expected
 
 
 def create_worktree(
@@ -33,6 +47,8 @@ def create_worktree(
     run: Run = subprocess.run,
 ) -> tuple[Path, str]:
     path = lane_path(project, lane_id)
+    if path.parent != project.root.parent:
+        raise WorktreeError("reserved topic lane id")
     branch = branch_name or f"lane/{lane_id}"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", branch) or ".." in branch:
         raise WorktreeError("invalid branch name")
@@ -54,13 +70,14 @@ def validate_worktree_execution_root(
     recorded_path: Path,
     *,
     run: Run = subprocess.run,
+    expected_branch: str | None = None,
 ) -> Path:
     """Revalidate an explicitly registered linked worktree before execution."""
     from .registry import ExecutionRootError, validate_execution_root
 
     try:
         base_root = validate_execution_root(registry, project)
-        expected_absolute = lane_path(project, lane_id).absolute()
+        expected_absolute = recorded_lane_path(project, lane_id, recorded_path).absolute()
         recorded_absolute = recorded_path.expanduser().absolute()
         if recorded_absolute != expected_absolute or recorded_absolute.is_symlink():
             raise ExecutionRootError()
@@ -103,6 +120,37 @@ def validate_worktree_execution_root(
         )
         if Path(top.stdout.strip()).resolve(strict=True) != lane_root:
             raise ExecutionRootError()
+        if expected_branch is not None:
+
+            def git(directory: Path, *args: str) -> str:
+                return run(
+                    ("git", "-C", str(directory), *args),
+                    env=clean_env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                ).stdout.rstrip("\n")
+
+            common = Path(
+                git(base_root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            ).resolve(strict=True)
+            linked = Path(git(lane_root, "rev-parse", "--absolute-git-dir"))
+            pointer = lane_root / ".git"
+            if (
+                linked.parent != common / "worktrees"
+                or linked.resolve(strict=True) != linked
+                or pointer.is_symlink()
+                or not pointer.is_file()
+                or (linked / (linked / "gitdir").read_text().rstrip("\n")).resolve(strict=True)
+                != pointer
+                or Path(
+                    git(lane_root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                ).resolve(strict=True)
+                != common
+                or git(lane_root, "symbolic-ref", "HEAD") != "refs/heads/" + expected_branch
+            ):
+                raise ExecutionRootError()
         return lane_root
     except ExecutionRootError:
         raise
@@ -117,7 +165,7 @@ def cleanup_worktree(
     recorded_path: Path,
     run: Run = subprocess.run,
 ) -> None:
-    expected_path = lane_path(project, lane_id).absolute()
+    expected_path = recorded_lane_path(project, lane_id, recorded_path).absolute()
     recorded_absolute = recorded_path.expanduser().absolute()
     if recorded_absolute != expected_path:
         raise WorktreeError("recorded worktree path does not match the derived lane path")
@@ -125,7 +173,7 @@ def cleanup_worktree(
         raise WorktreeError("refusing to clean up a symlinked worktree path")
     expected = expected_path.resolve(strict=True)
     actual = recorded_path.expanduser().resolve(strict=True)
-    if actual != expected:
+    if actual != expected or expected != expected_path:
         raise WorktreeError("recorded worktree path does not match the derived lane path")
     root = project.root.expanduser().resolve(strict=True)
     listed = run(

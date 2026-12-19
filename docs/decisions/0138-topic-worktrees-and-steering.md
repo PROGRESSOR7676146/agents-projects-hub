@@ -1,0 +1,64 @@
+# ADR 0138 — Topic worktrees and input during a Codex turn
+
+Accepted 2026-12-19. Amends [ADR 0134](0134-topic-recipients.md) and
+[ADR 0096](0096-codex-full-access-profile.md). REQ-ID-004, REQ-ROUTE-010,
+REQ-WRITER-001, REQ-QUEUE-003, REQ-SEC-001.
+
+A topic already owns its conversation. A project-wide lock still left nearby
+topics waiting while their agents could have worked on separate files. Raising
+the worker count alone leaves that lock in place.
+
+## Work ownership
+
+Use the existing durable topic and lane records. An explicitly selected project
+can give each fresh secondary topic a linked checkout at its first productive
+admission. General keeps the project checkout. A topic's database key belongs
+to the unique numeric chat and thread pair. It determines the private branch
+and directory. Titles, creation anchors, forwarded messages and command
+arguments cannot choose them. Branches start from the committed project HEAD,
+never from an in-progress file. The operations agent integrates changes through
+ordinary Git review. There is no automatic merge or reset.
+
+Creation runs under the registry lock outside SQLite writes. Check idle
+ownership both before Git and in the final write transaction. Refuse existing
+paths, branches, tracked directories, unavailable roots and conflicting
+connections. Never adopt or erase an orphan left by interrupted provisioning.
+Validate the canonical root, linked checkout, administrative directory, reverse
+pointer and exact branch before execution. Linked checkouts separate working
+files. They share Git objects, refs, host privileges and external services.
+The project checkout contains the ignored topic directories. General can
+therefore write inside them even under a project-only write policy. Tools
+must respect checkout boundaries. This is not a security sandbox.
+
+Only General and independently bound numeric topic lanes in the same group
+qualify for parallel queue leases. Same-root aliases, explicit legacy lanes
+and unconverted secondary topics retain conservative exclusion. Local writers,
+inline dispatches, held predecessors and unresolved executions keep their
+existing protections. Concurrency limits still apply across projects.
+
+Existing native sessions keep their original working directory. An explicit
+local transition can retire the exact idle active generation and saved peers,
+retain their history and start a fresh generation on the new checkout. A
+changed selection or pending work prevents the transition. Removing the
+project from the opt-in list stops new creation and preserves existing lanes.
+
+## Follow-up input
+
+Socket-backed Codex with the explicit local full profile can accept the next
+compatible text through the running turn's control observer. Require an exact
+fresh active observation, worker and child leases, unchanged authority and
+current root. Check for a stop during validation and immediately before sending. A stop
+that arrives after this final check can race the RPC. It still covers the
+running turn and cannot retract an accepted correction. An explicit rejection or missing proof
+before transmission leaves the input queued. After a possible send, an
+ambiguous receipt prevents replay. A matching turn receipt confirms acceptance
+only. No approval response, provider switch, prompt simulation or new
+permission is involved.
+
+## Rollout
+
+The SQLite schema stays unchanged. The storage epoch advances because
+nested lane paths require a compatible
+reader for rollback after the first binding. An older reader refuses the
+nested path. Qualify the reader and rollback before enabling creation. See
+[queue operations](../operations/QUEUE_RECOVERY.md#automatic-topic-worktrees).

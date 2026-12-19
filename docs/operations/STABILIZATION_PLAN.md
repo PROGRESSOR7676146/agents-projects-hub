@@ -249,10 +249,15 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   reports tlive switched off before the service stops, a monitor run raises no
   tlive alert, the next owner-initiated Codex turn completes, and the way back
   is rehearsed.
+- [Topic worktrees and Codex input](../decisions/0138-topic-worktrees-and-steering.md)
+  need a compatible rollback rehearsal before creation is enabled. In a test project verify
+  concurrent writes in two topics, same-topic FIFO, General, rename, restart, /status, live
+  socket correction before the first answer, stop priority and a queued attachment. Compare
+  configured and observed global and per-provider slots after all workers refresh.
 - [Independent topic recipients](../decisions/0134-topic-recipients.md): on an isolated
   project, switch A by command, model picker and handoff while B has a different model,
   effort and pending choice. Verify B’s next input and native session, a fresh C, Reply
-  to an old author, restart, stale and repeated presses, and no concurrent project writer.
+  to an old author, restart, stale and repeated presses, and no concurrent writer on a shared checkout.
   Check Gateway admission separately. Rehearse rollback with mixed selections and a
   pending text choice before the first attended installation. No new pairs.
 - One-tap new session with handoff (ADR 0114, v0.11.32): installed and enabled.

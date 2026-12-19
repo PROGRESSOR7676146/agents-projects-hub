@@ -15,6 +15,7 @@ from .codex_control_predicates import (
 )
 from .delivery_control_predicates import result_ready_control_reconciled
 from .delivery_hold_predicates import job_blocks_topic_fifo
+from .provider_eligibility import ELIGIBLE_PROVIDER_JOB_SQL
 from .provider_queue_capacity import (
     PROVIDER_WORKER_FAIRNESS_FRESHNESS,
     QueueCapacityConfig,
@@ -52,84 +53,6 @@ COMPLETE_FINISHED_STOPS_SQL = f"""UPDATE provider_stop_requests
            AND {stop_covers("stop", "other")}
        )
    )"""
-
-
-_ELIGIBLE_PROVIDER_JOB_SQL = f"""SELECT candidate.* FROM provider_jobs candidate
-   JOIN topics candidate_topic ON candidate_topic.topic_id = candidate.topic_id
-   WHERE candidate.agent_id = ?
-     AND {control_scope_is_clear("candidate_topic.execution_scope", topic_id_expression="candidate_topic.topic_id")}
-     AND candidate.attempt_count < candidate.max_attempts
-     AND (
-       (candidate.status = 'queued'
-           AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= ?))
-       OR (candidate.status = 'retry_wait'
-           AND candidate.next_attempt_at IS NOT NULL AND candidate.next_attempt_at <= ?)
-     )
-     AND NOT EXISTS (
-       SELECT 1 FROM provider_job_holds held WHERE held.job_id = candidate.job_id
-         AND held.decision = 'pending'
-     )
-     AND (EXISTS (SELECT 1 FROM provider_job_continuations special
-                  WHERE special.continuation_job_id = candidate.job_id)
-          OR NOT EXISTS (
-       SELECT 1 FROM provider_jobs earlier
-       WHERE earlier.topic_id = candidate.topic_id
-         AND earlier.topic_sequence < candidate.topic_sequence
-         AND {job_blocks_topic_fifo("earlier")}
-     ))
-     AND (EXISTS (SELECT 1 FROM provider_job_continuations special
-                  WHERE special.continuation_job_id = candidate.job_id)
-          OR NOT EXISTS (
-       SELECT 1 FROM provider_jobs earlier
-       JOIN topics earlier_topic ON earlier_topic.topic_id=earlier.topic_id
-       WHERE (earlier_topic.project_id=candidate_topic.project_id OR
-             COALESCE(earlier_topic.execution_scope, 'project:' || earlier_topic.project_id) =
-             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
-         AND (earlier.created_at < candidate.created_at
-              OR (earlier.created_at=candidate.created_at
-                  AND earlier.job_id<candidate.job_id))
-         AND earlier.status IN ('queued','retry_wait')
-         AND EXISTS (SELECT 1 FROM provider_job_holds held
-                     WHERE held.job_id=earlier.job_id AND held.decision='pending')
-     ))
-     AND NOT EXISTS (
-       SELECT 1 FROM provider_jobs active
-       JOIN topics active_topic ON active_topic.topic_id = active.topic_id
-       WHERE active.job_id != candidate.job_id
-         AND (active_topic.project_id=candidate_topic.project_id OR
-             COALESCE(active_topic.execution_scope, 'project:' || active_topic.project_id) =
-             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
-         AND (
-           active.status = 'executing'
-           OR (active.status = 'leased' AND active.lease_expires_at > ?)
-           OR (active.status = 'indeterminate' AND NOT EXISTS (
-             SELECT 1 FROM provider_job_resolutions resolutions
-             WHERE resolutions.job_id = active.job_id
-           ) AND NOT EXISTS (
-             SELECT 1 FROM provider_turn_terminal_evidence evidence
-             WHERE evidence.job_id = active.job_id
-           ))
-         )
-     )
-     AND NOT EXISTS (
-       SELECT 1 FROM agent_sessions writer
-       JOIN topics writer_topic ON writer_topic.topic_id = writer.topic_id
-       WHERE writer.status IN ('active', 'satellite')
-         AND writer.writer_mode != 'telegram'
-         AND (writer_topic.project_id=candidate_topic.project_id OR
-             COALESCE(writer_topic.execution_scope, 'project:' || writer_topic.project_id) =
-             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
-     )
-     AND NOT EXISTS (
-       SELECT 1 FROM turn_dispatches dispatch
-       JOIN topics dispatch_topic ON dispatch_topic.topic_id = dispatch.topic_id
-       WHERE dispatch.status = 'running'
-         AND (dispatch_topic.project_id=candidate_topic.project_id OR
-             COALESCE(dispatch_topic.execution_scope, 'project:' || dispatch_topic.project_id) =
-             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
-     )
-   ORDER BY candidate.created_at, candidate.topic_id, candidate.topic_sequence
-   LIMIT 1"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -809,7 +732,7 @@ class ProviderJobsStateFacade:
             ):
                 return None
             row = self._connection.execute(
-                _ELIGIBLE_PROVIDER_JOB_SQL,
+                ELIGIBLE_PROVIDER_JOB_SQL,
                 (target_agent, timestamp, timestamp, timestamp),
             ).fetchone()
             if row is None:
@@ -841,7 +764,7 @@ class ProviderJobsStateFacade:
                     if busy_agents.get(contender_agent, 0) >= capacities.get(contender_agent, 1):
                         continue
                     candidate = self._connection.execute(
-                        _ELIGIBLE_PROVIDER_JOB_SQL,
+                        ELIGIBLE_PROVIDER_JOB_SQL,
                         (contender_agent, timestamp, timestamp, timestamp),
                     ).fetchone()
                     if candidate is None:
@@ -912,6 +835,17 @@ class ProviderJobsStateFacade:
         current = now or datetime.now(timezone.utc)
         timestamp = self._timestamp(current)
         expires_at = self._timestamp(current + timedelta(seconds=lease_seconds))
+        # Idle polls should not take the global writer lock. Recheck under lock below.
+        if (
+            self._connection.execute(
+                """SELECT 1 FROM provider_jobs p JOIN provider_jobs c ON c.topic_id=p.topic_id
+               WHERE p.job_id=? AND c.status='queued' AND c.topic_sequence>p.topic_sequence
+                 AND (c.next_attempt_at IS NULL OR c.next_attempt_at<=?) LIMIT 1""",
+                (parent_job_id, timestamp),
+            ).fetchone()
+            is None
+        ):
+            return None
         with self._transaction():
             parent = self._connection.execute(
                 "SELECT * FROM provider_jobs WHERE job_id = ? AND status = 'executing'",
@@ -931,7 +865,7 @@ class ProviderJobsStateFacade:
             if (
                 self._selected_codex_profile is None
                 or parent["codex_permission_profile"] != self._selected_codex_profile()
-                or parent["codex_permission_profile"] is not None
+                or parent["codex_permission_profile"] not in (None, "full")
             ):
                 return None
             candidate = self._connection.execute(
@@ -953,6 +887,12 @@ class ProviderJobsStateFacade:
                     "effort",
                     "codex_permission_profile",
                 )
+            ):
+                return None
+            if parent["codex_permission_profile"] == "full" and (
+                candidate["handoff_id"] is not None
+                or candidate["context_watermark"] is not None
+                or not str(candidate["idempotency_key"]).startswith("telegram:")
             ):
                 return None
             if str(candidate["status"]) != "queued":

@@ -1,7 +1,7 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.65
+Release: v0.11.66
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries
 are historical. The PR/tag own combined source gates; live acceptance is separate.
@@ -55,6 +55,7 @@ Offline evidence only; live checks: [backlog](../operations/STABILIZATION_PLAN.m
 | Early understanding and Claude progress | Implemented offline: contract v3 for Codex and Claude, Claude interim texts delivered through the progress outbox | Pending (genuine Claude turn shows an early understanding message) | [REQ-UX-001](../product/IDENTITY_AND_INTERACTION.md), [ADR 0099](../decisions/0099-early-understanding-and-claude-progress.md) |
 | Claude context cost visibility | Implemented offline: one-hour cache default, per-request usage footer and `/status`, 429 split | Pending (genuine turn with one-hour writes) | [REQ-CMD-001](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0098](../decisions/0098-claude-context-cost-visibility.md) |
 | Observed goal footer | Goal-only offline candidate; `/fast` remains open | Pending | [REQ-CMD-001](../product/ACCOUNTS_CONTROL_AND_SECURITY.md) |
+| Topic worktrees and active Codex corrections | Opt-in per project, separate files and branches, explicit idle rotation. Full-profile socket input with exact receipt checks. Offline Git, SQLite and worker fixtures. | Live correction, concurrent topics and compatible rollback pending | [ADR 0138](../decisions/0138-topic-worktrees-and-steering.md) |
 | Root exclusion, bounded concurrency, worktree lanes (schemas 31–32) | Implemented | Pending | [REQ-QUEUE-003](../product/DURABLE_QUEUE_AND_CONTROL.md), [ADR 0031](../decisions/0031-bounded-root-concurrency.md) |
 | Saved Codex session connect | Implemented | Pending | [REQ-CMD-008](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0023](../decisions/0023-deterministic-session-connect.md) |
 | CLI session adoption and replacement | Implemented | Pending | [REQ-WRITER-009](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0022](../decisions/0022-explicit-codex-session-adoption.md) |

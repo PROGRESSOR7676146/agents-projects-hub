@@ -49,7 +49,9 @@ class IdlePollingTests(unittest.TestCase):
             config=cast(Any, SimpleNamespace(codex_permission_profile="full")),
             state_factory=lambda: contender,
             client_factory=cast(Any, lambda: None),
-            job=cast(Any, SimpleNamespace(job_id="fictional-parent")),
+            job=cast(
+                Any, SimpleNamespace(job_id="fictional-parent", codex_permission_profile="full")
+            ),
             worker_id="worker",
             thread_id="fictional-thread",
             turn_id="fictional-turn",
@@ -78,7 +80,7 @@ class IdlePollingTests(unittest.TestCase):
                 ("stale progress", lambda: progress.recover_stale(("codex",))),
                 ("terminal progress", lambda: progress.supersede_terminal(("codex",))),
                 (
-                    "ineligible steering",
+                    "full steering with no follow-up",
                     lambda: control._steer(contender),
                 ),
             )
@@ -348,7 +350,9 @@ class IdlePollingTests(unittest.TestCase):
             config=cast(Any, SimpleNamespace(codex_permission_profile="full")),
             state_factory=lambda: state,
             client_factory=cast(Any, lambda: None),
-            job=cast(Any, SimpleNamespace(job_id="fictional-parent")),
+            job=cast(
+                Any, SimpleNamespace(job_id="fictional-parent", codex_permission_profile="full")
+            ),
             worker_id="worker",
             thread_id="fictional-thread",
             turn_id="fictional-turn",

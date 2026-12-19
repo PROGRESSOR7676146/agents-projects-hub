@@ -159,6 +159,52 @@ class CodexTurnControls:
                 (job_id, claim_token),
             )
 
+    def can_steer_full(
+        self,
+        *,
+        parent_id: str,
+        parent_token: str,
+        child_id: str,
+        child_token: str,
+        proof: ActiveTurnProof,
+        validated_root: str,
+        deadline: float,
+    ) -> bool:
+        """Recheck both running owners after native observation, without granting stop."""
+        from .stop_coverage import pending_stop_for_job
+
+        with self.transaction():
+            now = _now(None)
+            target = self._validated_target_in_transaction(
+                job_id=parent_id,
+                proof=proof,
+                validated_root=validated_root,
+                invocation_token=parent_token,
+                read_claim_token=None,
+                send_deadline=deadline,
+                now=now,
+            )
+            if target is None or target["codex_permission_profile"] != "full":
+                return False
+            if pending_stop_for_job(self.db, parent_id) or pending_stop_for_job(self.db, child_id):
+                return False
+            return (
+                self.db.execute(
+                    """SELECT 1 FROM provider_jobs c JOIN provider_jobs p
+                    ON p.job_id=? AND c.topic_id=p.topic_id AND c.chat_id=p.chat_id
+                    AND c.session_id=p.session_id AND c.session_generation=p.session_generation
+                    AND c.agent_id=p.agent_id AND c.model=p.model AND c.effort=p.effort
+                   JOIN agent_sessions a ON a.session_id=c.session_id AND a.status='active'
+                   JOIN topics t ON t.topic_id=c.topic_id AND t.active_agent_id=c.agent_id
+                   WHERE c.job_id=? AND c.status='executing' AND c.lease_token=?
+                     AND c.lease_expires_at>? AND c.codex_permission_profile='full'
+                     AND (c.provider_session_id IS NULL OR c.provider_session_id=?)""",
+                    (parent_id, child_id, child_token, now.isoformat(), proof.thread_id),
+                ).fetchone()
+                is not None
+                and time.monotonic() < deadline
+            )
+
     def begin_interrupt(
         self,
         *,

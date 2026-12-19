@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from .hub_config import HubConfig
 from .incoming_materials import (
     ALBUM_DOWNLOAD_HOLD_MILLISECONDS,
     ALBUM_MAX_MILLISECONDS,
@@ -28,8 +29,10 @@ from .telegram import TelegramError, TopicMessage
 from .telegram_quoted_context import bounded_payload, with_quoted_context
 from .telegram_turn_provenance import validate_ingress_identity
 from .topic_recipient import RecipientChanged
+from .topic_workspaces import prepare_topic_workspace
 
 AdmissionRejection = Literal[
+    "topic_worktree",
     "input_too_long",
     "input_before_session_activation",
     "local_transfer_changed",
@@ -91,10 +94,12 @@ class DurableProviderAdmission:
         observer_agent_id: str,
         message_batch_quiet_ms: int,
         message_batch_max_ms: int,
+        config: HubConfig | None = None,
         prepare_task_notices: bool = False,
         queue_capacity: QueueCapacityConfig | None = None,
         telegram_ingress_identity: str | None = None,
     ) -> None:
+        self.config = config
         self.state = state
         self.telegram = telegram
         self.state_path = state_path
@@ -157,6 +162,10 @@ class DurableProviderAdmission:
             if blocked is not None:
                 return RejectedAdmission("persistent_root_blocker")
 
+        if self.config and not prepare_topic_workspace(
+            self.config, self.state, request.topic, message.sender_id
+        ):
+            return RejectedAdmission("topic_worktree")
         payload = bounded_payload(
             request.prompt,
             message,
@@ -355,6 +364,7 @@ def controller_provider_admission(
     config = service.config
     external = session.agent_id in config.external_worker_agent_ids
     return DurableProviderAdmission(
+        config=config,
         state=service.state,
         telegram=service.telegram,
         state_path=config.state_path,
