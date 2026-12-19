@@ -163,3 +163,4 @@ introduces a durable trade-off whose rationale must outlive its implementation.
 - [0135: One owner install press](0135-owner-install-command.md) — model-free, one-use admission to a qualified attended plan; no second confirmation.
 - [0136. Missing parts in the original topic](0136-topic-part-recovery.md) — one owner-authorized copy, separate evidence and ordered continuation.
 - [0137: Topic routing across a migration](0137-topic-routing-across-migration.md) — a migration involving project or topic routing needs topic readers for installed, rollback and candidate.
+- [0139: Private session archive and active project memory](0139-private-session-archive-and-project-memory.md) — proposed; everything that reaches the machine except access-granting material, kept forever in a private file archive with a short verified memory tier; baseline amendments await owner acceptance.
