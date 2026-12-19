@@ -271,6 +271,11 @@ def _parser() -> argparse.ArgumentParser:
     project_admin.add_project_parser(commands)
     registry_recovery.add_parser(commands)
 
+    _add_lane_commands(commands)
+    return parser
+
+
+def _add_lane_commands(commands: argparse._SubParsersAction) -> None:
     lane = commands.add_parser("lane", help="manage worktree-backed parallel lanes")
     lane_commands = lane.add_subparsers(dest="lane_command", required=True)
     lane_list = lane_commands.add_parser("list")
@@ -282,6 +287,7 @@ def _parser() -> argparse.ArgumentParser:
     isolate.add_argument("--chat-id", required=True, type=int)
     isolate.add_argument("--thread-id", required=True, type=int)
     isolate.add_argument("--confirm-archive", metavar="ACTIVE_SESSION_ID")
+    isolate.add_argument("--summary-stdin", action="store_true")
     lane_create = lane_commands.add_parser("create")
     lane_create.add_argument("config", type=Path)
     lane_create.add_argument("--project", required=True)
@@ -300,7 +306,6 @@ def _parser() -> argparse.ArgumentParser:
     lane_cleanup.add_argument("config", type=Path)
     lane_cleanup.add_argument("--lane", required=True)
     lane_cleanup.add_argument("--confirm", required=True)
-    return parser
 
 
 def _print(value: object) -> None:
@@ -374,7 +379,14 @@ def _lane_command(args: argparse.Namespace) -> int:
                     }
                 )
                 return 0
-            isolate_topic(config, state, topic, expected_session_id=args.confirm_archive)
+            import sys
+
+            summary = sys.stdin.read(2001) if args.summary_stdin else None
+            if summary is not None and len(summary) > 2000:
+                raise WorktreeError("rotation summary exceeds 2000 characters")
+            isolate_topic(
+                config, state, topic, expected_session_id=args.confirm_archive, summary=summary
+            )
             _print({"ok": True, "lane": state.active_lane_for_topic(topic.topic_id)})
             return 0
         if args.lane_command == "archive":

@@ -197,6 +197,10 @@ addressing (ADR 0111).
   snapshot; ordinary turns receive no automatic journal injection. Omitting the agent selects all
   other agents' prior turns. Agent letters (REQ-CTX-008) and session handoffs (REQ-CTX-009) reach
   a turn only through the owner's press, never as journal sharing.
+  - An explicitly authorized local worktree rotation (ADR 0138) MAY supply
+    one bounded visible summary for the first job of that exact successor
+    in the same topic. The summary MUST stay separate from user input and
+    MUST NOT start work, authorize actions or follow a later generation.
 - **REQ-CTX-003 (Implemented):** Provider/model switches MUST change local state only, without model
   calls, summaries, handoffs, journal-cursor movement or token spend.
 - **REQ-CTX-004 (Implemented):** Passive observation MUST NOT invoke providers, force responses or

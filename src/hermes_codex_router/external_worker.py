@@ -1014,10 +1014,16 @@ class ExternalQueueWorker:
             self._record_event("warning", "incoming_staging_cleanup_error", type(exc).__name__)
 
     def _turn_notes(self, job: ProviderJobRecord) -> str:
-        """Per-turn mail addresses (ADR 0112) and the session handoff note (ADR 0114)."""
+        """Per-turn contacts, handoff controls and explicit worktree context."""
         if job.idempotency_key.startswith("handoff-close:"):
             return ""  # A closeout cannot propose another handoff or a letter.
-        notes = (self.letters.contacts_prompt(job), handoff_turn_note(self.state))
+        from .rotation_note import rotation_note
+
+        notes = (
+            self.letters.contacts_prompt(job),
+            handoff_turn_note(self.state),
+            rotation_note(self.state, job),
+        )
         return "\n\n".join(note for note in notes if note)
 
     def _needs_full_telegram_contract(self, job: ProviderJobRecord) -> bool:
