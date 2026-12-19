@@ -207,6 +207,71 @@ installation, so treat it as less proven than the forward path.
 python3.12 -I scripts/hub_deploy.py plan --installation /home/example/private/installation.json --release v1.2.3 --rollback-release v1.2.2
 ```
 
+## Attended worker windows
+
+`scripts/hub_worker_window.py` is a library for a separately qualified
+supervisor. Offline coverage uses a simulated service manager and
+archive. It has no command-line launcher. Never invoke the library
+from a provider turn to restart live services.
+
+Use an unamended, accepted same-schema release with matching external
+Codex and Claude counts, contiguous template slots from two and an
+independently qualified pair of readers. Under the
+[restart procedure](HUB_RESTART.ru.md), the supervisor must provide the
+following controls.
+
+1. Pin the trusted descriptor path, both exact release hashes, installed
+   package, target count, archive consumer and any separately authorized
+   local project opt-in. Call `prepare` and bind **both** returned sides
+   including their directory, descriptor bytes and digest outside the
+   service set. Rehearse both directions on populated temporary state.
+   Keep the original plan, runtime, configuration and every pinned asset.
+2. Exclude all competing maintenance and scheduled backup until the
+   outcome is settled. Bind an independent observer. Wait for the
+   initiating job and its final delivery. Use the latest accepted window
+   ID as the single-use source for `change`. Keep the outer exclusion
+   and ingress hold after it returns. The library owns the archive gate
+   lock and deploy lock in that order during the change.
+3. The trusted host supplies the manager and bounded callbacks. Only
+   literal true confirms success. Its admission check covers backup,
+   free space, observer, exact service definitions, enabled units,
+   absent extra consumers, idle and native custody. Use `MaintenanceWindow`
+   for every stop. Close every ingress, then recheck idle, jobs,
+   controls, uncertain outcomes, non-Telegram consumers and Gateway.
+   The polling startup marker alone cannot close a running service.
+   The stop callback must reconcile partial starts and stops from actual
+   state, never retry a start with an unknown outcome.
+4. The host's configure callback changes only the approved template
+   instances and verifies enablement. Start consumers before admission,
+   with polling still held, then verify a fresh monitor and timer.
+   The candidate, restored and confirmed checks must independently
+   verify the exact process set, executable and argument vectors,
+   worker slots, polling barrier, component health and native identity.
+   Persist an intent and readback for every effect.
+5. After `change` returns the observer must cross-check the window,
+   release, manifest and both configuration hashes. The trusted archive
+   owner receives them once, with its own prior pin, after the deploy
+   lock is released. The library never invokes the adoption command.
+   Its worker hold can only be confirmed by `confirm` with the same
+   observation. The host's archive check must prove the exact adoption
+   receipt and full inventory, including the worker config. A separate
+   fresh consumer check and health readback precede clearing the hold.
+   Only then may the supervisor reopen ingress and report the result.
+
+A failed pre-accept check attempts a closed return to the original files
+and services. After an interruption, `recover` requires a separate
+qualified recovery host which has reconciled outstanding effects,
+inspected the latest window and proved idle and exclusive ownership.
+It refuses terminal windows and possible archive dispatch. Verify the old
+archive pins before opening after a return. An unresolved return leaves
+the installation closed. A rolled-back window is terminal and cannot
+serve as a fresh accepted baseline. If a hold or an ambiguous dispatch
+exists, inspect the journal, pin, intent and receipt before deciding.
+Never retry based on exit status. After adoption, reversing capacity
+requires another fresh accepted window and archive handoff using the
+opposite side of the pair. Never restore SQLite or edit a journal to
+complete either path.
+
 ## Hub config amendments
 
 Never edit the installed Hub config by hand: the window's manifest binds its

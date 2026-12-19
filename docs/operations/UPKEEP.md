@@ -96,7 +96,9 @@ session may run it.
    next run needs no message. When the check is not ready, the report names
    its reason and what makes it ready; tell the consumer only what it cannot
    learn itself, such as a changed service set before the change.
-2. Change the installed configuration only through `hub_deploy reconfigure`
+2. For a change to the worker inventory, use only the separately qualified
+   [attended worker procedure](HUB_DEPLOY.md#attended-worker-windows).
+   For ordinary configuration changes use `hub_deploy reconfigure`
    ([Hub config amendments](HUB_DEPLOY.md#hub-config-amendments)); record an
    edit already made by hand with `reconfigure --adopt`. A hand edit
    invalidates the manifest that binds the old bytes, and `hub_deploy
