@@ -662,6 +662,10 @@ build that understands nested numeric lanes. A release limited to sibling
 lanes cannot run a nested checkout. Keep creation off until the rollback
 reader has been qualified. The project must permit a private ignored directory
 under `.hub`. Git checkout uses the repository's configured filters.
+Drain before opting in. While an unbound topic has pending work, a new
+request that would move it is refused and must be sent again after drain.
+General can reach the nested worktrees even with workspace-only access.
+Exclude `.hub/topic-worktrees` from recursive edits and cleanups.
 
 Set `topic_worktree_projects` to a list of registered project IDs in the
 private controller configuration. The default is empty. For a shared budget
@@ -685,11 +689,14 @@ exact archived lane record for that topic and path. For a missing active
 manual lane, reconcile its prior work and archive it while idle before
 isolating the topic. Never infer either transition from the title.
 
+Creation has a bounded Git timeout. Slow checkout filters can exceed it.
 If creation fails, inspect the branch, linked worktree list and lane record
 together. Preserve unexpected content. A path or branch left by an interrupted
 operation blocks automatic reuse. Reconcile it locally before retrying.
 Removing the opt-in stops new creation. Existing bindings continue to route
-until explicitly archived. Archive and cleanup keep the old identity reserved.
+until explicitly archived. Explicit archive returns the topic to the
+serialized shared checkout. Its old automatic lane name stays reserved
+after cleanup. The next request respects that choice, as shown by `/status`.
 For rollback, drain first, retain the checkout and use a compatible reader.
 Never repair a mismatch by silently switching to the base directory.
 

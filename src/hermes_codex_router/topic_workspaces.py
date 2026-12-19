@@ -44,6 +44,20 @@ def _existing_native(state: HubState, topic_id: int) -> bool:
     )
 
 
+def _explicitly_archived(state: HubState, topic: TopicRecord) -> bool:
+    # Archive is a local, idle-checked return to the project's shared checkout.
+    # The old branch and unique lane name remain reserved even after cleanup.
+    return (
+        state._connection.execute(
+            """SELECT 1 FROM worktree_lanes WHERE topic_id=? AND project_id=?
+           AND lane_id='hub-topic-' || topic_id AND branch_name='hub/topic-' || topic_id
+           AND worktree_path=? || '/.hub/topic-worktrees/' || lane_id AND status='archived'""",
+            (topic.topic_id, topic.project_id, topic.execution_scope.removeprefix("root:")),
+        ).fetchone()
+        is not None
+    )
+
+
 def workspace_status(config: HubConfig, state: HubState, topic: TopicRecord) -> str:
     if topic.chat_id >= 0:
         return ""
@@ -63,6 +77,8 @@ def workspace_status(config: HubConfig, state: HubState, topic: TopicRecord) -> 
         return ""
     if topic.thread_id == 1:
         return "\nОсновная рабочая копия проекта"
+    if _explicitly_archived(state, topic):
+        return "\nОбщая копия · отдельная рабочая копия архивирована"
     if _existing_native(state, topic.topic_id):
         return "\nОбщая копия · сохранённые сессии привязаны к прежнему каталогу"
     return "\nОтдельная рабочая копия появится при первом запросе"
@@ -209,7 +225,7 @@ def prepare_topic_workspace(
         return True
     # Existing threads, including temporarily deselected providers, keep their
     # original cwd. New work in that shared root still serializes.
-    if _existing_native(state, topic.topic_id):
+    if _existing_native(state, topic.topic_id) or _explicitly_archived(state, topic):
         return True
     if sender not in config.owner_user_ids:
         return False

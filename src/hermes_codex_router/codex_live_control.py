@@ -541,7 +541,12 @@ class CodexLiveControl:
                     or self._stop.is_set()
                     or (
                         self.config.codex_permission_profile == "full"
-                        and (not self._can_steer_full(state, client, child) or self._stop.is_set())
+                        and (
+                            not self._can_steer_full(state, client, child)
+                            or state.pending_emergency_stop_for_job(self.job.job_id) is not None
+                            or state.pending_emergency_stop_for_job(child.job_id) is not None
+                            or self._stop.is_set()
+                        )
                     )
                 ):
                     self._steering_rejected = True

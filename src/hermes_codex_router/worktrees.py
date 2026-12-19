@@ -31,6 +31,14 @@ def lane_path(project: Project, lane_id: str) -> Path:
     return project.root.parent / f"{project.root.name}-{lane_id}"
 
 
+def recorded_lane_path(project: Project, lane_id: str, recorded: Path) -> Path:
+    # An older manual sibling could already have the now-reserved name.
+    # Only the original exact derived sibling is grandfathered.
+    expected = lane_path(project, lane_id)
+    sibling = project.root.parent / f"{project.root.name}-{lane_id}"
+    return sibling if recorded.absolute() == sibling else expected
+
+
 def create_worktree(
     project: Project,
     lane_id: str,
@@ -69,7 +77,7 @@ def validate_worktree_execution_root(
 
     try:
         base_root = validate_execution_root(registry, project)
-        expected_absolute = lane_path(project, lane_id).absolute()
+        expected_absolute = recorded_lane_path(project, lane_id, recorded_path).absolute()
         recorded_absolute = recorded_path.expanduser().absolute()
         if recorded_absolute != expected_absolute or recorded_absolute.is_symlink():
             raise ExecutionRootError()
@@ -134,7 +142,8 @@ def validate_worktree_execution_root(
                 or linked.resolve(strict=True) != linked
                 or pointer.is_symlink()
                 or not pointer.is_file()
-                or Path((linked / "gitdir").read_text().rstrip("\n")) != pointer
+                or (linked / (linked / "gitdir").read_text().rstrip("\n")).resolve(strict=True)
+                != pointer
                 or Path(
                     git(lane_root, "rev-parse", "--path-format=absolute", "--git-common-dir")
                 ).resolve(strict=True)
@@ -156,7 +165,7 @@ def cleanup_worktree(
     recorded_path: Path,
     run: Run = subprocess.run,
 ) -> None:
-    expected_path = lane_path(project, lane_id).absolute()
+    expected_path = recorded_lane_path(project, lane_id, recorded_path).absolute()
     recorded_absolute = recorded_path.expanduser().absolute()
     if recorded_absolute != expected_path:
         raise WorktreeError("recorded worktree path does not match the derived lane path")

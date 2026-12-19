@@ -199,6 +199,7 @@ def handle_session_handoff(
     if isinstance(result, RejectedAdmission) and result.reason == "topic_worktree":
         from .topic_workspaces import WORKTREE_REFUSAL
 
+        # Acknowledge the update only. No message or button claim: a fresh press can retry.
         _answer(service, callback.callback_id, WORKTREE_REFUSAL)
         return True
     if after_model and isinstance(result, RejectedAdmission):

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .registry import ExecutionRootError, ProjectRegistry, validate_execution_root
 from .state import HubState, TopicRecord
-from .worktrees import is_topic_lane, validate_worktree_execution_root
+from .worktrees import is_topic_lane, lane_path, validate_worktree_execution_root
 
 
 def require_inline_topic(state: HubState, topic: TopicRecord) -> None:
@@ -41,7 +41,10 @@ def resolve_topic_execution_root(
         or lane_topic_id != topic.topic_id
     ):
         raise ExecutionRootError()
-    managed = is_topic_lane(str(lane["lane_id"]))
+    lane_id = str(lane["lane_id"])
+    managed = is_topic_lane(lane_id) and str(lane["worktree_path"]) == str(
+        lane_path(project, lane_id)
+    )
     if managed and (
         lane["lane_id"] != f"hub-topic-{topic.topic_id}"
         or lane["branch_name"] != f"hub/topic-{topic.topic_id}"

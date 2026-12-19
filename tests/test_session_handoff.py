@@ -428,6 +428,23 @@ class PressTests(unittest.TestCase):
 
     # Press ---------------------------------------------------------------------
 
+    def test_worktree_refusal_handles_the_update_without_spending_the_button(self):
+        from unittest.mock import patch
+
+        job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз | Кнопка]]")
+        data = f"ho:1:{handoff_binding(job_id)}"
+        with patch(
+            "hermes_codex_router.controller_admission.prepare_topic_workspace", return_value=False
+        ):
+            self.assertTrue(self.press(control, data))
+        self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+        self.assertFalse(self.state.message_already_observed(CHAT, control))
+        self.assertTrue(self.press(control, data, callback_id="retry"))
+        after = self.state.active_session(self.topic_id)
+        assert after
+        self.assertNotEqual(after.session_id, self.s1.session_id)
+        self.assertEqual(len(self.jobs_in(after.session_id)), 1)
+
     def test_press_opens_the_successor_with_the_answer_as_first_input_once(self) -> None:
         job_id, control = self.answer(f"{ANSWER}\n[[handoff: Релиз | Кнопка]]")
         binding = handoff_binding(job_id)

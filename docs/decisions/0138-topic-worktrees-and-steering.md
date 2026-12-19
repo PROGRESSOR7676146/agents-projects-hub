@@ -26,6 +26,9 @@ connections. Never adopt or erase an orphan left by interrupted provisioning.
 Validate the canonical root, linked checkout, administrative directory, reverse
 pointer and exact branch before execution. Linked checkouts separate working
 files. They share Git objects, refs, host privileges and external services.
+The project checkout contains the ignored topic directories. General can
+therefore write inside them even under a project-only write policy. Tools
+must respect checkout boundaries. This is not a security sandbox.
 
 Only General and independently bound numeric topic lanes in the same group
 qualify for parallel queue leases. Same-root aliases, explicit legacy lanes
@@ -44,7 +47,9 @@ project from the opt-in list stops new creation and preserves existing lanes.
 Socket-backed Codex with the explicit local full profile can accept the next
 compatible text through the running turn's control observer. Require an exact
 fresh active observation, worker and child leases, unchanged authority and
-current root. A stop has priority. An explicit rejection or missing proof
+current root. Check for a stop during validation and immediately before sending. A stop
+that arrives after this final check can race the RPC. It still covers the
+running turn and cannot retract an accepted correction. An explicit rejection or missing proof
 before transmission leaves the input queued. After a possible send, an
 ambiguous receipt prevents replay. A matching turn receipt confirms acceptance
 only. No approval response, provider switch, prompt simulation or new
@@ -52,7 +57,8 @@ permission is involved.
 
 ## Rollout
 
-The storage schema stays unchanged. Nested lane paths require a compatible
+The SQLite schema stays unchanged. The storage epoch advances because
+nested lane paths require a compatible
 reader for rollback after the first binding. An older reader refuses the
 nested path. Qualify the reader and rollback before enabling creation. See
 [queue operations](../operations/QUEUE_RECOVERY.md#automatic-topic-worktrees).

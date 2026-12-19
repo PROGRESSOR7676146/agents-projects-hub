@@ -106,6 +106,53 @@ class FullSteeringTests(unittest.TestCase):
         self.assertEqual(self.state.get_provider_job(self.child).status, "completed")
         self.assertEqual(len(control.steers), 1)
 
+    def test_real_socket_client_observes_exact_turn_and_appends_once(self):
+        thread = dict(id="thread-1", cwd=str(self.f.registry.projects[0].root))
+        transport = FakeTransport(
+            [
+                {"id": 1, "result": {"thread": thread}},
+                {
+                    "id": 2,
+                    "result": {
+                        "thread": {**thread, "turns": [{"id": "turn-1", "status": "inProgress"}]}
+                    },
+                },
+                {"id": 3, "result": {"turnId": "turn-1"}},
+            ]
+        )
+        client = CodexAppServerClient(
+            transport,
+            initialized=True,
+            approval_policy="never",
+            permission_profile="full",
+            transport_mode="socket",
+        )
+        self.assertEqual(self.run_control(client_factory=lambda: client), "completed")
+        self.assertEqual(
+            [a["method"] for a in transport.sent], ["thread/read", "thread/read", "turn/steer"]
+        )
+        self.assertEqual(transport.sent[-1]["params"]["expectedTurnId"], "turn-1")
+
+    def test_stop_observed_after_proof_commit_still_prevents_send(self):
+        from unittest.mock import patch
+
+        original = self.state.codex_controls.can_steer_full
+
+        def stop(**kwargs):
+            valid = original(**kwargs)
+            self.assertTrue(valid)
+            self.state.request_emergency_stop(
+                topic_id=self.job.topic_id,
+                chat_id=self.job.chat_id,
+                message_id=9,
+                target_agent_id="codex",
+            )
+            return valid
+
+        with patch.object(self.state.codex_controls, "can_steer_full", side_effect=stop):
+            self.assertIn(self.run_control(), ("queued", "cancelled"))
+        self.assertFalse(self.client.steers)
+
     def test_wrong_turn_or_expired_parent_stays_queued(self):
         self.assertEqual(self.run_control(turn_id="other"), "queued")
         self.assertEqual(self.run_control(job=replace(self.job, lease_token="stale")), "queued")
@@ -509,3 +556,93 @@ class TopicWorktreeTests(unittest.TestCase):
                 self.h.config, self.s, self.topic(27), expected_session_id=active.session_id
             )
         self.assertFalse(self.s.list_lanes())
+
+    def test_explicit_archive_returns_to_serialized_base_even_after_cleanup(self):
+        from hermes_codex_router.topic_workspaces import prepare_topic_workspace, workspace_status
+        from hermes_codex_router.worktrees import cleanup_worktree
+
+        self.h.select_topic_agent(42, "codex")
+        topic = self.topic(42)
+        self.assertTrue(prepare_topic_workspace(self.h.config, self.s, topic, 42))
+        path = self.path(42)
+        lane = f"hub-topic-{topic.topic_id}"
+        self.s.archive_lane(lane, project_id=topic.project_id, project_root=self.root)
+        cleanup_worktree(self.h.registry.projects[0], lane, recorded_path=path)
+        self.s.mark_lane_cleaned(lane)
+        self.assertIn("архив", workspace_status(self.h.config, self.s, self.topic(42)))
+        self.send(101, 42)
+        self.assertEqual(self.path(42), self.root)
+        self.assertFalse(path.exists())
+        self.assertIsNotNone(self.lease(1))
+        self.send(102, 1)
+        self.assertIsNone(self.lease(2))
+
+    def test_manual_sibling_with_previously_legal_name_keeps_its_path_and_lock(self):
+        from hermes_codex_router.worktrees import cleanup_worktree
+
+        self.h.select_topic_agent(42, "codex")
+        topic = self.topic(42)
+        lane = f"hub-topic-{topic.topic_id}"
+        path = self.root.with_name(self.root.name + "-" + lane)
+        branch = f"hub/topic-{topic.topic_id}"
+        self.git(self.root, "worktree", "add", "-b", branch, str(path))
+        self.s.register_lane(
+            lane_id=lane,
+            project_id=topic.project_id,
+            worktree_path=path,
+            branch_name=branch,
+            topic_id=topic.topic_id,
+        )
+        self.assertEqual(self.path(42), path)
+        self.s.archive_lane(lane, project_id=topic.project_id, project_root=self.root)
+        cleanup_worktree(self.h.registry.projects[0], lane, recorded_path=path)
+        self.assertFalse(path.exists())
+
+    def test_relative_gitdir_backlink_must_resolve_to_the_exact_pointer(self):
+        import os
+
+        from hermes_codex_router.registry import ExecutionRootError
+
+        self.send(42, 42)
+        root = self.path(42)
+        admin = Path(self.git(root, "rev-parse", "--absolute-git-dir"))
+        from unittest.mock import patch
+
+        # Git < 2.48 cannot list worktrees with a relative backlink. Keep the
+        # real registration and vary only the backlink read by our validator.
+        read = Path.read_text
+
+        def backlink(path, *args, **kwargs):
+            return (
+                os.path.relpath(target, admin) + "\n"
+                if path == admin / "gitdir"
+                else read(path, *args, **kwargs)
+            )
+
+        with patch.object(Path, "read_text", backlink):
+            target = root / ".git"
+            self.assertEqual(self.path(42), root)
+            target = self.root / ".git"
+            with self.assertRaises(ExecutionRootError):
+                self.path(42)
+
+    def test_interrupted_checkout_is_not_reused_or_routed_to_base(self):
+        from unittest.mock import patch
+
+        real = subprocess.run
+        attempts = []
+
+        def interrupted(argv, *args, **kwargs):
+            if "worktree" in argv and "add" in argv:
+                real(argv, *args, **kwargs)
+                attempts.append(argv)
+                raise subprocess.TimeoutExpired(argv, 15)
+            return real(argv, *args, **kwargs)
+
+        with patch("subprocess.run", side_effect=interrupted):
+            self.send(42, 42)
+            self.send(43, 42)
+        self.assertEqual(len(attempts), 1)
+        self.assertIsNone(self.lease(1))
+        self.assertIsNone(self.s.active_lane_for_topic(self.topic(42).topic_id))
+        self.assertTrue(Path(attempts[0][-2]).is_dir())
