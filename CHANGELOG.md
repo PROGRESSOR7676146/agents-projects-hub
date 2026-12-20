@@ -5,6 +5,9 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Keep Claude transcripts in Hub host session directories instead of
+  deleting them after 30 days, unless the directory sets its own period.
+
 ## [0.11.67] - 2026-12-19
 
 - Hold Telegram polling at process startup during attended maintenance

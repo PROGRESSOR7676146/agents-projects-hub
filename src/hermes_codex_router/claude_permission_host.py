@@ -17,7 +17,12 @@ from .claude_bash_grants import BASH_GRANTS
 from .claude_file_policy import validate_file_tool_input
 from .claude_file_sandbox import FileToolSandboxConfig, FileToolSandboxError
 from .claude_host_profile import ClaudeHostConfig
-from .claude_local import ClaudeSessionBusy, acquire_writer_lock, host_session_home
+from .claude_local import (
+    ClaudeSessionBusy,
+    acquire_writer_lock,
+    host_session_home,
+    keep_session_transcripts,
+)
 from .claude_permission_protocol import (
     canonical_json,
     canonical_uuid,
@@ -351,6 +356,13 @@ def _hosted_host_launch(
             "Claude host session could not be prepared. The turn was not started.",
         ) from None
     try:
+        try:
+            keep_session_transcripts(home)
+        except (OSError, ValueError):
+            raise ProviderUnavailableError(
+                "claude_host_unverified",
+                "Claude host session could not be prepared. The turn was not started.",
+            ) from None
         try:
             launch = journal.open_launch(job.job_id, token, session_id, root, profile="host")
         except StateError:

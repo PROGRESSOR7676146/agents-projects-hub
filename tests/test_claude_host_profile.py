@@ -112,6 +112,33 @@ class ClaudeHostRouteTests(unittest.TestCase):
 
 
 class ClaudeHostBindingTests(unittest.TestCase):
+    def test_host_launch_keeps_session_transcripts(self):
+        import sys
+        import uuid
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from hermes_codex_router import claude_permission_host as module
+
+        with tempfile.TemporaryDirectory() as directory:
+            provider = Path(directory).resolve() / "homes"
+            provider.mkdir(mode=0o700)
+            session = str(uuid.uuid4())
+            (provider / session).mkdir(mode=0o700)
+            (provider / session / "settings.json").write_text('{"theme": "light"}')
+            with patch.object(module.shutil, "which", return_value=sys.executable):
+                with module._hosted_host_launch(
+                    SimpleNamespace(provider_home=provider),
+                    SimpleNamespace(executable="claude"),
+                    Mock(),
+                    SimpleNamespace(job_id="example-job"),
+                    "example-token",
+                    session,
+                    Path(directory),
+                ):
+                    settings = json.loads((provider / session / "settings.json").read_text())
+        self.assertEqual(settings, {"theme": "light", "cleanupPeriodDays": 36500})
+
     def test_new_host_binds_and_never_opens_permission_transport(self):
         from dataclasses import replace
 
