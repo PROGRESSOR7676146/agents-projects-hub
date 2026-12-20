@@ -11,6 +11,7 @@ import copy
 import hashlib
 import json
 import os
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -285,6 +286,43 @@ def recover(path, pair, window_id, host, run, sleep):
         _restore(path, source, target, window, host, run, sleep, baseline)
 
 
+def _reserve(inst, identity, source, target, archive, receipts):
+    """Consume the accepted source once, even if opening the next window fails."""
+    need(
+        all(isinstance(h, str) and d._HEX.fullmatch(h) for h in (archive, receipts)),
+        "invalid worker archive evidence",
+    )
+    directory = Path(inst["ops_dir"]) / "worker-handoffs"
+    try:
+        directory.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    d._sync_dir(directory.parent)
+    info = directory.lstat()
+    need(
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == os.geteuid()
+        and stat.S_IMODE(info.st_mode) == 0o700,
+        "worker handoff directory must be private",
+    )
+    marker = directory / (identity["window"] + ".start")
+    evidence = d.canonical_document(
+        dict(
+            source=identity,
+            from_plan=source.sha256,
+            to_plan=target.sha256,
+            archive=archive,
+            receipts=receipts,
+        )
+    )
+    try:
+        d._write_private(marker, evidence)
+    except FileExistsError as exc:
+        raise d.Refused("worker source already reserved") from exc
+    d._sync_dir(directory)
+    need(d._private_bytes(marker) == evidence, "worker reservation changed")
+
+
 def change(
     path,
     pair,
@@ -295,6 +333,8 @@ def change(
     run,
     sleep,
     *,
+    archive_sha256,
+    receipts_sha256,
     load=lambda: os.getloadavg()[0],
     fault=None,
 ):
@@ -316,17 +356,16 @@ def change(
         )
         source.check(path)
         _check_pair(source, target, run)
-        need(
-            gate._check_confirms(
-                gate.run_consumer(consumer["check"], gate.TIMEOUTS["check"]),
-                gate.window_identity(inst),
-            ),
-            "source archive differs",
-        )
+        check = gate.run_consumer(consumer["check"], gate.TIMEOUTS["check"])
+        identity = gate.window_identity(inst)
+        need(identity["window"] == prior.name, "worker source changed")
+        need(gate._check_confirms(check, identity), "source archive differs")
         baseline = d._preflight(old, host.manager, run, load, "new_runtime")
         d._check_window_dependencies(large.read(), host.manager)
         need(host.check("admission", old) is True, "worker admission refused")
         need(not d._busy(inst), "activity during preflight")
+        _reserve(inst, identity, source, target, archive_sha256, receipts_sha256)
+        need(not d._busy(inst), "activity after worker reservation")
         window, _ = d._open_window(
             inst,
             target.directory,

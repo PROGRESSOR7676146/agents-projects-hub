@@ -232,6 +232,26 @@ following controls.
    ID as the single-use source for `change`. Keep the outer exclusion
    and ingress hold after it returns. The library owns the archive gate
    lock and deploy lock in that order during the change.
+
+   From v0.11.69 the library owns the one-time reservation. Requalify
+   the supervisor before using this interface. Under the backup lock,
+   snapshot the archive configuration and the sorted list of receipt
+   names. Pass their SHA-256 digests as `archive_sha256` (exact bytes)
+   and `receipts_sha256` (canonical JSON). Check the same inputs at
+   admission and before dispatch. Never pre-create the reservation.
+   After preflight and the last admission check, `change` exclusively
+   creates and syncs `worker-handoffs/<source-window>.start` under the
+   installation operations directory. Verify its source, both plan
+   digests and both archive digests before dispatch. A busy check
+   immediately after reservation still stops the change before opening
+   a window.
+
+   On refusal, reconcile the window, services, archive, reservation and
+   supervisor evidence. A proven pre-reservation refusal leaves that
+   source available for a separately authorized operation. Any existing
+   reservation, including an incomplete or older one, consumes its source
+   even when no window opened. Preserve it. Only a new accepted source
+   can support another change. Never retry an ambiguous operation.
 3. The trusted host supplies the manager and bounded callbacks. Only
    literal true confirms success. Its admission check covers backup,
    free space, observer, exact service definitions, enabled units,
