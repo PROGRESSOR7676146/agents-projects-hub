@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.69] - 2026-12-20
+
+- Reserve a worker change only after admission checks pass. Busy work
+  during preflight leaves the source available. An interrupted reservation
+  blocks reuse. Supervisors must adopt the new archive evidence arguments.
+
 ## [0.11.68] - 2026-12-20
 
 - Keep Claude transcripts in Hub host session directories instead of

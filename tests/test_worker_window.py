@@ -105,7 +105,7 @@ class WorkerWindows(WindowFixture):
         )
         self.ids = [self.require_window()["id"]]
 
-    def change(self, size, fault=None):
+    def change(self, size, fault=None, *, archive="a" * 64):
         return workers.change(
             self.input,
             self.pair,
@@ -115,9 +115,86 @@ class WorkerWindows(WindowFixture):
             self.consumer,
             self.window_runner,
             self.sleeps.append,
+            archive_sha256=archive,
+            receipts_sha256="b" * 64,
             load=lambda: 0,
             fault=fault,
         )
+
+    def reservation(self):
+        return self.ops / "worker-handoffs" / (self.ids[-1] + ".start")
+
+    def test_busy_before_or_during_admission_does_not_reserve(self):
+        for stage in ("initial", "final"):
+            self.host.events.clear()
+            busy = [("example", "executing", 1)]
+            with (
+                patch.object(d, "_busy", side_effect=[busy] if stage == "initial" else [[], busy]),
+                self.assertRaisesRegex(d.Refused, "provider jobs busy|activity during preflight"),
+            ):
+                self.change(self.large)
+            self.assertEqual(self.host.events, [] if stage == "initial" else ["admission"])
+            self.assertFalse(self.reservation().exists())
+            self.assertEqual(self.require_window()["id"], self.ids[-1])
+        self.change(self.large)
+        self.assertTrue(self.reservation().is_file())
+
+    def test_refused_admission_and_invalid_evidence_leave_source_unspent(self):
+        self.host.fail = "admission"
+        with self.assertRaisesRegex(ValueError, "admission"):
+            self.change(self.large)
+        self.assertFalse(self.reservation().exists())
+        self.host.fail = None
+        with self.assertRaisesRegex(d.Refused, "invalid worker archive evidence"):
+            self.change(self.large, archive="bad")
+        self.assertFalse(self.reservation().exists())
+        self.assertNotIn("stop", self.host.events)
+
+    def test_previous_reservation_even_if_unreadable_is_never_reused(self):
+        marker = self.reservation()
+        marker.parent.mkdir(mode=0o700)
+        marker.write_bytes(b"incomplete")
+        with self.assertRaisesRegex(d.Refused, "already reserved"):
+            self.change(self.large)
+        self.assertEqual(marker.read_bytes(), b"incomplete")
+        self.assertNotIn("stop", self.host.events)
+
+    def test_interruption_after_reservation_is_fenced_before_window(self):
+        original = gate.window_identity(self.install)
+        with (
+            patch.object(d, "_open_window", side_effect=OSError("interrupted")),
+            self.assertRaises(OSError),
+        ):
+            self.change(self.large)
+        marker = self.reservation()
+        data = json.loads(marker.read_bytes())
+        self.assertEqual(data["source"], original)
+        self.assertEqual(data["from_plan"], self.pair[0].sha256)
+        self.assertEqual(data["to_plan"], self.pair[1].sha256)
+        self.assertEqual(data["archive"], "a" * 64)
+        self.assertEqual(data["receipts"], "b" * 64)
+        with self.assertRaisesRegex(d.Refused, "already reserved"):
+            self.change(self.large)
+        self.assertEqual(gate.window_identity(self.install), original)
+        self.assertNotIn("stop", self.host.events)
+
+    def test_busy_after_reservation_keeps_fence_without_stopping(self):
+        with (
+            patch.object(d, "_busy", side_effect=[[], [], [("example", "queued", 1)]]),
+            self.assertRaisesRegex(d.Refused, "activity after worker reservation"),
+        ):
+            self.change(self.large)
+        self.assertTrue(self.reservation().is_file())
+        self.assertEqual(self.require_window()["id"], self.ids[-1])
+        self.assertNotIn("stop", self.host.events)
+
+    def test_redirected_reservation_directory_refuses_before_effects(self):
+        marker = self.reservation()
+        marker.parent.symlink_to(self.ops, target_is_directory=True)
+        with self.assertRaises(d.Refused):
+            self.change(self.large)
+        self.assertFalse(marker.exists())
+        self.assertNotIn("stop", self.host.events)
 
     def test_two_distinct_accepted_windows_with_real_deployer_status_and_holds(self):
         original = self.input.read_bytes(), self.hub.read_bytes()
