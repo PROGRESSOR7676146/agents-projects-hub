@@ -5,8 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.68] - 2026-12-20
+
 - Keep Claude transcripts in Hub host session directories instead of
   deleting them after 30 days, unless the directory sets its own period.
+- Change worker capacity only through a fresh attended deployment window
+  that can be returned without restoring a backup.
 
 ## [0.11.67] - 2026-12-19
 
