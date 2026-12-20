@@ -162,6 +162,14 @@ class ClaudeLocalTests(unittest.TestCase):
             claude_local.keep_session_transcripts(self.home)
         settings = json.loads((self.home / "settings.json").read_text())
         self.assertEqual(settings, {"cleanupPeriodDays": 90})
+        shared = self.base / "shared-settings.json"
+        shared.write_text('{"cleanupPeriodDays": 1}')
+        (self.home / "settings.json").unlink()
+        (self.home / "settings.json").symlink_to(shared)
+        claude_local.keep_session_transcripts(self.home)
+        self.assertFalse((self.home / "settings.json").is_symlink())
+        self.assertEqual(stat.S_IMODE((self.home / "settings.json").stat().st_mode), 0o600)
+        self.assertEqual(shared.read_text(), '{"cleanupPeriodDays": 1}')
         (self.home / "settings.json").write_text("[]")
         with self.assertRaises(ValueError):
             claude_local.keep_session_transcripts(self.home)
