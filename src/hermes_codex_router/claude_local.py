@@ -195,7 +195,12 @@ def keep_session_transcripts(home: Path) -> None:
     def settings(values: dict[str, object]) -> None:
         values.setdefault("cleanupPeriodDays", TRANSCRIPT_RETENTION_DAYS)
 
-    _merge_private_json(home / "settings.json", settings)
+    path = home / "settings.json"
+    if path.exists() or path.is_symlink():
+        current = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(current, dict) and "cleanupPeriodDays" in current:
+            return  # Nothing to change: leave the file untouched.
+    _merge_private_json(path, settings)
 
 
 def prepare_interactive_session(home: Path, root: Path, owner_home: Path) -> None:

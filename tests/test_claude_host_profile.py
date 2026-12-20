@@ -139,6 +139,40 @@ class ClaudeHostBindingTests(unittest.TestCase):
                     settings = json.loads((provider / session / "settings.json").read_text())
         self.assertEqual(settings, {"theme": "light", "cleanupPeriodDays": 36500})
 
+    def test_host_launch_refuses_unreadable_session_settings_before_start(self):
+        import sys
+        import uuid
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from hermes_codex_router import claude_permission_host as module
+
+        with tempfile.TemporaryDirectory() as directory:
+            provider = Path(directory).resolve() / "homes"
+            provider.mkdir(mode=0o700)
+            session = str(uuid.uuid4())
+            (provider / session).mkdir(mode=0o700)
+            (provider / session / "settings.json").write_text("[" * 200_000)
+            journal = Mock()
+            with patch.object(module.shutil, "which", return_value=sys.executable):
+                with self.assertRaises(ProviderUnavailableError) as error:
+                    with module._hosted_host_launch(
+                        SimpleNamespace(provider_home=provider),
+                        SimpleNamespace(executable="claude"),
+                        journal,
+                        SimpleNamespace(job_id="example-job"),
+                        "example-token",
+                        session,
+                        Path(directory),
+                    ):
+                        self.fail("launched with unreadable settings")
+            self.assertEqual(error.exception.code, "claude_host_unverified")
+            journal.open_launch.assert_not_called()
+            # The writer lock was released: a second acquisition succeeds.
+            from hermes_codex_router.claude_local import acquire_writer_lock
+
+            os.close(acquire_writer_lock(provider / session))
+
     def test_new_host_binds_and_never_opens_permission_transport(self):
         from dataclasses import replace
 

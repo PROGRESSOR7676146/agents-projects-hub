@@ -158,7 +158,8 @@ class ClaudeLocalTests(unittest.TestCase):
         self.assertEqual(settings, {"cleanupPeriodDays": 36500})
         self.assertEqual(stat.S_IMODE((self.home / "settings.json").stat().st_mode), 0o600)
         (self.home / "settings.json").write_text('{"cleanupPeriodDays": 90}')
-        claude_local.keep_session_transcripts(self.home)
+        with patch.object(claude_local.tempfile, "mkstemp", side_effect=OSError("quota")):
+            claude_local.keep_session_transcripts(self.home)
         settings = json.loads((self.home / "settings.json").read_text())
         self.assertEqual(settings, {"cleanupPeriodDays": 90})
         (self.home / "settings.json").write_text("[]")

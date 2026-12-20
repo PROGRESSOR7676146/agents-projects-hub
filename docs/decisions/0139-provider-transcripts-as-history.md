@@ -34,8 +34,10 @@ shared context. Telegram and shared context still receive conclusions only,
 never reasoning text, raw tool output or credentials. Hub never decrypts or
 extracts reasoning a provider withholds.
 
-Transcripts can hold any secret that reached a session. That secret has
-already reached the provider; the copy adds no new disclosure. The remedy is
+Transcripts can hold any secret that reached a session. Usually it has
+already reached the provider, but a tool result recorded locally and never
+submitted, for example in a cancelled turn, is a new retained copy. Keeping
+transcripts therefore widens retention, not only history. The remedy is
 rotation, with files kept private and backups encrypted. Deleting a record
 from transcripts or older backup snapshots stays an owner decision.
 

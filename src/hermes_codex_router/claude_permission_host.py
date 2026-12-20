@@ -358,7 +358,7 @@ def _hosted_host_launch(
     try:
         try:
             keep_session_transcripts(home)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             raise ProviderUnavailableError(
                 "claude_host_unverified",
                 "Claude host session could not be prepared. The turn was not started.",
