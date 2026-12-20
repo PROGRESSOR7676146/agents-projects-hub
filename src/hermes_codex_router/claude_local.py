@@ -183,6 +183,28 @@ def _merge_private_json(path: Path, update: Callable[[dict[str, object]], None])
         raise
 
 
+# Claude Code deletes transcripts older than its cleanup period (30 days by
+# default) when it starts in a configuration directory. Hub session directories
+# keep them so provider transcripts remain the project history (ADR 0139).
+TRANSCRIPT_RETENTION_DAYS = 36500
+
+
+def keep_session_transcripts(home: Path) -> None:
+    """Turn off age-based transcript cleanup unless the session already sets a period."""
+
+    def settings(values: dict[str, object]) -> None:
+        values.setdefault("cleanupPeriodDays", TRANSCRIPT_RETENTION_DAYS)
+
+    path = home / "settings.json"
+    # Only a private regular file may be left as it is; a link is replaced by
+    # the merge with a private copy, so Claude never reads a shared target.
+    if not path.is_symlink() and path.is_file():
+        current = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(current, dict) and "cleanupPeriodDays" in current:
+            return  # Nothing to change: leave the file untouched.
+    _merge_private_json(path, settings)
+
+
 def prepare_interactive_session(home: Path, root: Path, owner_home: Path) -> None:
     """Skip the CLI's first-run screens for a session Hub already runs headless.
 
@@ -203,6 +225,7 @@ def prepare_interactive_session(home: Path, root: Path, owner_home: Path) -> Non
     def settings(values: dict[str, object]) -> None:
         values.setdefault("theme", theme)
         values["skipDangerousModePermissionPrompt"] = True
+        values.setdefault("cleanupPeriodDays", TRANSCRIPT_RETENTION_DAYS)
 
     def state(values: dict[str, object]) -> None:
         values["hasCompletedOnboarding"] = True

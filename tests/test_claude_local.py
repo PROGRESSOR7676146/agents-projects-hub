@@ -132,7 +132,14 @@ class ClaudeLocalTests(unittest.TestCase):
         self.assertTrue(project["hasClaudeMdExternalIncludesWarningShown"])
         self.assertEqual(state["theme"], "light")
         settings = json.loads((self.home / "settings.json").read_text())
-        self.assertEqual(settings, {"theme": "light", "skipDangerousModePermissionPrompt": True})
+        self.assertEqual(
+            settings,
+            {
+                "theme": "light",
+                "skipDangerousModePermissionPrompt": True,
+                "cleanupPeriodDays": 36500,
+            },
+        )
         self.assertEqual(stat.S_IMODE((self.home / "settings.json").stat().st_mode), 0o600)
         self.assertEqual(
             sorted(
@@ -142,6 +149,31 @@ class ClaudeLocalTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_session_transcripts_are_kept_unless_the_owner_chose_a_period(self) -> None:
+        import json
+
+        claude_local.keep_session_transcripts(self.home)
+        settings = json.loads((self.home / "settings.json").read_text())
+        self.assertEqual(settings, {"cleanupPeriodDays": 36500})
+        self.assertEqual(stat.S_IMODE((self.home / "settings.json").stat().st_mode), 0o600)
+        (self.home / "settings.json").write_text('{"cleanupPeriodDays": 90}')
+        with patch.object(claude_local.tempfile, "mkstemp", side_effect=OSError("quota")):
+            claude_local.keep_session_transcripts(self.home)
+        settings = json.loads((self.home / "settings.json").read_text())
+        self.assertEqual(settings, {"cleanupPeriodDays": 90})
+        shared = self.base / "shared-settings.json"
+        shared.write_text('{"cleanupPeriodDays": 1}')
+        (self.home / "settings.json").unlink()
+        (self.home / "settings.json").symlink_to(shared)
+        claude_local.keep_session_transcripts(self.home)
+        self.assertFalse((self.home / "settings.json").is_symlink())
+        self.assertEqual(stat.S_IMODE((self.home / "settings.json").stat().st_mode), 0o600)
+        self.assertEqual(shared.read_text(), '{"cleanupPeriodDays": 1}')
+        (self.home / "settings.json").write_text("[]")
+        with self.assertRaises(ValueError):
+            claude_local.keep_session_transcripts(self.home)
+        self.assertEqual((self.home / "settings.json").read_text(), "[]")
 
     def test_owner_theme_from_global_state_and_malformed_session_state_is_kept(self) -> None:
         import json
