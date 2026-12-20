@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 from hermes_codex_router.claude_permissions_config import parse_claude_file_permissions
@@ -128,10 +129,10 @@ class ClaudeHostBindingTests(unittest.TestCase):
             (provider / session / "settings.json").write_text('{"theme": "light"}')
             with patch.object(module.shutil, "which", return_value=sys.executable):
                 with module._hosted_host_launch(
-                    SimpleNamespace(provider_home=provider),
-                    SimpleNamespace(executable="claude"),
+                    cast(Any, SimpleNamespace(provider_home=provider)),
+                    cast(Any, SimpleNamespace(executable="claude")),
                     Mock(),
-                    SimpleNamespace(job_id="example-job"),
+                    cast(Any, SimpleNamespace(job_id="example-job")),
                     "example-token",
                     session,
                     Path(directory),
@@ -157,10 +158,10 @@ class ClaudeHostBindingTests(unittest.TestCase):
             with patch.object(module.shutil, "which", return_value=sys.executable):
                 with self.assertRaises(ProviderUnavailableError) as error:
                     with module._hosted_host_launch(
-                        SimpleNamespace(provider_home=provider),
-                        SimpleNamespace(executable="claude"),
+                        cast(Any, SimpleNamespace(provider_home=provider)),
+                        cast(Any, SimpleNamespace(executable="claude")),
                         journal,
-                        SimpleNamespace(job_id="example-job"),
+                        cast(Any, SimpleNamespace(job_id="example-job")),
                         "example-token",
                         session,
                         Path(directory),
