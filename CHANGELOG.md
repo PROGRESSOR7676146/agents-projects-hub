@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.70] - 2026-12-21
+
+- Verify a returned worker configuration before preparing the next attended
+  release. Keep the previous reservation spent and record both failure stages
+  when automatic recovery cannot finish.
+
 ## [0.11.69] - 2026-12-20
 
 - Reserve a worker change only after admission checks pass. Busy work

@@ -268,6 +268,17 @@ following controls.
    verify the exact process set, executable and argument vectors,
    worker slots, polling barrier, component health and native identity.
    Persist an intent and readback for every effect.
+
+   A polling hold does not pause Gateway cron. Check durable admissions and
+   the execution journal before stopping Gateway. Recheck them after startup,
+   around the monitor and timer, during the return drain and before opening.
+   A positive short-lived cron claim may be observed until a fixed deadline.
+   Repeat the full idle check with the same service identity, observer, lease
+   and polling markers. Never repeat a service effect. Refuse live user work,
+   unreadable evidence, identity drift or a deadline overrun. Allow a separate
+   bounded startup interval for the same Gateway invocation to become ready.
+   Rehearse a claim during the monitor, a failed timer start, delayed Gateway
+   readiness and an interrupted return before using the supervisor.
 5. After `change` returns the observer must cross-check the window,
    release, manifest and both configuration hashes. The trusted archive
    owner receives them once, with its own prior pin, after the deploy
@@ -291,6 +302,26 @@ Never retry based on exit status. After adoption, reversing capacity
 requires another fresh accepted window and archive handoff using the
 opposite side of the pair. Never restore SQLite or edit a journal to
 complete either path.
+
+### Forward installation after a worker return
+
+A closed return can leave the installation healthy while the newest window
+is still `ROLLED_BACK`. The attended installer alone can prepare a **newer**
+release from that state. Its pinned supervisor uses `install_source` for
+the running runtime and `install_identity` for the independent archive check.
+Keep the actual newest window as the fence through owner submission. Verify
+the original inventory, open pollers, both configs, monitor, unchanged archive
+and final return evidence independently before preparation and under lock.
+A return journal alone cannot prove the installation reopened.
+
+The reader requires adjacent unamended windows, the original accepted release,
+a bound worker rollback, both saved plans, the original reservation and no
+possible archive handoff. A failed automatic return records the candidate and
+return stages and exception types in `RECOVERY_REQUIRED`. Inspect those stages,
+the last effect intents and actual service identities before qualifying a
+separate recovery. Leave reservations, journals and holds intact. No other
+reader gains an accepted window. Only acceptance of the new release permits
+a fresh worker preparation.
 
 ## Hub config amendments
 

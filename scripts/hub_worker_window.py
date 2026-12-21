@@ -220,28 +220,39 @@ def _check_pair(source, target, run):
         d._guard_rollback(plan, run)
 
 
-def _restore(path, source, target, window, host, run, sleep, baseline):
+def _restore(path, source, target, window, host, run, sleep, baseline, **failure):
     old, new = source.read(), target.read()
     inst = old["installation"]
-    d._journal(window, "rollback_started")
+    d._journal(window, "rollback_started", **failure)
+    stage = "drain-return"
     try:
         need(
             d._effect(window, "drain-return", lambda: host.stop(new), None) is True,
             "return drain failed",
         )
+        stage = "verify-drain"
         need(not d._busy(inst) and host.check("quiescent", old) is True, "busy return")
         need(d._live_schema(inst) == old["state_schema"], "return schema changed")
         d._guard_rollback(old, run)
+        stage = "restore-files"
         _install(window, path, target, source, host, None)
+        stage = "restart-original"
         need(
             d._effect(window, "restart-original", lambda: host.start(old), None) is True,
             "restart failed",
         )
+        stage = "verify-original"
         d._verify(old["new_runtime"], old, host.manager, run, baseline, sleep)
         need(host.check("restored", old) is True, "return unconfirmed")
         source.check(path)
-    except Exception:
-        d._journal(window, "RECOVERY_REQUIRED")
+    except Exception as exc:
+        d._journal(
+            window,
+            "RECOVERY_REQUIRED",
+            **failure,
+            return_stage=stage,
+            return_error=type(exc).__name__,
+        )
         raise
     d._journal(window, "ROLLED_BACK")
 
@@ -377,6 +388,7 @@ def change(
                 installation=inst,
             ),
         )
+        stage = "drain"
         accepting = False
         try:
             need(
@@ -385,14 +397,19 @@ def change(
             )
             need(not d._busy(inst) and host.check("quiescent", old) is True, "worker activity")
             source.check(path)
+            stage = "backup"
             d._backup_window(window, old, old["new_runtime"], run, fault)
             d._guard_rollback(old, run)
+            stage = "install-files"
             _install(window, path, source, target, host, fault)
+            stage = "bind-manifest"
             bound = d._bind_manifest(window, new, run, fault)
+            stage = "start-held"
             need(
                 d._effect(window, "start-held", lambda: host.start(new), fault) is True,
                 "worker start failed",
             )
+            stage = "verify-candidate"
             d._verify(new["new_runtime"], new, host.manager, run, baseline, sleep)
             need(host.check("candidate", new) is True, "worker observation failed")
             target.check(path)
@@ -414,10 +431,21 @@ def change(
                 ),
             )
             d._journal(window, "ACCEPTED")
-        except Exception:
+        except Exception as exc:
             if accepting:
                 raise  # A terminal append or hold may already be durable. Inspect first.
-            _restore(path, source, target, window, host, run, sleep, baseline)
+            _restore(
+                path,
+                source,
+                target,
+                window,
+                host,
+                run,
+                sleep,
+                baseline,
+                candidate_stage=stage,
+                candidate_error=type(exc).__name__,
+            )
             raise
         result = _observed(path, target, window, bound)
         observed = result["identity"]

@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import hub_archive_gate as gate
+from scripts import hub_attended_prepare as attended
 from scripts import hub_deploy as d
 from scripts import hub_worker_window as workers
 from tests.test_hub_deploy import WindowFixture
@@ -246,6 +247,89 @@ class WorkerWindows(WindowFixture):
         self.assertIsNone(gate._read_hold(self.install))
         self.assertEqual(self.require_status()["state"], "ROLLED_BACK")
         self.assertIn("restored", self.host.events)
+
+    def returned(self):
+        self.host.fail = "candidate"
+        with self.assertRaisesRegex(ValueError, "candidate"):
+            self.change(self.large)
+        return self.ops / self.require_window()["id"]
+
+    def test_forward_install_reads_verified_return_without_unspending_source(self):
+        source = gate.window_identity(self.install)
+        window = self.returned()
+        before = self.reservation().read_bytes()
+        journal = (window / "journal.jsonl").read_bytes()
+        prior, directory, plan, manifest, latest = attended.install_source(self.install, self.input)
+        self.assertEqual((prior.name, directory, plan), (self.ids[0], self.plan, self.plan_data))
+        self.assertEqual((str(manifest), latest), (source["manifest_path"], window.name))
+        self.assertEqual(attended.install_identity(self.install, self.input), source)
+        for check in (d._accepted_window, gate.window_identity):
+            with self.assertRaises(d.Refused):
+                check(self.install)
+        with self.assertRaises(d.Refused):
+            self.change(self.large)
+        self.assertEqual(before, self.reservation().read_bytes())
+        self.assertEqual(journal, (window / "journal.jsonl").read_bytes())
+
+    def test_return_reader_refuses_changed_evidence_and_possible_dispatch(self):
+        window = self.returned()
+        for file in (
+            self.reservation(),
+            window / "metadata.json",
+            self.input,
+            self.hub,
+            Path(self.plan_data["candidate_config"]),
+            self.ops / self.ids[0] / d.MANIFEST,
+            self.plan / "plan.json",
+            self.pair[1].directory / "plan.json",
+        ):
+            with self.subTest(file=file):
+                original = file.read_bytes()
+                file.write_bytes(original + b" " if file in (self.input, self.hub) else b"{}")
+                with self.assertRaises((d.Refused, KeyError, ValueError)):
+                    attended.install_source(self.install, self.input)
+                file.write_bytes(original)
+        hold = self.ops / d.ARCHIVE_GATE_DIR
+        hold.mkdir(exist_ok=True)
+        for path in (
+            hold / "hold.json",
+            self.reservation().with_name(window.name + ".intent"),
+            hold / "dispatch-example.json",
+        ):
+            path.write_bytes(
+                d.canonical_document({"observation": {"manifest_path": str(window / d.MANIFEST)}})
+            )
+            path.chmod(0o600)
+            with self.assertRaises(d.Refused):
+                attended.install_source(self.install, self.input)
+            path.unlink()
+        d._journal(window, "ACCEPTED")
+        d._journal(window, "ROLLED_BACK")
+        with self.assertRaises(d.Refused):
+            attended.install_source(self.install, self.input)
+
+    def test_failed_compensation_preserves_both_failure_phases(self):
+        self.host.fail = "candidate"
+        stop = self.host.stop
+
+        def stop_once(plan):
+            if self.host.held:
+                raise TimeoutError("sensitive")
+            return stop(plan)
+
+        with patch.object(self.host, "stop", side_effect=stop_once):
+            with self.assertRaises(TimeoutError):
+                self.change(self.large)
+        window = self.ops / self.require_window()["id"]
+        rows = d._journal_rows(window / "journal.jsonl")
+        self.assertEqual(rows[-1]["phase"], "RECOVERY_REQUIRED")
+        self.assertEqual(rows[-1]["candidate_stage"], "verify-candidate")
+        self.assertEqual(rows[-1]["return_stage"], "drain-return")
+        self.assertEqual(rows[-1]["candidate_error"], "ValueError")
+        self.assertEqual(rows[-1]["return_error"], "TimeoutError")
+        self.assertNotIn("sensitive", str(rows[-1]))
+        with self.assertRaises(d.Refused):
+            attended.install_source(self.install, self.input)
 
     def test_unknown_archive_and_stale_observation_stay_fenced(self):
         observation = self.change(self.large)
