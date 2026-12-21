@@ -133,6 +133,14 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
     rehearsed rollback. A selection MUST expire in one backup window and bind a qualified
     toolchain. A confirmed installation requires independent observation and verified archive
     adoption. A rollback or unknown outcome MUST pause future unattended changes.
+  - In the supervised same-schema profile (ADR 0141), an independent local observer
+    MAY restore an interrupted window only after proving its executor and pending
+    service effects have settled. It MUST NOT launch forward work, repeat an
+    uncertain restoration or archive hand-off, or replace live state. A switched
+    release MUST keep Telegram polling held through independent verification of
+    the running services and archive. Only the exact recorded holds MAY be
+    released. A fresh successful Controller poll MUST precede confirmation.
+    Blocked outcomes MUST be visible independently, with no blind notification retry.
   - A manual deploy of an installation with an external archive consumer MUST hand the
     independently observed release to that consumer at most once, only after Hub's own window
     record agrees, and MUST pause later writers behind a durable hold, created before the hand-off,

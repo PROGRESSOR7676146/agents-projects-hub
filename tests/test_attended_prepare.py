@@ -16,7 +16,7 @@ from tests.test_hub_deploy import WindowFixture
 
 class PrepareTests(WindowFixture):
     def test_qualified_offer_has_no_owner_deadline(self):
-        publisher, host = Mock(), Mock()
+        publisher, host = Mock(), Mock(refused_plans=())
         publisher.latest.return_value = ("v2.0.0", self.new_sha)
         host.review.return_value = True
         with (
@@ -102,7 +102,7 @@ class PrepareTests(WindowFixture):
         plan = deploy.verify_saved_plan(self.plan)
         publisher = Mock()
         publisher.latest.side_effect = [("v2.0.0", self.new_sha), ("v2.0.1", "e" * 40)]
-        host = Mock()
+        host = Mock(refused_plans=())
         host.review.return_value = True
         with (
             patch.object(prep, "stage_latest", return_value=(self.plan, None)),
@@ -124,7 +124,7 @@ class PrepareTests(WindowFixture):
         old = deploy.discover_installation(self.install, self.runner, lambda *_: True, lambda _: 0)
         previous = deploy.verify_assets(self.assets / "v1.0.0", "v1.0.0")[1]
         info, wheel = deploy.verify_assets(self.assets / "v2.0.0", "v2.0.0")
-        publisher, host = Mock(), Mock()
+        publisher, host = Mock(), Mock(refused_plans=())
         publisher.latest.return_value = ("v2.0.0", self.new_sha)
         host.review.return_value = True
         rehearsal = Mock(
@@ -150,10 +150,31 @@ class PrepareTests(WindowFixture):
             run.assert_called_once_with(wheel, previous, same_schema=True)
             host.review.assert_called_once_with(directory, offer.plan_sha256)
             admission.check_plan(directory, offer, self.db, self.hub)
+            # A reconciled refusal has exactly one successor. Rebuilding either
+            # generation gives the same digest, so its own fence remains effective.
+            host.refused_plans = (offer.plan_sha256,)
+            successor, next_offer, _ = prep.qualify(self.install, self.input, host, run=self.runner)
+            self.assertNotEqual(next_offer.plan_sha256, offer.plan_sha256)
+            saved = deploy.verify_saved_plan(successor)
+            self.assertEqual(saved.pop("after_refusal"), offer.plan_sha256)
+            self.assertEqual(saved, deploy.verify_saved_plan(directory))
+            admission.check_plan(successor, next_offer, self.db, self.hub)
+            with self.assertRaisesRegex(deploy.Refused, "different attended plan"):
+                admission.check_plan(successor, offer, self.db, self.hub)
+            _, same, _ = prep.qualify(self.install, self.input, host, run=self.runner)
+            self.assertEqual(same.plan_sha256, next_offer.plan_sha256)
+            host.refused_plans += (next_offer.plan_sha256,)
+            _, third, _ = prep.qualify(self.install, self.input, host, run=self.runner)
+            self.assertNotIn(third.plan_sha256, host.refused_plans)
+            for bad in [(next_offer.plan_sha256,), (offer.plan_sha256,) * 2, ("0" * 64,)]:
+                host.refused_plans = bad
+                with self.assertRaisesRegex(deploy.Refused, "refused plan"):
+                    prep.qualify(self.install, self.input, host, run=self.runner)
+            host.review.reset_mock()
             rehearsal.rollback_pointer_restored = False
             with self.assertRaisesRegex(deploy.Refused, "temporary rollback"):
                 prep.qualify(self.install, self.input, host, run=self.runner)
-            host.review.assert_called_once()
+            host.review.assert_not_called()
 
     def test_forward_publications_reach_only_their_bound_plan(self):
         old = self.prepare_forward()
@@ -167,7 +188,7 @@ class PrepareTests(WindowFixture):
                 "catalog_sha256": deploy._asset_catalog_digest(assets[tag][1].parent),
             }
 
-        publisher, host = Mock(), Mock()
+        publisher, host = Mock(), Mock(refused_plans=())
         publisher.latest.return_value = ("v2.0.0", self.new_sha)
         publisher.catalog.side_effect = catalog
         host.review.return_value = True

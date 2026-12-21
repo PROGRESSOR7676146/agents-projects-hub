@@ -95,7 +95,7 @@ from .worker_execution import (
     validate_provider_worker_binding,
     worker_needs_full_telegram_contract,
 )
-from .worker_failure_notice import commit_worker_failure_notice
+from .worker_failure_notice import commit_worker_failure_notice, confirmed_owner_interruption
 from .worker_identity import worker_instance_id
 
 
@@ -916,7 +916,9 @@ class ExternalQueueWorker:
                         else "",
                         decision_prompt=offer,
                     )
-                    if record.status == "cancelled":  # a covering stop won the commit
+                    if record.status == "cancelled" or confirmed_owner_interruption(
+                        self.state, record, exc, turn_status
+                    ):
                         self._last_error_code = None
                         self._provider_state = "ready"
                         self._record_event("info", "provider_turn_stopped", self.agent.agent_id)

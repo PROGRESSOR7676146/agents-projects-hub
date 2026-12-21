@@ -44,6 +44,12 @@ def current_request(config: HubConfig) -> Request:
         rows = db.execute(
             """
             SELECT j.job_id,j.message_id,t.thread_id,t.project_id,r.pid,r.process_start_marker,
+                (EXISTS(SELECT 1 FROM telegram_outbox o WHERE o.chat_id=j.chat_id
+                        AND o.telegram_message_id=j.message_id)
+                 OR EXISTS(SELECT 1 FROM telegram_outbox_parts p
+                           JOIN telegram_outbox o USING(outbox_id)
+                           WHERE o.chat_id=j.chat_id AND p.telegram_message_id=j.message_id)
+                ) AS sent_by_hub,
                 i.ingress_identity='hub' AND j.attempt_count=1 AND j.handoff_id IS NULL
                 AND t.chat_id=j.chat_id AND r.instance_id=j.lease_owner AND r.agent_id=j.agent_id
                 AND r.activity_state='executing' AND r.error_code IS NULL
@@ -59,6 +65,9 @@ def current_request(config: HubConfig) -> Request:
         ).fetchall()
     need(len(rows) == 1, "expected exactly one executing request in the configured project group")
     row = rows[0]
+    # Session handoff callbacks reuse a bot message ID. Refuse before
+    # staging a release or sending a keyboard that cannot verify its parent.
+    need(not row["sent_by_hub"], "installation needs an original owner message")
     route = resolve_route(config, row["thread_id"])
     need(
         route is not None and row["project_id"] == pin.project_id,

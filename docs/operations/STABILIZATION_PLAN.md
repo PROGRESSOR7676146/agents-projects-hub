@@ -68,6 +68,11 @@ command.
 
 ## Model-free nightly release selection
 
+[Supervised recovery](NIGHTLY_HUB_ADMISSION.md#supervised-recovery) has
+isolated fault coverage. The first installation needs a jointly qualified
+runner and kit, followed by interruption, recovery and actual polling checks.
+The existing runner still pauses for explicit recovery.
+
 The approved [nightly selection design](../decisions/0123-model-free-nightly-release-selection.md)
 extends the prepared-plan executor present at `d7c17f5`. The Hub publisher and planner,
 an expiring handoff, and the archive runner's sealed toolchain and morning readback require
@@ -89,12 +94,16 @@ triggers below. Historical evidence is not current deployment acceptance.
 
 ## Revised delivery scope
 
-[Unavailable forum topic](../decisions/0140-unavailable-topic.md) has offline
-sender, authorization and populated migration checks. Before installation,
-qualify a schema-65 rollback reader and test migration on a disposable
-populated copy. On a test forum verify an actual closed-topic rejection,
-one private author-only text copy, an unaffected sibling and reopening
-without provider replay. No deletion of a working topic is required.
+[Unavailable forum topic](../decisions/0140-unavailable-topic.md) uses
+[0.11.73 and its 0.11.72 rollback](IMMUTABLE_RELEASES.md#schema-65-rollback-qualification).
+A disposable Telegram exercise observed a rejected send to a deleted topic,
+a private notice and text readback, and delivery in a sibling topic. The
+incoming button update was simulated. An administrator's send to a closed
+topic succeeded, so closing a topic alone cannot prove rejection.
+Before attended installation, verify the published pair on a populated
+copy and qualify the archive reader. After installation check an actual
+owner press, duplicate refusal and, where Telegram rejects a reversible
+destination, reopening without provider replay. Keep working topics intact.
 
 [Topic part recovery](../decisions/0136-topic-part-recovery.md) is a separate
 schema-64 change. Follow the [rollback qualification](IMMUTABLE_RELEASES.md#schema-64-rollback-qualification)

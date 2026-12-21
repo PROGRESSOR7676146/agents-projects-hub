@@ -268,8 +268,67 @@ recoverable window. The external consumer owns the release of archive pins.
 Unused and superseded preparation artifacts are covered by the
 [upkeep sweep](UPKEEP.md#3-own-leftovers); the timer never deletes recovery evidence.
 
+## Schema 65 transition
+
 Schema 65 introduces private recipients and notice claims (storage epoch 7).
 Version 0.11.73 uses feature-defaults epoch 9. Its distinct rollback
 0.11.72 reserves epoch 10 for disabled private recovery, cleanup and loss
 declarations. The first transition requires attendance and a qualified
 archive reader. Never use the rollback as an install target.
+
+## Supervised recovery
+
+[ADR 0141](../decisions/0141-supervised-nightly-recovery.md) introduces a
+separate opt-in Python interface in `scripts/hub_supervised_nightly.py`.
+The existing CLI and existing archive runner do not select it. Replacing only
+the Hub wheel cannot change the executor or watchdog. Qualify a new sealed
+kit with the archive runner before enabling this path. Keep the prior kit for
+old windows. Never mix the two observers or run a second adoption loop.
+
+1. The archive owner retains the existing selection, successful backup, run
+   lock, exact request, toolchain verification and pause policy. Use the same
+   private consumer description as the manual gate. Keep the notification
+   destination pinned independently of Hub. Qualify both exact release SHAs
+   with the polling barrier, including every direct-message service. Reject a
+   different service topology, a migration or a missing proof.
+2. Arm a separately supervised observer outside the restart set before
+   starting the forward service. Give it the exact immutable request,
+   consumer and a fresh `SupervisedMaintenance` with the verified Gateway home,
+   bounded runner, sleep and budget hooks. Its entry on first run and every
+   restart is `watch`. The host's bounded `executor_finished` reports only
+   confirmed termination of the one assigned service. A missing window
+   permits no recovery. Use a finite observation budget covering startup,
+   forward and restoration work, archive checks and poll confirmation.
+3. Use a separate fixed, non-restarting service whose main process calls
+   `SupervisedMaintenance.supervise` with the service name, consumer, qualified
+   reader pair in installed and target order, and the host's `observer_ready`.
+   That callback must verify the independent process and its exact run, plan,
+   ticket and consumer digests. Only literal true admits it. Pass that adapter
+   to the ordinary `hub_deploy_nightly.execute` once. Preserve the existing
+   deadline, recovery reserve, SIGTERM handling and toolchain pin.
+4. The observer reads the original window, executor identity, cgroup, pending
+   jobs, native custody and saved evidence. It may restore an interrupted
+   switch once. For a staged release it verifies the running inventory,
+   loaded commands, installed files and snapshot with polling held. It uses
+   the archive owner's `check`, at most one fenced `adopt --observed-release`
+   and a fresh exact check outside the deployment lock. On return it checks
+   the original archive pin. It rechecks the process cohort and releases only
+   recorded holds. A fresh successful Controller poll and closed hold
+   descriptors are required. This does not prove delivery of a user message
+   or a successful direct-message poll on every bot.
+5. The host's `notify` must send the bounded outcome independently, persist
+   the exact positive delivery receipt and return its SHA-256 only on
+   confirmation. A lost reply leaves an attempted notice. Keep private
+   evidence under the window and the gate's per-request watch directory.
+   On interruption, rollback, lost evidence or unconfirmed archive, pause
+   future switches under the original archive policy. Do not clear a pause,
+   relaunch, restore a database or infer permission from a file.
+
+Run `tests.test_supervised_nightly` for isolated fault coverage. Before the
+first activation, exercise the real service manager, independent observer
+restart, archive runner and consumer together on a disposable stand. Include
+loss before and after cutover, pending jobs, a changed boot, loss during
+restoration and archive adoption, a partially released poller set and failed
+notification. Confirm the morning report, retained SQLite work, independent
+alert and actual Telegram reception separately. The host supplies the service
+definitions and the approved notification channel.
