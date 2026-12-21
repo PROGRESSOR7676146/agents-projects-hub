@@ -5,6 +5,9 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Keep a saved reply when Telegram rejects its forum topic and offer the
+  requesting owner a private text copy. Reopening the topic resumes delivery.
+
 ## [0.11.70] - 2026-12-21
 
 - Verify a returned worker configuration before preparing the next attended

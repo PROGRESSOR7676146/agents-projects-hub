@@ -36,6 +36,7 @@ from .task_notice_sender import deliver_task_notice
 from .telegram import TELEGRAM_HEALTH_FAILURE_THRESHOLD, TelegramBotApi, TelegramError
 from .topic_panel_sender import TopicPanelSender, panel_agent_names
 from .topic_recovery_sender import deliver_recovery, send_warning
+from .topic_rescue import send_notice
 
 
 class TelegramOutboxSenderError(RuntimeError):
@@ -432,13 +433,14 @@ class TelegramOutboxSender:
         ):
             return True
         # A busy notice stream must not prevent already-completed work reaching
-        # Telegram. Each durable class gets a turn within four active cycles.
+        # Telegram. Each durable class gets a turn within five active cycles.
         deliveries = (
             (
                 self._deliver_task_notice_one,
                 self._deliver_root_blocker_one,
                 self._deliver_final_one,
                 self._deliver_recovery_one,
+                self._deliver_rescue_one,
             )
             if self.config.hub_bot is not None
             else (self._deliver_final_one,)
@@ -494,6 +496,13 @@ class TelegramOutboxSender:
         except ProjectResolutionError:
             return False
         return True
+
+    def _deliver_rescue_one(self, *, now: datetime | None = None) -> bool:
+        if not self.config.hub_delivery_hold_recovery_enabled:
+            return False
+        return send_notice(
+            self.config, self.state, self.telegram_bots["hub"], now or datetime.now(timezone.utc)
+        )
 
     def _deliver_final_one(self, *, now: datetime | None = None) -> bool:
         start = self._cursor % len(self.agent_ids)

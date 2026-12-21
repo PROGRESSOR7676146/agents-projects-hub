@@ -35,6 +35,57 @@ class BatchPartState:
         covered = candidate["context_watermark"]
         return covered is not None and context_watermark <= int(covered)
 
+    def candidate(
+        self,
+        topic_id: int,
+        agent_id: str,
+        session_id: str,
+        session_generation: int,
+        model: str,
+        effort: str,
+        group_key: str | None,
+        profile: str | None,
+        ingress: str | None,
+        recipient: tuple[int, int] | None,
+        timestamp: str,
+        absolute_floor: str,
+    ) -> sqlite3.Row | None:
+        """Distinct request owners must never share a private result."""
+        owner, bot = recipient or (None, None)
+        return self.state._connection.execute(
+            """SELECT * FROM provider_jobs
+                   WHERE topic_id = ? AND agent_id = ? AND session_id = ?
+                     AND session_generation = ? AND model = ? AND effort = ?
+                     AND input_group_key IS ?
+                     AND codex_permission_profile IS ?
+                     AND (SELECT ingress_identity FROM provider_job_telegram_ingress ingress
+                          WHERE ingress.job_id=provider_jobs.job_id) IS ?
+                     AND (SELECT owner FROM telegram_request_owners r WHERE r.job_id=provider_jobs.job_id) IS ?
+                     AND (SELECT bot FROM telegram_request_owners r WHERE r.job_id=provider_jobs.job_id) IS ?
+                     AND status = 'queued' AND next_attempt_at > ?
+                     AND created_at >= ?
+                     AND topic_sequence = (
+                         SELECT MAX(tail.topic_sequence) FROM provider_jobs tail
+                         WHERE tail.topic_id = provider_jobs.topic_id
+                     )
+                   ORDER BY topic_sequence DESC LIMIT 1""",
+            (
+                topic_id,
+                agent_id,
+                session_id,
+                session_generation,
+                model,
+                effort,
+                group_key,
+                profile,
+                ingress,
+                owner,
+                bot,
+                timestamp,
+                absolute_floor,
+            ),
+        ).fetchone()
+
     def append_in_transaction(
         self,
         candidate: sqlite3.Row,

@@ -55,6 +55,7 @@ class ProviderAdmissionState:
         control_input: str | None = None,
         attach_forwarded_materials: bool = True,
         telegram_ingress_identity: str | None = None,
+        rescue_recipient: tuple[int, int] | None = None,
         session_handoff: HandoffAdmission | None = None,
         retained_pair: bool = False,
     ) -> tuple[ProviderJobRecord, bool]:
@@ -172,6 +173,11 @@ class ProviderAdmissionState:
                 raise StateError("Telegram message already has another provider job") from exc
             return self.state._provider_job(duplicate), False
         self.state.telegram_turn_provenance.record_new_job_in_transaction(job_id, ingress)
+        if rescue_recipient is not None and ingress == "hub" and chat_id < 0:
+            self.state._connection.execute(
+                "INSERT INTO telegram_request_owners(job_id,owner,bot) VALUES (?,?,?)",
+                (job_id, *rescue_recipient),
+            )
         self.state._connection.execute(
             """INSERT INTO provider_job_inputs (
                    job_id, chat_id, message_id, part_index, input_text, received_at

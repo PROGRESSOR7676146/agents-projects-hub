@@ -936,6 +936,7 @@ class HubState(HubStateFacade):
         prepare_task_notices: bool = False,
         queue_capacity: QueueCapacityConfig | None = None,
         telegram_ingress_identity: str | None = None,
+        rescue_recipient: tuple[int, int] | None = None,
         session_handoff: HandoffAdmission | None = None,
     ) -> tuple[ProviderJobRecord, bool]:
         """Atomically accept one provider input and its receipt/notices."""
@@ -965,6 +966,7 @@ class HubState(HubStateFacade):
                 prepare_task_notices=prepare_task_notices,
                 queue_capacity=queue_capacity,
                 telegram_ingress_identity=telegram_ingress_identity,
+                rescue_recipient=rescue_recipient,
                 session_handoff=session_handoff,
             )
 
@@ -992,6 +994,7 @@ class HubState(HubStateFacade):
         prepare_task_notices: bool = False,
         queue_capacity: QueueCapacityConfig | None = None,
         telegram_ingress_identity: str | None = None,
+        rescue_recipient: tuple[int, int] | None = None,
     ) -> tuple[ProviderJobRecord, bool]:
         """Durably collect one compatible Telegram burst into one queued turn.
 
@@ -1021,6 +1024,7 @@ class HubState(HubStateFacade):
                 prepare_task_notices=prepare_task_notices,
                 queue_capacity=queue_capacity,
                 telegram_ingress_identity=ingress,
+                rescue_recipient=rescue_recipient,
             )
         user_text = _bounded(appended_user_text, name="batch input", maximum=20000)
         group_key = _optional_bounded(input_group_key, name="input group key", maximum=256)
@@ -1060,35 +1064,20 @@ class HubState(HubStateFacade):
             self._sessions_state.require_codex_selection(session)
             if persistent_root_blocker(self._connection, topic_id=topic_id) is not None:
                 raise StateError("execution root has a persistent local writer or uncertainty")
-            candidate = self._connection.execute(
-                """SELECT * FROM provider_jobs
-                   WHERE topic_id = ? AND agent_id = ? AND session_id = ?
-                     AND session_generation = ? AND model = ? AND effort = ?
-                     AND input_group_key IS ?
-                     AND codex_permission_profile IS ?
-                     AND (SELECT ingress_identity FROM provider_job_telegram_ingress ingress
-                          WHERE ingress.job_id=provider_jobs.job_id) IS ?
-                     AND status = 'queued' AND next_attempt_at > ?
-                     AND created_at >= ?
-                     AND topic_sequence = (
-                         SELECT MAX(tail.topic_sequence) FROM provider_jobs tail
-                         WHERE tail.topic_id = provider_jobs.topic_id
-                     )
-                   ORDER BY topic_sequence DESC LIMIT 1""",
-                (
-                    topic_id,
-                    agent_id,
-                    session_id,
-                    session_generation,
-                    model,
-                    effort,
-                    group_key,
-                    session.codex_permission_profile,
-                    ingress,
-                    timestamp,
-                    absolute_floor,
-                ),
-            ).fetchone()
+            candidate = BatchPartState(self).candidate(
+                topic_id,
+                agent_id,
+                session_id,
+                session_generation,
+                model,
+                effort,
+                group_key,
+                session.codex_permission_profile,
+                ingress,
+                rescue_recipient,
+                timestamp,
+                absolute_floor,
+            )
             # Passive context newer than the collecting turn's own belongs to a
             # turn's first part, so such input starts its own FIFO turn.
             if (
@@ -1125,6 +1114,7 @@ class HubState(HubStateFacade):
             input_group_key=group_key,
             available_at=quiet_until,
             telegram_ingress_identity=ingress,
+            rescue_recipient=rescue_recipient,
             prepare_task_notices=prepare_task_notices,
             queue_capacity=queue_capacity,
         )
@@ -2649,7 +2639,7 @@ class HubState(HubStateFacade):
         ).fetchone()[0]
         oldest_delivery = self._connection.execute(
             """SELECT MIN(created_at) FROM telegram_outbox
-               WHERE status IN ('pending', 'sending')"""
+               WHERE status IN ('pending', 'sending') AND error_code IS NOT 'topic_unavailable'"""
         ).fetchone()[0]
         oldest_progress_delivery = self._connection.execute(
             "SELECT MIN(created_at) FROM provider_progress_deliveries "
@@ -2689,6 +2679,9 @@ class HubState(HubStateFacade):
             "queued_work": queued_work,
             "stalled_provider_work": stalled_provider_work,
             "pending_delivery": pending_delivery,
+            "unavailable_topic_results": self._connection.execute(
+                "SELECT COUNT(*) FROM telegram_outbox WHERE status='pending' AND error_code='topic_unavailable'"
+            ).fetchone()[0],
             "pending_progress_delivery": pending_progress_delivery,
             **self._delivery_state.uncertain_counts(),
             "oldest_queue_age_seconds": age_seconds(oldest_queue),

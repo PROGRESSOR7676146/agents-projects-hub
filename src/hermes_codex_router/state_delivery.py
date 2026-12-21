@@ -28,6 +28,7 @@ from .session_handoff import (
 from .session_handoff import fits as handoff_fits
 from .telegram_multipart import TELEGRAM_HTML_LIMIT, split_telegram_html
 from .topic_recovery_state import TopicRecovery, current_choice
+from .topic_rescue_state import TopicRescue
 
 if TYPE_CHECKING:
     from .task_lifecycle import TaskLifecycleState
@@ -121,6 +122,7 @@ class DeliveryStateFacade:
         self._state_error = state_error
         self._receipts = DeliveryReceipts(connection, state_error)
         self.recovery = TopicRecovery(connection, transaction, state_error)
+        self.rescue = TopicRescue(connection, transaction, state_error)
 
     def choice_is_current(self, job_id: str, binding: str) -> bool:
         return current_choice(self._connection, job_id, binding)
@@ -434,7 +436,7 @@ class DeliveryStateFacade:
             not self._connection.in_transaction
             and self._connection.execute(
                 "SELECT 1 FROM telegram_outbox WHERE sender_agent_id = ? AND status = 'pending' "
-                "AND available_at <= ? AND attempt_count < 20 LIMIT 1",
+                "AND error_code IS NOT 'topic_unavailable' AND available_at <= ? AND attempt_count < 20 LIMIT 1",
                 (sender, timestamp),
             ).fetchone()
             is None
@@ -445,6 +447,7 @@ class DeliveryStateFacade:
                 f"""SELECT outbox.* FROM telegram_outbox outbox
                    JOIN provider_jobs job ON job.job_id = outbox.job_id
                    WHERE outbox.sender_agent_id = ? AND outbox.status = 'pending'
+                     AND outbox.error_code IS NOT 'topic_unavailable'
                      AND outbox.available_at <= ? AND outbox.attempt_count < 20
                      AND NOT EXISTS (
                        SELECT 1 FROM telegram_outbox earlier_outbox

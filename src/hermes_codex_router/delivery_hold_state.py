@@ -68,6 +68,11 @@ class DeliveryHoldState:
             or any(row[k] is not None for k in ("lease_owner", "lease_token", "lease_expires_at"))
         ):
             raise self.error("delivery hold target must be parked unknown with no sender lease")
+        return self._snapshot_for_outbox(row)
+
+    def _snapshot_for_outbox(self, row: sqlite3.Row) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Shared immutable binding check. Callers establish their own disposition first."""
+        outbox_id = row["outbox_id"]
         outbox = dict(row)
         job = self.db.execute(
             "SELECT * FROM provider_jobs WHERE job_id=?", (row["job_id"],)

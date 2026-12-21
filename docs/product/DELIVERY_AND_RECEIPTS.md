@@ -162,3 +162,26 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
   button in place and show a short truthful status on success or uncertainty. A stale
   visible button after an edit failure MUST be inert. Recovery receipts grant no original
   delivery, artifact retirement, provider replay or approval authority.
+
+### Unavailable forum topic
+
+Under REQ-QUEUE-005 (schema 65, ADR 0140, offline) the following rules apply.
+
+- A proven Telegram rejection
+  of a queued group result because its topic is missing, deleted or closed MUST
+  retain the saved result, parts, files and same-topic FIFO barrier. Other
+  topics stay eligible. Unrelated errors and ambiguous sends retain their
+  existing handling. No topic polling, deletion, provider replay or rerouting
+  by name is permitted.
+- With Hub ingress and external queue and sender, the configured Hub bot MAY
+  make one private notice attempt to the still-authorized requesting owner
+  captured at admission. No other owner or inferred historical recipient may
+  substitute. It MUST bind the returned private message to that owner, bot,
+  opaque button, registered project, original topic and saved result snapshot.
+  For seven days the owner MAY request a visible-text copy, with omitted
+  attachments clearly identified. The copy MUST NOT release FIFO, assert
+  delivery of the original or send to any fallback chat. Duplicate updates,
+  missing receipts and stale buttons MUST NOT initiate another copy.
+- An authorized owner reopening that exact topic through Telegram MAY resume
+  the rejected original from its first unconfirmed part. The event MUST be
+  idempotent and cannot authorize replay of an ambiguous send.

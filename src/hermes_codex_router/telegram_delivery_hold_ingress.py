@@ -280,24 +280,7 @@ def try_handle_telegram_delivery_hold_callback(
             + (" Вложения оригинала не включены." if has_attachments else "")
         )
         try:
-            body = label + "\n\n" + html.escape(result)
-            if len(body.encode("utf-16-le")) // 2 <= 3500:
-                service.telegram.send_html(callback.sender_id, 1, body)
-            else:
-                with tempfile.TemporaryDirectory(prefix="hub-delivery-copy-") as directory:
-                    path = Path(directory) / "saved-answer.md"
-                    # The private temporary directory is mode 0700; the file is also 0600.
-                    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                    with os.fdopen(fd, "w", encoding="utf-8", newline="") as file:
-                        file.write(result)
-                    service.telegram.send_document(
-                        callback.sender_id,
-                        1,
-                        path,
-                        caption=label,
-                        file_name="saved-answer.md",
-                        mime_type="text/markdown",
-                    )
+            send_private_copy(service.telegram, callback.sender_id, label, result)
         except TelegramError as error:
             if error.private_chat_unavailable:
                 try:
@@ -348,3 +331,25 @@ def try_handle_telegram_delivery_hold_callback(
         else "The decision is recorded, but this topic binding no longer permits queue continuation.",
     )
     return True
+
+
+def send_private_copy(telegram: TelegramBotApi, owner: int, label: str, result: str) -> None:
+    """Send visible text only, in one message or a private temporary document."""
+    body = label + "\n\n" + html.escape(result)
+    if len(body.encode("utf-16-le")) // 2 <= 3500:
+        telegram.send_html(owner, 1, body)
+    else:
+        with tempfile.TemporaryDirectory(prefix="hub-delivery-copy-") as directory:
+            path = Path(directory) / "saved-answer.md"
+            # The private temporary directory is mode 0700; the file is also 0600.
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as file:
+                file.write(result)
+            telegram.send_document(
+                owner,
+                1,
+                path,
+                caption=label,
+                file_name="saved-answer.md",
+                mime_type="text/markdown",
+            )
