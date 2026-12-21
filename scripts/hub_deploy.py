@@ -3443,6 +3443,29 @@ def _check_accepted_inventory(plan: dict[str, Any]) -> None:
         )
 
 
+TopicCheck = Callable[[dict[str, Any], tuple[str, ...], tuple[str, ...], str], bool]
+_TOPIC_PROJECTS = "topic_worktree_projects"
+
+
+def _topic_change(before: bytes, after: bytes) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The attended host can change only the explicit controller opt-in list."""
+    left, right = _config_object(before), _config_object(after)
+
+    def projects(config: dict[str, Any]) -> tuple[str, ...]:
+        ids = config.pop(_TOPIC_PROJECTS, [])
+        need(
+            isinstance(ids, list)
+            and all(isinstance(i, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", i) for i in ids)
+            and len(set(ids)) == len(ids),
+            "invalid topic worktree project list",
+        )
+        return tuple(ids)
+
+    old, new = projects(left), projects(right)
+    need(set(old) != set(new) and _same(left, right), "expected only a topic worktree change")
+    return old, new
+
+
 def reconfigure(
     installation: dict[str, Any],
     manager: Any,
@@ -3453,6 +3476,7 @@ def reconfigure(
     load: Callable[[], float] = lambda: os.getloadavg()[0],
     fault: Callable[[str], None] | None = None,
     input_path: str | None = None,
+    topic_check: TopicCheck | None = None,
 ) -> dict[str, Any]:
     """Amend the accepted window's Hub config, or adopt an edit when ``candidate`` is None."""
     with _lock(installation):
@@ -3479,7 +3503,12 @@ def reconfigure(
             )
             need(candidate.is_absolute(), "candidate config path must be absolute")
             before, after = current, _private_bytes(candidate)
-        changed = config_changes(before, after)
+        if topic_check is None:
+            changed = config_changes(before, after)
+        else:
+            need(candidate is not None, "cannot adopt a topic worktree change")
+            _topic_change(before, after)
+            changed = [_TOPIC_PROJECTS]
         rollback = "rollback" if "rollback_runtime" in plan else "old"
         for label in ("new", rollback):
             need(
@@ -3527,6 +3556,12 @@ def reconfigure(
             _check_window_dependencies(plan, manager)
             untouched = _preflight(plan, manager, runner, load, "new_runtime")
             _verify_config_only(plan, manager, untouched, "new_runtime")
+            if topic_check is not None:
+                need(
+                    topic_check(copy.deepcopy(plan), *_topic_change(before, after), "admission")
+                    is True,
+                    "topic worktree admission refused",
+                )
             record = {
                 "window": window.name,
                 "config": installation["hub_config"],
@@ -3548,7 +3583,7 @@ def reconfigure(
         staging.rename(path)
         _sync_dir(window)
         return _apply_amendment(
-            window, path, plan, record, reference, manager, runner, sleep, fault
+            window, path, plan, record, reference, manager, runner, sleep, fault, topic_check
         )
 
 
@@ -3597,12 +3632,21 @@ def _apply_amendment(
     runner: Callable[..., Any],
     sleep: Callable[[float], None],
     fault: Callable[[str], None] | None,
+    topic_check: TopicCheck | None,
 ) -> dict[str, Any]:
     installation = plan["installation"]
     manifest = path / MANIFEST
     try:
         _stop(path, plan, manager, fault)
         need(not _busy(installation), "provider jobs appeared while stopping")
+        if topic_check is not None:
+            old, new = _topic_change(
+                _amendment_bytes(path, record, "before"), _amendment_bytes(path, record, "after")
+            )
+            need(
+                topic_check(copy.deepcopy(plan), old, new, "drained") is True,
+                "topic worktree drain refused",
+            )
         _write_config(path, record, "after", fault)
         _effect(
             path,

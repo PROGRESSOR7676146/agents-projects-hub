@@ -435,6 +435,35 @@ amendment. The tool runs from the repository checkout, not from the release
 wheel, so it needs no Hub release. It is covered by offline fixture tests,
 not yet by installed use.
 
+### Attended topic worktree opt-in
+
+The private supervisor may pass a `topic_check` callback to the
+`reconfigure` library for a change to `topic_worktree_projects` alone.
+The CLI and adoption path keep the ordinary allowlist. A candidate must
+change the set of distinct project IDs. This changes creation on admission.
+It leaves existing sessions, lanes, registrations, worker counts and the
+separate worker configuration alone.
+
+Follow the [restart procedure](HUB_RESTART.ru.md) and
+[topic rollout](QUEUE_RECOVERY.md#automatic-topic-worktrees). The host
+owns a `MaintenanceWindow`, backup exclusion, an independent observer,
+a consistent state backup, and a rehearsed return. It must pin the descriptor,
+candidate, registry, project bindings and both release readers. Verify
+nested checkouts on disposable state with creation off on return.
+The callback receives a copy of the plan, the old and new ID tuples, and
+the stage. Require exact authorization, matching pins, registered Git
+roots and idle queues at `admission` and again at `drained` after all
+stops. Only literal true admits a stage. Failure before the write follows
+the usual amendment recovery once the window has begun.
+
+Hold ingress until independent service, manifest and archive confirmation.
+Use a fresh observed manifest for each accepted change. To stop new
+creation, qualify the inverse list as another amendment, preserving existing
+lanes. An amended worker window cannot start another worker transition.
+Keep the original pair for evidence and qualify a new plain release window
+before a later capacity change. Never run generic release rollback on a
+worker window.
+
 ## Holding Telegram ingress at startup
 
 For attended changes requiring archive verification before admission,
