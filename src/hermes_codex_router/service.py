@@ -132,12 +132,10 @@ from .telegram import (
     TopicCallback,
     TopicMessage,
     _InternalSyntheticTopicUpdate,
-    is_topic_edit,
     parse_direct_callback,
     parse_direct_message,
     parse_topic_callback,
     parse_topic_message,
-    parse_topic_rename,
 )
 from .telegram_interaction import (
     telegram_contract_checkpoint,
@@ -153,7 +151,7 @@ from .topic_panel_controller import (
     PANEL_CALLBACK_PREFIX,
     handle_topic_panel_callback,
 )
-from .topic_titles import observe_topic_rename
+from .topic_titles import observe_forum_event
 from .turn_observation import TurnObservation, owning_read_client
 from .worker_execution import (
     classify_worker_failure,
@@ -2696,9 +2694,11 @@ class ProjectHubService:
         return any(self._queue_enabled(agent.agent_id) for agent in self.config.agents)
 
     def handle_update(self, update: dict[str, object]) -> bool:
-        if is_topic_edit(update):
-            rename = parse_topic_rename(update)
-            return rename is not None and observe_topic_rename(self.config, self.state, rename)
+        event = observe_forum_event(
+            self.config, self.state, update, getattr(self, "ingress_identity", None)
+        )
+        if event is not None:
+            return event
         try:
             return self._handle_update(update)
         except QueueAcceptanceError:

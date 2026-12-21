@@ -37,6 +37,7 @@ class BatchPartState:
         effort: str,
         profile: str | None,
         ingress: str | None,
+        recipient: tuple[int, int] | None,
         group_key: str | None,
         handoff_id: str | None,
         timestamp: str,
@@ -48,6 +49,8 @@ class BatchPartState:
         stamp the deadline and update with the same control timestamp.
         The busy exception never extends a deadline or admits a held request.
         """
+        # One personal fallback destination per batch, including busy follow-ups.
+        owner, bot = recipient or (None, None)
         return self.state._connection.execute(
             """SELECT j.* FROM provider_jobs j
                WHERE j.topic_id=? AND j.session_id=? AND j.session_generation=?
@@ -55,6 +58,8 @@ class BatchPartState:
                  AND j.codex_permission_profile IS ?
                  AND (SELECT ingress_identity FROM provider_job_telegram_ingress
                       WHERE job_id=j.job_id) IS ?
+                 AND (SELECT owner FROM telegram_request_owners r WHERE r.job_id=j.job_id) IS ?
+                 AND (SELECT bot FROM telegram_request_owners r WHERE r.job_id=j.job_id) IS ?
                  AND j.input_group_key IS ? AND j.handoff_id IS ?
                  AND j.status='queued' AND j.attempt_count=0 AND j.next_attempt_at IS NOT NULL
                  AND j.next_attempt_at != j.updated_at
@@ -77,6 +82,8 @@ class BatchPartState:
                 effort,
                 profile,
                 ingress,
+                owner,
+                bot,
                 group_key,
                 handoff_id,
                 timestamp,

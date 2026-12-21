@@ -71,6 +71,7 @@ class TelegramError(RuntimeError):
         retry_after: int | None = None,
         private_chat_unavailable: bool = False,
         message_not_modified: bool = False,
+        topic_unavailable: bool = False,
         widget_not_allowed: bool = False,
     ) -> None:
         super().__init__(message)
@@ -97,6 +98,12 @@ class TelegramError(RuntimeError):
         # A proven refusal: Telegram does not let this bot send widgets.
         self.widget_not_allowed = (
             widget_not_allowed is True
+            and self.failure_class == "api_rejection"
+            and self.status_code == 400
+        )
+        self.topic_unavailable = (
+            topic_unavailable is True
+            and self.operation in {"send_message", "send_document"}
             and self.failure_class == "api_rejection"
             and self.status_code == 400
         )
@@ -179,6 +186,15 @@ def _rejection_status(document: object) -> int | None:
     return status if type(status) is int and 400 <= status <= 599 else None
 
 
+def _topic_unavailable(document: object) -> bool:
+    # Never retain error descriptions or infer a deleted topic from a generic 400.
+    return isinstance(document, dict) and document.get("description") in (
+        "Bad Request: message thread not found",
+        "Bad Request: TOPIC_CLOSED",
+        "Bad Request: TOPIC_DELETED",
+    )
+
+
 def _private_chat_unavailable(document: object, status: int | None) -> bool:
     """Keep only a boolean from exact, known Telegram descriptions."""
     if not isinstance(document, dict):
@@ -223,6 +239,7 @@ def _api_result(method: str, document: object) -> Any:
         failure_class="api_rejection" if status is not None else "invalid_response",
         status_code=status,
         retry_after=_retry_after(document),
+        topic_unavailable=_topic_unavailable(document),
         private_chat_unavailable=_private_chat_unavailable(document, status),
         message_not_modified=_message_not_modified(document, status),
         widget_not_allowed=_widget_not_allowed(document, status),
@@ -237,6 +254,7 @@ def _transport_error(
     retry_after: int | None = None
     private_chat_unavailable = False
     message_not_modified = False
+    topic_unavailable = False
     widget_not_allowed = False
     not_sent = (
         native_send_proof
@@ -259,6 +277,7 @@ def _transport_error(
             and rejected != 408
             else "api_http"
         )
+        topic_unavailable = _topic_unavailable(document)
         private_chat_unavailable = failure_class == "api_rejection" and _private_chat_unavailable(
             document, status_code
         )
@@ -297,6 +316,7 @@ def _transport_error(
         retry_after=retry_after,
         private_chat_unavailable=private_chat_unavailable,
         message_not_modified=message_not_modified,
+        topic_unavailable=topic_unavailable,
         widget_not_allowed=widget_not_allowed,
     )
 

@@ -73,6 +73,7 @@ def deliver_final_part(
     clock: Callable[[], datetime] = utc_now,
     choice_telegram: FinalDeliveryTelegram | None = None,
     choose_agent: bool = False,
+    rescue_enabled: bool = False,
 ) -> FinalDeliveryResult:
     # Buttons are answered through the bot that sent them. The Controller polls
     # the Hub bot, so choice buttons use it rather than the provider bot.
@@ -175,6 +176,14 @@ def deliver_final_part(
         else:
             message_id = telegram.send_html(outbox.chat_id, outbox.thread_id, part.telegram_html)
     except Exception as error:
+        if (
+            isinstance(error, TelegramError)
+            and error.topic_unavailable
+            and outbox.chat_id < 0
+            and rescue_enabled
+            and delivery.rescue.park(outbox.outbox_id, token, current_time())
+        ):
+            return FinalDeliveryResult(error=error)
         if retryable_delivery_failure(error):
             delivery.retry_outbox(
                 outbox.outbox_id,

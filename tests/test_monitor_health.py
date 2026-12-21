@@ -129,6 +129,7 @@ class MonitorHealthTests(unittest.TestCase):
                     "queued_work": 0,
                     "stalled_provider_work": 0,
                     "pending_delivery": 0,
+                    "unavailable_topic_results": 0,
                     "pending_progress_delivery": 0,
                     "unknown_delivery": 0,
                     "unknown_progress_delivery": 0,

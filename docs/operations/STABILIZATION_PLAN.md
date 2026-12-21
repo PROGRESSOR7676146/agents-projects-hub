@@ -89,6 +89,13 @@ triggers below. Historical evidence is not current deployment acceptance.
 
 ## Revised delivery scope
 
+[Unavailable forum topic](../decisions/0140-unavailable-topic.md) has offline
+sender, authorization and populated migration checks. Before installation,
+qualify a schema-65 rollback reader and test migration on a disposable
+populated copy. On a test forum verify an actual closed-topic rejection,
+one private author-only text copy, an unaffected sibling and reopening
+without provider replay. No deletion of a working topic is required.
+
 [Topic part recovery](../decisions/0136-topic-part-recovery.md) is a separate
 schema-64 change. Follow the [rollback qualification](IMMUTABLE_RELEASES.md#schema-64-rollback-qualification)
 and qualify archive compatibility before a separately authorized live test of same-topic recovery,

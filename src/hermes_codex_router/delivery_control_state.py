@@ -107,10 +107,24 @@ class DeliveryControlState:
             raise StateError("invalid delivery control target")
         table, key = TARGETS[kind]
         row = self.db.execute(f"SELECT * FROM {table} WHERE {key}=?", (target_id,)).fetchone()
+        rejected_topic = (
+            row is not None
+            and kind == "final_outbox"
+            and row["status"] == "failed"
+            and row["error_code"] == "topic_unavailable"
+            and row["purpose"] == "provider_result"
+            and row["chat_id"] < 0
+            and row["attempt_count"] > 0
+            and row["send_started_at"] is None
+        )
         if (
             row is None
             or row["status"] not in ("unknown", "failed")
-            or (row["status"] == "failed" and row["attempt_count"] != EXHAUSTED_DELIVERY_ATTEMPTS)
+            or (
+                row["status"] == "failed"
+                and row["attempt_count"] != EXHAUSTED_DELIVERY_ATTEMPTS
+                and not rejected_topic
+            )
             or any(row[k] is not None for k in ("lease_owner", "lease_token", "lease_expires_at"))
         ):
             raise StateError(
@@ -211,7 +225,7 @@ class DeliveryControlState:
         ).fetchone()
         from .delivery_receipts import DeliveryReceipts
 
-        snapshot = dict(
+        snapshot: dict[str, Any] = dict(
             action=ACTION,
             version=1,
             binding=binding,
@@ -229,6 +243,18 @@ class DeliveryControlState:
                 "final" if kind == "final_outbox" else "progress", target_id
             ),
         )
+        if rejected_topic:
+            if job["status"] != "result_ready" or result is None or not snapshot["send_evidence"]:
+                raise StateError("topic rejection requires a saved result and send evidence")
+            # A local delivery decision is never authority to launch or discard queued work.
+            snapshot["unfinished_tail"] = [
+                tuple(r)
+                for r in self.db.execute(
+                    """SELECT job_id,status FROM provider_jobs WHERE topic_id=? AND topic_sequence>?
+                   AND status NOT IN ('failed','completed','cancelled') ORDER BY topic_sequence""",
+                    (job["topic_id"], job["topic_sequence"]),
+                )
+            ]
         return binding, snapshot
 
     @staticmethod
@@ -257,6 +283,7 @@ class DeliveryControlState:
             receipted_parts=sum(p["telegram_message_id"] is not None for p in snapshot["parts"]),
             disposition_snapshot=prior["snapshot"] if prior is not None else None,
             binding_matches=binding_matches,
+            apply_available=not snapshot.get("unfinished_tail"),
             control_effect=self._record(prior).control_effect
             if prior is not None
             else "outstanding",
@@ -292,6 +319,8 @@ class DeliveryControlState:
         binding, snapshot = self._load_target(kind, target_id)
         if self._digest(snapshot) != expected_snapshot:
             raise StateError("delivery control preview is stale; inspect a fresh preview")
+        if snapshot.get("unfinished_tail"):
+            raise StateError("unavailable topic has unfinished work; resolve it separately first")
         terminal = resolution = None
         if (
             kind == "final_outbox"

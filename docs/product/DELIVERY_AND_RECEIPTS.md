@@ -105,7 +105,8 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
     guards.
   - Project/destination bindings MUST remain fixed; scope movement requires separate exact
     full-control consent for every retained queue-only hold.
-  - Full-control consent MUST separately preview one parked unknown or policy-exhausted target
+  - Full-control consent MUST separately preview one parked unknown, policy-exhausted or
+    explicitly rejected unavailable-topic target
     without a sender lease, retain exact historical identity/evidence and require explicit
     acceptance of unconfirmed delivery.
   - Its preview MUST be read-only and content/path-free; apply MUST recheck and append only
@@ -162,3 +163,30 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
   button in place and show a short truthful status on success or uncertainty. A stale
   visible button after an edit failure MUST be inert. Recovery receipts grant no original
   delivery, artifact retirement, provider replay or approval authority.
+
+### Unavailable forum topic
+
+Under REQ-QUEUE-005 (schema 65, ADR 0140, offline) the following rules apply.
+
+- A proven Telegram rejection
+  of a queued group result because its topic is missing, deleted or closed MUST
+  retain the saved result, parts, files and same-topic FIFO barrier. Other
+  topics stay eligible. Unrelated errors and ambiguous sends retain their
+  existing handling. No topic polling, deletion, provider replay or rerouting
+  by name is permitted.
+- With Hub ingress and external queue and sender, the configured Hub bot MAY
+  make one private notice attempt to the still-authorized requesting owner
+  captured at admission. No other owner or inferred historical recipient may
+  substitute. It MUST bind the returned private message to that owner, bot,
+  opaque button, registered project, original topic and saved result snapshot.
+  For seven days the owner MAY request a visible-text copy, with omitted
+  attachments clearly identified. The copy MUST NOT release FIFO, assert
+  delivery of the original or send to any fallback chat. Duplicate updates,
+  missing receipts and stale buttons MUST NOT initiate another copy.
+- An authorized owner reopening that exact topic through Telegram MAY resume
+  the rejected original from its first unconfirmed part. The event MUST be
+  idempotent and cannot authorize replay of an ambiguous send.
+- Permanent loss MAY be settled only through exact local delivery control
+  after separate resolution of unfinished successors. A changed tail MUST
+  invalidate a pending preview. Consent MUST preserve the actual attempt
+  count and original failed delivery and prevent any reopen or private copy.

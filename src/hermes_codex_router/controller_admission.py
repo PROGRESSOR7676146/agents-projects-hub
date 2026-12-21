@@ -110,6 +110,45 @@ class DurableProviderAdmission:
         self.queue_capacity = queue_capacity
         self.telegram_ingress_identity = validate_ingress_identity(telegram_ingress_identity)
 
+    def _recipient(self, message: TopicMessage) -> tuple[int, int] | None:
+        if (
+            self.telegram_ingress_identity == "hub"
+            and message.chat_id < 0
+            and self.config is not None
+            and message.sender_id in self.config.owner_user_ids
+            and self.config.hub_bot is not None
+            and self.config.hub_bot.telegram_user_id is not None
+        ):
+            return message.sender_id, self.config.hub_bot.telegram_user_id
+        return None
+
+    def _materials(
+        self, request: DurableAdmissionRequest, group_key: str | None
+    ) -> tuple[IncomingMaterialDraft, ...] | DurableAdmissionFailure:
+        message = request.message
+        materials: tuple[IncomingMaterialDraft, ...] = ()
+        if message.attachments or message.unavailable_materials:
+            if group_key is not None and not request.take_local_writer:
+                self.state.hold_queued_input_group(
+                    topic_id=request.topic.topic_id,
+                    agent_id=request.session.agent_id,
+                    session_id=request.session.session_id,
+                    session_generation=request.session.generation,
+                    input_group_key=group_key,
+                    hold_ms=ALBUM_DOWNLOAD_HOLD_MILLISECONDS,
+                    max_ms=ALBUM_MAX_MILLISECONDS,
+                )
+            try:
+                materials = receive_incoming_materials(
+                    message,
+                    telegram=self.telegram,
+                    state_path=self.state_path,
+                )
+            except TelegramError as exc:
+                return DurableAdmissionFailure("material_download", exc)
+
+        return materials
+
     def admit(
         self,
         request: DurableAdmissionRequest,
@@ -118,6 +157,7 @@ class DurableProviderAdmission:
     ) -> DurableAdmissionResult:
         message = request.message
         handoff = request.session_handoff
+        recipient = self._recipient(message)
         model_handoff = (
             handoff is not None and handoff.source_session_id != request.session.session_id
         )
@@ -174,26 +214,9 @@ class DurableProviderAdmission:
         )
 
         group_key = self._album_group_key(message)
-        materials: tuple[IncomingMaterialDraft, ...] = ()
-        if message.attachments or message.unavailable_materials:
-            if group_key is not None and not request.take_local_writer:
-                self.state.hold_queued_input_group(
-                    topic_id=request.topic.topic_id,
-                    agent_id=request.session.agent_id,
-                    session_id=request.session.session_id,
-                    session_generation=request.session.generation,
-                    input_group_key=group_key,
-                    hold_ms=ALBUM_DOWNLOAD_HOLD_MILLISECONDS,
-                    max_ms=ALBUM_MAX_MILLISECONDS,
-                )
-            try:
-                materials = receive_incoming_materials(
-                    message,
-                    telegram=self.telegram,
-                    state_path=self.state_path,
-                )
-            except TelegramError as exc:
-                return DurableAdmissionFailure("material_download", exc)
+        materials = self._materials(request, group_key)
+        if isinstance(materials, DurableAdmissionFailure):
+            return materials
 
         expected_transfer = request.writer_transfer_snapshot
         if request.take_local_writer and expected_transfer is None:
@@ -231,6 +254,7 @@ class DurableProviderAdmission:
                     prepare_task_notices=self.prepare_task_notices,
                     queue_capacity=self.queue_capacity,
                     telegram_ingress_identity=self.telegram_ingress_identity,
+                    rescue_recipient=recipient,
                     quiet_ms=(
                         ALBUM_QUIET_MILLISECONDS
                         if group_key is not None
@@ -265,6 +289,7 @@ class DurableProviderAdmission:
                     prepare_task_notices=self.prepare_task_notices,
                     queue_capacity=self.queue_capacity,
                     telegram_ingress_identity=self.telegram_ingress_identity,
+                    rescue_recipient=recipient,
                 )
         except RecipientChanged:
             return self._changed_recipient(request)

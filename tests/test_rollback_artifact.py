@@ -28,6 +28,23 @@ class RollbackSourceTests(unittest.TestCase):
         for file in source.INPUTS:
             self.write(file, (ROOT / file).read_text())
         # The generator ships on both sides of the next pair. The fixture is always an install base.
+        # Model a future sealed install base in this temporary Git fixture only.
+        # The published 0.11.71 recovery guide must stay on schema 64 (ADR 0140).
+        capsule = self.root / source.MANIFEST
+        if json.loads(capsule.read_text())["maintained_release"] == "0.11.71":
+            capsule.write_text(
+                source.once(capsule.read_text(), '"state_schema": 64,', '"state_schema": 65,')
+            )
+            guide = self.root / source.RECOVERY / "RUNBOOK.md"
+            text = guide.read_text()
+            for anchor in (
+                "state schema `{}`",
+                "schema `{0}/{0}`",
+                "schema-{} migration",
+                "schema {} with an older executable",
+            ):
+                text = source.once(text, anchor.format(64), anchor.format(65))
+            guide.write_text(text)
         for name in source.FLAGS:
             path = self.root / source.CAPABILITIES
             path.write_text(path.read_text().replace(f"{name} = False", f"{name} = True"))

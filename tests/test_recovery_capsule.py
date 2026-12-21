@@ -28,7 +28,7 @@ VERIFY = load("verify_capsule", ROOT / "scripts/verify-recovery-capsule.py")
 
 
 class RecoveryCapsuleTests(unittest.TestCase):
-    def test_repository_capsule_matches_current_target_schema(self) -> None:
+    def test_repository_capsule_matches_published_schema(self) -> None:
         source = ROOT / "recovery/agents-projects-hub"
         manifest = json.loads((source / "manifest.json").read_text())
         runbook = (source / "RUNBOOK.md").read_text()
@@ -36,9 +36,17 @@ class RecoveryCapsuleTests(unittest.TestCase):
             package_version = str(tomllib.load(stream)["project"]["version"])
         self.assertEqual(manifest["maintained_release"], package_version)
         self.assertIn(f"Hub `{package_version}`", runbook)
-        self.assertEqual(manifest["state_schema"], TARGET_SCHEMA_VERSION)
-        self.assertIn(f"state schema `{TARGET_SCHEMA_VERSION}`", runbook)
-        self.assertIn(f"schema `{TARGET_SCHEMA_VERSION}/{TARGET_SCHEMA_VERSION}`", runbook)
+        # ADR 0140: until the separately qualified release pair, the published
+        # capsule must still work with the actual 0.11.71 installation.
+        schema = TARGET_SCHEMA_VERSION
+        if package_version == "0.11.71":
+            self.assertEqual(TARGET_SCHEMA_VERSION, 65)
+            schema = 64
+            self.assertNotIn("65/65", runbook)
+            self.assertIn("schema 64 with an older executable", runbook)
+        self.assertEqual(manifest["state_schema"], schema)
+        self.assertIn(f"state schema `{schema}`", runbook)
+        self.assertIn(f"schema `{schema}/{schema}`", runbook)
 
     def make_capsule(
         self, base: pathlib.Path, *, published_at: str = "2026-09-06T00:00:00+00:00"

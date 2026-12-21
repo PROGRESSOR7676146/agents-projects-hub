@@ -12,6 +12,7 @@ from .telegram_delivery_hold_ingress import (
     try_handle_telegram_delivery_hold_command,
 )
 from .topic_panel_controller import try_handle_topic_panel_command
+from .topic_rescue import RESCUE_PREFIX, handle_press
 
 
 def handle_reserved_message(
@@ -31,6 +32,8 @@ def handle_reserved_message(
 def handle_reserved_callback(
     service: Any, callback: TopicCallback, update: dict[str, Any]
 ) -> bool | None:
+    if callback.data.startswith(RESCUE_PREFIX):
+        return handle_press(service, callback, update)
     if callback.data.startswith("hi:"):
         return handle_install_press(service, callback, update)
     return try_handle_telegram_delivery_hold_callback(service, callback)

@@ -59,6 +59,11 @@ Interpret the components independently:
   approval.
 
 
+## Unavailable forum topic
+
+See [private result recovery](UNAVAILABLE_TOPIC.md) for a closed or missing
+destination, the paused queue and the effect of reopening a topic.
+
 ## Unknown final or progress delivery
 
 In schema43, inspect `unknown_delivery` and `unknown_progress_delivery` separately

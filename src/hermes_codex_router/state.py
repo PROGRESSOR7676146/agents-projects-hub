@@ -936,6 +936,7 @@ class HubState(HubStateFacade):
         prepare_task_notices: bool = False,
         queue_capacity: QueueCapacityConfig | None = None,
         telegram_ingress_identity: str | None = None,
+        rescue_recipient: tuple[int, int] | None = None,
         session_handoff: HandoffAdmission | None = None,
     ) -> tuple[ProviderJobRecord, bool]:
         """Atomically accept one provider input and its receipt/notices."""
@@ -965,6 +966,7 @@ class HubState(HubStateFacade):
                 prepare_task_notices=prepare_task_notices,
                 queue_capacity=queue_capacity,
                 telegram_ingress_identity=telegram_ingress_identity,
+                rescue_recipient=rescue_recipient,
                 session_handoff=session_handoff,
             )
 
@@ -992,6 +994,7 @@ class HubState(HubStateFacade):
         prepare_task_notices: bool = False,
         queue_capacity: QueueCapacityConfig | None = None,
         telegram_ingress_identity: str | None = None,
+        rescue_recipient: tuple[int, int] | None = None,
     ) -> tuple[ProviderJobRecord, bool]:
         """Durably collect one compatible Telegram burst into one queued turn.
 
@@ -1021,6 +1024,7 @@ class HubState(HubStateFacade):
                 prepare_task_notices=prepare_task_notices,
                 queue_capacity=queue_capacity,
                 telegram_ingress_identity=ingress,
+                rescue_recipient=rescue_recipient,
             )
         user_text = _bounded(appended_user_text, name="batch input", maximum=20000)
         group_key = _optional_bounded(input_group_key, name="input group key", maximum=256)
@@ -1069,6 +1073,7 @@ class HubState(HubStateFacade):
                 effort,
                 session.codex_permission_profile,
                 ingress,
+                rescue_recipient,
                 group_key,
                 handoff_id,
                 timestamp,
@@ -1110,6 +1115,7 @@ class HubState(HubStateFacade):
             input_group_key=group_key,
             available_at=quiet_until,
             telegram_ingress_identity=ingress,
+            rescue_recipient=rescue_recipient,
             prepare_task_notices=prepare_task_notices,
             queue_capacity=queue_capacity,
         )
@@ -2630,31 +2636,13 @@ class HubState(HubStateFacade):
                      )"""
             ).fetchone()[0]
         )
-        pending_delivery = int(
-            self._connection.execute(
-                "SELECT COUNT(*) FROM telegram_outbox WHERE status IN ('pending', 'sending')"
-            ).fetchone()[0]
-        )
-        pending_progress_delivery = int(
-            self._connection.execute(
-                "SELECT COUNT(*) FROM provider_progress_deliveries "
-                "WHERE status IN ('pending', 'sending')"
-            ).fetchone()[0]
-        )
+        pending = self._delivery_state.pending_summary()
         queued_statuses = ("queued", "leased", "executing", "retry_wait")
         queued_work = sum(counts.get(status, 0) for status in queued_statuses)
         stalled_provider_work = self._provider_job_state.stalled_work_count(now=current)
         oldest_queue = self._connection.execute(
             """SELECT MIN(created_at) FROM provider_jobs
                WHERE status IN ('queued', 'leased', 'executing', 'retry_wait')"""
-        ).fetchone()[0]
-        oldest_delivery = self._connection.execute(
-            """SELECT MIN(created_at) FROM telegram_outbox
-               WHERE status IN ('pending', 'sending')"""
-        ).fetchone()[0]
-        oldest_progress_delivery = self._connection.execute(
-            "SELECT MIN(created_at) FROM provider_progress_deliveries "
-            "WHERE status IN ('pending', 'sending')"
         ).fetchone()[0]
         latest_delivery = self._connection.execute(
             """SELECT created_at, delivered_at FROM telegram_outbox
@@ -2689,12 +2677,13 @@ class HubState(HubStateFacade):
             "recovered_results": recovered_results,
             "queued_work": queued_work,
             "stalled_provider_work": stalled_provider_work,
-            "pending_delivery": pending_delivery,
-            "pending_progress_delivery": pending_progress_delivery,
+            "pending_delivery": pending["finals"],
+            "unavailable_topic_results": pending["parked"],
+            "pending_progress_delivery": pending["progress"],
             **self._delivery_state.uncertain_counts(),
             "oldest_queue_age_seconds": age_seconds(oldest_queue),
-            "oldest_delivery_age_seconds": age_seconds(oldest_delivery),
-            "oldest_progress_delivery_age_seconds": age_seconds(oldest_progress_delivery),
+            "oldest_delivery_age_seconds": age_seconds(pending["oldest_final"]),
+            "oldest_progress_delivery_age_seconds": age_seconds(pending["oldest_progress"]),
             "last_delivery_delay_seconds": delivery_delay,
         }
 

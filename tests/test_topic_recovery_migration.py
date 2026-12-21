@@ -18,6 +18,7 @@ class TopicRecoveryMigrationTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         fixture.park()
         fixture.release()
+        self.enterContext(patch.object(migrations, "LATEST_SCHEMA_VERSION", 64))
         self.path = fixture.config.state_path.with_name("historical.db")
         project_historical_database(fixture.config.state_path, self.path, 63)
         with closing(sqlite3.connect(self.path)) as db:

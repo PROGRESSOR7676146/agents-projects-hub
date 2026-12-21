@@ -79,8 +79,14 @@ def progress_control_reconciled(progress: str) -> str:
 
 
 def _parked(target: str, kind: str) -> str:
+    rejected_topic = (
+        f"OR ({target}.error_code='topic_unavailable' AND {target}.purpose='provider_result' "
+        f"AND {target}.chat_id<0 AND {target}.attempt_count>0)"
+        if kind == "final_outbox"
+        else ""
+    )
     return f"""(({target}.status='unknown' OR
-                  ({target}.status='failed' AND {target}.attempt_count=20))
+                  ({target}.status='failed' AND ({target}.attempt_count=20 {rejected_topic})))
         AND {target}.lease_owner IS NULL AND {target}.lease_token IS NULL
         AND {target}.lease_expires_at IS NULL AND {_historical_binding(target, kind)})"""
 
