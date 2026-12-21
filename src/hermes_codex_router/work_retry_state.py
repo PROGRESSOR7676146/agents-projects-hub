@@ -108,6 +108,14 @@ class WorkRetryState:
                 and all(activity[key] == live[key] for key in ACTIVITY_BINDING)
                 and activity["mode"] == "approval"
             ):
+                if self.db.execute(
+                    """SELECT 1 FROM task_activity_entries WHERE job_id=? AND kind='approval'
+                       AND category='user_input' AND state='pending'""",
+                    (row["job_id"],),
+                ).fetchone():
+                    return (
+                        "Codex ждёт вашего ответа на вопрос. Повтор не отправляет ответ." + common
+                    )
                 return (
                     "At retry time, the same request was waiting for human approval. Open its Codex/tlive permission request to allow or deny it, or use /stop here. Retry does not approve it."
                     + common

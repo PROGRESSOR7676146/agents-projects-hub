@@ -429,8 +429,8 @@ class ProviderJobsStateFacade:
         cursor = self._connection.execute(
             """UPDATE provider_jobs SET next_attempt_at = ?, updated_at = ?
                WHERE topic_id = ? AND status = 'queued'
-                 AND next_attempt_at IS NOT NULL AND next_attempt_at > ?""",
-            (timestamp, timestamp, topic_id, timestamp),
+                 AND next_attempt_at IS NOT NULL AND next_attempt_at != updated_at""",
+            (timestamp, timestamp, topic_id),
         )
         return cursor.rowcount
 

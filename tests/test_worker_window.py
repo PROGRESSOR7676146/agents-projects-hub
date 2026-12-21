@@ -271,6 +271,24 @@ class WorkerWindows(WindowFixture):
         self.assertEqual(before, self.reservation().read_bytes())
         self.assertEqual(journal, (window / "journal.jsonl").read_bytes())
 
+    def test_failed_contraction_allows_forward_install_from_verified_expansion(self):
+        observation = self.change(self.large)
+        self.ids.append(observation["identity"]["window"])
+        self.assertTrue(workers.confirm(self.input, self.consumer, observation, self.host))
+        expanded = d.load_installation(self.input)
+        source = gate.window_identity(expanded)
+        self.host.fail = "candidate"
+        with self.assertRaisesRegex(ValueError, "candidate"):
+            self.change(self.small)
+        marker = self.reservation().read_bytes()
+        self.assertEqual(attended.install_identity(expanded, self.input), source)
+        self.assertEqual(self.reservation().read_bytes(), marker)
+        status = d.window_status(expanded)
+        assert status is not None
+        self.assertEqual(status["state"], "ROLLED_BACK")
+        with self.assertRaises(d.Refused):
+            self.change(self.small)
+
     def test_return_reader_refuses_changed_evidence_and_possible_dispatch(self):
         window = self.returned()
         for file in (

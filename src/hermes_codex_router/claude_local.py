@@ -198,7 +198,13 @@ def keep_session_transcripts(home: Path) -> None:
     path = home / "settings.json"
     # Only a private regular file may be left as it is; a link is replaced by
     # the merge with a private copy, so Claude never reads a shared target.
-    if not path.is_symlink() and path.is_file():
+    if (
+        not path.is_symlink()
+        and path.is_file()
+        and (info := path.stat()).st_uid == os.getuid()
+        and info.st_nlink == 1
+        and stat.S_IMODE(info.st_mode) == 0o600
+    ):
         current = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(current, dict) and "cleanupPeriodDays" in current:
             return  # Nothing to change: leave the file untouched.

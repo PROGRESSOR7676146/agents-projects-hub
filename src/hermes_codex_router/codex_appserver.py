@@ -324,7 +324,12 @@ class CodexAppServerClient:
                 if not self._activity_request_tracker.request(event):
                     return
         approval = event.kind in {"approval_requested", "approval_resolved"}
-        if self._turn_start_pending and approval and self.on_preacceptance_approval is not None:
+        if (
+            self._turn_start_pending
+            and approval
+            and event.category != "user_input"
+            and self.on_preacceptance_approval is not None
+        ):
             self.on_preacceptance_approval(event)
         if not self._activity_ready:
             # The request tracker already bounds distinct approval pairs and

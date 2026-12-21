@@ -1,8 +1,8 @@
 """Append one Telegram part to a still-collecting queued batch (REQ-ROUTE-009).
 
 Every method runs inside a HubState-owned immediate transaction and never
-commits or opens one. A part joins only an unleased tail job whose quiet and
-absolute windows are both open; otherwise the caller keeps its own fallback.
+commits or opens one. Ordinary follow-ups can join an eligible queued tail
+while the preceding turn still runs. Albums and forwards retain their windows.
 """
 
 from __future__ import annotations
@@ -26,6 +26,63 @@ BATCH_PAYLOAD_LIMIT = 20000
 class BatchPartState:
     def __init__(self, state: HubState) -> None:
         self.state = state
+
+    def collecting_tail(
+        self,
+        topic_id: int,
+        session_id: str,
+        generation: int,
+        agent_id: str,
+        model: str,
+        effort: str,
+        profile: str | None,
+        ingress: str | None,
+        group_key: str | None,
+        handoff_id: str | None,
+        timestamp: str,
+        floor: str,
+    ) -> sqlite3.Row | None:
+        """The write transaction serializes append with both lease paths.
+
+        A null deadline means unbatched or already claimed. Explicit flushes
+        stamp the deadline and update with the same control timestamp.
+        The busy exception never extends a deadline or admits a held request.
+        """
+        return self.state._connection.execute(
+            """SELECT j.* FROM provider_jobs j
+               WHERE j.topic_id=? AND j.session_id=? AND j.session_generation=?
+                 AND j.agent_id=? AND j.model=? AND j.effort=?
+                 AND j.codex_permission_profile IS ?
+                 AND (SELECT ingress_identity FROM provider_job_telegram_ingress
+                      WHERE job_id=j.job_id) IS ?
+                 AND j.input_group_key IS ? AND j.handoff_id IS ?
+                 AND j.status='queued' AND j.attempt_count=0 AND j.next_attempt_at IS NOT NULL
+                 AND j.next_attempt_at != j.updated_at
+                 AND j.topic_sequence=(SELECT MAX(topic_sequence) FROM provider_jobs
+                                       WHERE topic_id=j.topic_id)
+                 AND NOT EXISTS (SELECT 1 FROM provider_job_holds h WHERE h.job_id=j.job_id
+                                 AND h.decision='pending')
+                 AND ((j.next_attempt_at>? AND j.created_at>=?) OR (
+                     j.input_group_key IS NULL AND j.handoff_id IS NULL AND EXISTS (
+                         SELECT 1 FROM provider_jobs p WHERE p.topic_id=j.topic_id
+                         AND p.session_id=j.session_id AND p.session_generation=j.session_generation
+                         AND p.status IN ('leased','executing') AND p.topic_sequence<j.topic_sequence
+                     )))""",
+            (
+                topic_id,
+                session_id,
+                generation,
+                agent_id,
+                model,
+                effort,
+                profile,
+                ingress,
+                group_key,
+                handoff_id,
+                timestamp,
+                floor,
+            ),
+        ).fetchone()
 
     @staticmethod
     def context_covered(candidate: sqlite3.Row, context_watermark: int | None) -> bool:
@@ -68,6 +125,8 @@ class BatchPartState:
             milliseconds=max_ms
         )
         next_attempt = min(current + timedelta(milliseconds=quiet_ms), hard_deadline)
+        if str(candidate["next_attempt_at"]) <= timestamp:
+            next_attempt = datetime.fromisoformat(str(candidate["next_attempt_at"]))
         connection.execute(
             """INSERT INTO observed_messages
                (chat_id, message_id, observer_agent_id, observed_at)

@@ -173,6 +173,7 @@ class TaskActivityState:
             "file_change",
             "network",
             "permissions",
+            "user_input",
         }:
             request = event.request_id
             if not (

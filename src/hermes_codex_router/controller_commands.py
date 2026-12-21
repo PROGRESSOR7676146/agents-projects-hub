@@ -133,6 +133,8 @@ class ControllerCommandOrchestrator:
                     f"\nInterrupted Codex turn(s): {failed_turns}; old work was not replayed."
                     " Reply exactly retry to its failure notice to continue with inspection."
                 )
+        for update in self.state.turn_status_lines(topic.topic_id):
+            detail += "\n" + update
         held_jobs = self.state.held_provider_job_count(topic.topic_id)
         delivery_controls = self.state.delivery.topic_delivery_controls(topic.topic_id)
         if delivery_controls["saved_results_awaiting_delivery"]:

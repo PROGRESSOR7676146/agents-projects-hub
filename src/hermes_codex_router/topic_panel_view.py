@@ -23,7 +23,7 @@ Headline = Literal[
     "queued",
     "idle",
 ]
-OwnerReason = Literal["uncertain", "delivery_unknown", "approval"]
+OwnerReason = Literal["uncertain", "delivery_unknown", "approval", "user_input"]
 ActivityKind = Literal["tool", "message", "approval"]
 LastResult = Literal["delivered", "saved"]
 
@@ -50,6 +50,17 @@ class PanelSnapshot:
     held: int = 0
     last_result: LastResult | None = None
     last_result_at: datetime | None = None
+    pending_inputs: int = 0
+    received_inputs: int = 0
+
+
+def followup_lines(snapshot: PanelSnapshot) -> list[str]:
+    lines = []
+    if snapshot.pending_inputs:
+        lines.append(f"Сообщений в очереди: {snapshot.pending_inputs} · агент пока не видит")
+    if snapshot.received_inputs:
+        lines.append(f"Передано в текущий ход: {snapshot.received_inputs}")
+    return lines
 
 
 MAX_IDENTITY_CHARACTERS = 80
@@ -138,6 +149,7 @@ def render_panel_body(snapshot: PanelSnapshot, *, timezone: ZoneInfo | None = No
         reason_text: dict[OwnerReason, str] = {
             "uncertain": "исход неизвестен, решение в уведомлении выше",
             "delivery_unknown": "доставка не подтверждена, тема ждёт решения",
+            "user_input": "агент ждёт вашего ответа в Codex",
             "approval": "агент ждёт разрешения"
             + (f" с {format_time(approval_at)}" if approval_at is not None else ""),
         }
@@ -203,6 +215,7 @@ def render_panel_body(snapshot: PanelSnapshot, *, timezone: ZoneInfo | None = No
         detail_line = " · ".join(details)
         lines.append(detail_line[:1].upper() + detail_line[1:])
 
+    lines.extend(followup_lines(snapshot))
     if silent:
         # A fixed phrase: the body changes once at the threshold, not every minute.
         lines.append(

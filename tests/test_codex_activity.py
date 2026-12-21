@@ -26,6 +26,31 @@ class CodexActivityTests(unittest.TestCase):
             message, expected_thread_id="thread-example", expected_turn_id="turn-example"
         )
 
+    def test_only_blocking_user_input_is_a_wait_and_resolution_is_exact(self) -> None:
+        message = self.message(
+            "item/tool/requestUserInput",
+            itemId="question-1",
+            isBlocking=True,
+            questions=[{"id": "q", "header": "private", "question": "sensitive"}],
+        )
+        message["id"] = 123
+        event = self.normalize(message)
+        assert event is not None
+        self.assertEqual(event.category, "user_input")
+        self.assertNotIn("sensitive", repr(event))
+        resolved = self.message("serverRequest/resolved", requestId=123)
+        self.assertIsNotNone(normalize_codex_approval_resolution(resolved, requested=event))
+        for invalid in (
+            {"isBlocking": False},
+            {"isBlocking": 1},
+            {"questions": []},
+            {"turnId": "another"},
+            {"questions": [{}]},
+        ):
+            self.assertIsNone(
+                self.normalize({**message, "params": {**message["params"], **invalid}})
+            )
+
     def test_known_tool_lifecycles_preserve_identity_and_fixed_category(self) -> None:
         tools: tuple[tuple[str, CodexActivityCategory], ...] = (
             ("commandExecution", "command"),

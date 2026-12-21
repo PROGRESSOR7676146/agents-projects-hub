@@ -995,7 +995,7 @@ class HubState(HubStateFacade):
     ) -> tuple[ProviderJobRecord, bool]:
         """Durably collect one compatible Telegram burst into one queued turn.
 
-        Only unleased jobs inside both windows accept individually idempotent
+        Only open, never-leased batches accept individually idempotent
         parts. Provider context/handoffs belong to the first part only.
         """
         from .session_adoption_state import CodexSessionOrigins
@@ -1060,35 +1060,20 @@ class HubState(HubStateFacade):
             self._sessions_state.require_codex_selection(session)
             if persistent_root_blocker(self._connection, topic_id=topic_id) is not None:
                 raise StateError("execution root has a persistent local writer or uncertainty")
-            candidate = self._connection.execute(
-                """SELECT * FROM provider_jobs
-                   WHERE topic_id = ? AND agent_id = ? AND session_id = ?
-                     AND session_generation = ? AND model = ? AND effort = ?
-                     AND input_group_key IS ?
-                     AND codex_permission_profile IS ?
-                     AND (SELECT ingress_identity FROM provider_job_telegram_ingress ingress
-                          WHERE ingress.job_id=provider_jobs.job_id) IS ?
-                     AND status = 'queued' AND next_attempt_at > ?
-                     AND created_at >= ?
-                     AND topic_sequence = (
-                         SELECT MAX(tail.topic_sequence) FROM provider_jobs tail
-                         WHERE tail.topic_id = provider_jobs.topic_id
-                     )
-                   ORDER BY topic_sequence DESC LIMIT 1""",
-                (
-                    topic_id,
-                    agent_id,
-                    session_id,
-                    session_generation,
-                    model,
-                    effort,
-                    group_key,
-                    session.codex_permission_profile,
-                    ingress,
-                    timestamp,
-                    absolute_floor,
-                ),
-            ).fetchone()
+            candidate = BatchPartState(self).collecting_tail(
+                topic_id,
+                session_id,
+                session_generation,
+                agent_id,
+                model,
+                effort,
+                session.codex_permission_profile,
+                ingress,
+                group_key,
+                handoff_id,
+                timestamp,
+                absolute_floor,
+            )
             # Passive context newer than the collecting turn's own belongs to a
             # turn's first part, so such input starts its own FIFO turn.
             if (
@@ -2466,6 +2451,22 @@ class HubState(HubStateFacade):
         except sqlite3.IntegrityError:
             return False
         return True
+
+    def turn_status_lines(self, topic_id: int) -> list[str]:
+        from .topic_panel_snapshot import read_panel_snapshot
+        from .topic_panel_view import followup_lines
+
+        with self._connection_transaction():
+            self._connection.execute("BEGIN")
+            snapshot = read_panel_snapshot(
+                self._connection, topic_id=topic_id, now=datetime.now(timezone.utc), agent_names={}
+            )
+        lines = followup_lines(snapshot)
+        if "user_input" in snapshot.owner_reasons:
+            lines.insert(0, "Codex ждёт вашего ответа на вопрос.")
+        if "approval" in snapshot.owner_reasons:
+            lines.insert(0, "Агент ждёт разрешения.")
+        return lines
 
     def status_snapshot(self) -> dict[str, object]:
         topics = self._connection.execute(

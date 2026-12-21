@@ -38,6 +38,12 @@ class ApprovalSurfaceStateTests(unittest.TestCase):
             selected_profile=lambda: None,
         )
 
+    def test_user_question_is_never_a_missing_permission_card(self):
+        self.fixture.event("approval_requested", request=8, category="user_input")
+        self.assertEqual(len(self.waits()[0]), 1)
+        self.fixture.event("approval_resolved", request=7)
+        self.assertEqual(self.waits(), ((), False))
+
     def test_exact_persisted_identity_and_notice_delivery_never_prove_card_sent(self):
         f = self.fixture
         f.db.execute("UPDATE task_lifecycle_notices SET status='delivered',telegram_message_id=42")
