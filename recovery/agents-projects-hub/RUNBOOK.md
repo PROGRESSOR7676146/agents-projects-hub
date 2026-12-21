@@ -1,6 +1,6 @@
 # Agents Projects Hub recovery capsule
 
-Maintained for Hub `0.11.69`, state schema `64`. This capsule is a bounded local
+Maintained for Hub `0.11.70`, state schema `64`. This capsule is a bounded local
 recovery guide, not authority to weaken policy, retry ambiguous work, expose
 private state, or perform a rollout.
 
@@ -119,6 +119,12 @@ and CPA history diverge after migration. Do not synchronize stores or promise
 automatic continuation across them. Consult the deployment's AGY profile recovery
 guide for canonical paths, validated snapshots and manual versioned updates.
 Antigravity `/return` still invokes a bounded model summary. It is not model-free.
+
+For a worker inventory interruption, preserve the polling hold and the
+reservation. Inspect both failure stages and any archive intent. Only a
+qualified worker recovery supervisor can finish a pre-handoff return.
+Confirm the original archive and open pollers before preparing a newer
+attended release. See the worker procedure in `docs/operations/HUB_DEPLOY.md`.
 
 Use the full repository runbooks when the checkout is available:
 

@@ -7,6 +7,7 @@ commands, Telegram input, credentials or plan files are accepted from the agent.
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 import time
 from collections.abc import Callable
@@ -75,24 +76,120 @@ def verify_pair(pin, source, candidate, wheel_digest, schema, publisher, ops):
     return back
 
 
-def _baseline(installation, path, run):
+def _terminal(window, expected):
+    journal = window / "journal.jsonl"
+    rows = deploy._journal_rows(journal)
+    need(
+        deploy._private_bytes(journal).endswith(b"\n")
+        and rows[-1]["phase"] == expected
+        and [r["phase"] for r in rows if r["phase"] in deploy.WINDOW_DONE] == [expected]
+        and not deploy._amendments(window),
+        "ambiguous worker return",
+    )
+    return rows
+
+
+def _returned_release(installation, path, latest):
+    """Read an adjacent, spent predecessor only for a forward attended release."""
+    ops = Path(installation["ops_dir"])
+    windows = sorted(ops.glob("window-*"))
+    need(len(windows) >= 2 and windows[-1].name == latest, "worker predecessor missing")
+    source, returned = windows[-2:]
+    rows = _terminal(returned, "ROLLED_BACK")
+    need(any(r["phase"] == "rollback_started" for r in rows), "missing worker rollback")
+    history = _terminal(source, "ACCEPTED")
+    meta = strict_object(deploy._private_bytes(returned / "metadata.json"))
+    old = strict_object(deploy._private_bytes(source / "metadata.json"))
+    directory = Path(old["plan_dir"])
+    plan = deploy.verify_saved_plan(directory, check_live=False)
+    attempted = deploy.verify_saved_plan(Path(meta["plan_dir"]), check_live=False)
+    digest = deploy.bind_plan(plan)["sha256"]
+    need(
+        "worker_window" not in plan
+        and plan["installation"] == installation
+        and digest == old["plan_sha256"] == attempted.get("worker_window")
+        and meta["plan_sha256"] == deploy.bind_plan(attempted)["sha256"]
+        and meta.get("worker_source")
+        == dict(
+            id=source.name,
+            installation=installation,
+            plan=digest,
+            descriptor=hashlib.sha256(deploy._private_bytes(path)).hexdigest(),
+        ),
+        "worker return does not bind the installed release",
+    )
+    manifest = source / deploy.MANIFEST
+    sha = hashlib.sha256(deploy._private_bytes(manifest)).hexdigest()
+    evidence = ops / "worker-handoffs"
+    seed = strict_object(deploy._private_bytes(evidence / (source.name + ".start")))
+    need(
+        [r["sha256"] for r in history if r["phase"] == "manifest_bound"] == [sha]
+        and seed.get("source")
+        == dict(
+            window=source.name,
+            git_sha=plan["new_runtime"]["git_sha"],
+            manifest_path=str(manifest),
+            manifest_sha256=sha,
+        )
+        and seed.get("from_plan") == digest
+        and seed.get("to_plan") == meta["plan_sha256"]
+        and all(deploy._HEX.fullmatch(seed.get(k, "")) for k in ("archive", "receipts")),
+        "worker reservation changed",
+    )
+    need(
+        not any(
+            os.path.lexists(evidence / (latest + suffix))
+            for suffix in (".intent", ".dispatch", ".confirmed")
+        ),
+        "worker handoff possible",
+    )
+    for record in (ops / deploy.ARCHIVE_GATE_DIR).glob("dispatch-*.json"):
+        sent = strict_object(deploy._private_bytes(record))["observation"]
+        need(sent["manifest_path"] != str(returned / deploy.MANIFEST), "worker dispatch recorded")
+    deploy._check_accepted_inventory(plan)
+    return source, directory, plan, manifest, latest
+
+
+def install_source(installation, path):
+    """Return the installed release and the actual latest fence. Never reaccept a window."""
     deploy._unfinished(installation, str(path))
+    need(deploy.load_installation(path) == installation, "installation changed")
+    status = deploy.window_status(installation)
+    need(status is not None, "missing installation window")
+    assert status is not None
+    if status["state"] == "ROLLED_BACK" and status["rollback_target"] == "worker_source":
+        result = _returned_release(installation, path, status["id"])
+    else:
+        window, directory, prior = deploy._accepted_window(installation)
+        need(status["id"] == window.name and "manifest" in status, "installed window changed")
+        result = window, directory, prior, Path(status["manifest"]), status["id"]
+    window, directory, prior, _, _ = result
+    need(
+        deploy._config_head(window, directory, prior)
+        == deploy._private_bytes(Path(installation["hub_config"]))
+        and deploy.last_window(installation) == {"id": status["id"], "state": status["state"]},
+        "installed configuration or window changed",
+    )
+    return result
+
+
+def install_identity(installation, path):
+    """The host checks this identity against the archive before a forward install."""
+    window, _, plan, manifest, _ = install_source(installation, path)
+    return dict(
+        window=window.name,
+        git_sha=plan["new_runtime"]["git_sha"],
+        manifest_path=str(manifest),
+        manifest_sha256=hashlib.sha256(deploy._private_bytes(manifest)).hexdigest(),
+    )
+
+
+def _baseline(installation, path, run):
+    _, _, prior, manifest_path, latest = install_source(installation, path)
     old = deploy.discover_installation(
         installation, run, lambda unit, root: deploy.inspect_unit(unit, root, run)
     )
-    window, prior_dir, prior = deploy._accepted_window(installation)
-    need(
-        deploy._config_head(window, prior_dir, prior)
-        == Path(installation["hub_config"]).read_bytes()
-        and prior["new_runtime"]["git_sha"] == old["git_sha"],
-        "unverified installed baseline",
-    )
-    status = deploy.window_status(installation)
-    need(
-        status and status["state"] == "ACCEPTED" and status["id"] == window.name,
-        "installed window changed",
-    )
-    assert status is not None
+    need(prior["new_runtime"]["git_sha"] == old["git_sha"], "unverified installed baseline")
     # The manifest reader opens database files as immutable. Check the moving
     # live database in a separate WAL-aware, read-only snapshot instead.
     with closing(
@@ -110,7 +207,7 @@ def _baseline(installation, path, run):
             deploy._runtime_cli(old),
             "release-manifest",
             "verify",
-            status["manifest"],
+            str(manifest_path),
         ],
     )
     wheel = Path(prior["new_wheel"])
@@ -124,7 +221,7 @@ def _baseline(installation, path, run):
         and deploy._asset_catalog_digest(wheel.parent) == prior["asset_catalogs"]["new"],
         "installed rollback artifact unverified",
     )
-    return old, wheel, schema, status["id"]
+    return old, wheel, schema, latest
 
 
 def stage_latest(installation, path, host, publisher, tag, revision, run):

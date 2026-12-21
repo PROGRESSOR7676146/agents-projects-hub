@@ -4,7 +4,7 @@ requires-python = ">=3.11"
 
 [[package]]
 name = "agents-projects-hub"
-version = "0.11.69"
+version = "0.11.70"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
