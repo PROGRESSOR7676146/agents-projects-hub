@@ -671,8 +671,9 @@ Set `topic_worktree_projects` to a list of registered project IDs in the
 private controller configuration. The default is empty. For a shared budget
 of eight, use `max_parallel_roots` of 8 in **every** worker configuration.
 With five Codex and five Claude workers no provider can take more than five
-slots. The smallest fresh declaration wins. Use the attended configuration
-procedure for topology changes, including separate Claude copies.
+slots. The smallest fresh declaration wins. For a list-only change use the
+[attended opt-in procedure](HUB_DEPLOY.md#attended-topic-worktree-opt-in).
+Use the attended worker procedure for topology changes, including separate Claude copies.
 
 A first task from an owner creates `.hub/topic-worktrees/hub-topic-N` on
 `hub/topic-N`, where N is the internal topic key. General keeps the base.

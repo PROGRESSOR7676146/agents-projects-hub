@@ -68,6 +68,75 @@ class ReconfigureTests(WindowFixture):
     def amendment(self, window: str, index: int = 1) -> Path:
         return self.ops / window / f"amendment-{index:03d}"
 
+    def test_topic_opt_in_needs_a_qualified_attended_host(self):
+        self.accept()
+        candidate = self.write_candidate(topic_worktree_projects=["alpha", "beta"])
+        stops = self.stops()
+        with self.assertRaisesRegex(hub_deploy.Refused, "not reconfigurable"):
+            self.reconfigure(candidate)
+        self.assertEqual(stops, self.stops())
+
+    def topic_change(self, candidate, check, **kwargs):
+        return hub_deploy.reconfigure(
+            self.install,
+            self.manager,
+            self.window_runner,
+            self.sleeps.append,
+            candidate=candidate,
+            load=lambda: 0,
+            topic_check=check,
+            **kwargs,
+        )
+
+    def test_attended_topics_are_an_isolated_reversible_change(self):
+        window = self.accept()
+        seen = []
+
+        def check(plan, before, after, stage):
+            self.assertEqual(plan["installation"], self.install)
+            seen.append((stage, before, after))
+            return True
+
+        candidate = self.write_candidate(topic_worktree_projects=["alpha", "beta"])
+        result = self.topic_change(candidate, check)
+        self.assertEqual(result["changed_keys"], ["topic_worktree_projects"])
+        self.assertEqual(result["outcome"], "ACCEPTED")
+        self.assertEqual(result["manifest"], self.require_status()["manifest"])
+        self.assertEqual(seen, [(s, (), ("alpha", "beta")) for s in ("admission", "drained")])
+        self.assertEqual(self.hub.read_bytes(), candidate.read_bytes())
+        self.assertEqual(
+            self.amendment(window).joinpath("config-before").read_bytes(), self.original
+        )
+        result = self.topic_change(self.write_candidate(topic_worktree_projects=[]), check)
+        self.assertEqual(result["outcome"], "ACCEPTED")
+        self.assertEqual(seen[-1], ("drained", ("alpha", "beta"), ()))
+
+    def test_attended_topics_fail_closed(self):
+        self.accept()
+        stops = self.stops()
+        for values in (None, "alpha", [], ["alpha", "alpha"], [False], ["../x"], [""]):
+            with self.subTest(values=values), self.assertRaises(hub_deploy.Refused):
+                self.topic_change(
+                    self.write_candidate(topic_worktree_projects=values), lambda *_: True
+                )
+        for other in ({"message_batch_quiet_ms": 800}, {"registry_path": "/other"}):
+            with self.assertRaises(hub_deploy.Refused):
+                self.topic_change(
+                    self.write_candidate(topic_worktree_projects=["alpha"], **other),
+                    lambda *_: True,
+                )
+        candidate = self.write_candidate(topic_worktree_projects=["alpha"])
+        for failed in (False, None, 1):
+            with self.assertRaises(hub_deploy.Refused):
+                self.topic_change(candidate, lambda *_: failed)
+        self.assertEqual(stops, self.stops())
+        result = self.topic_change(candidate, lambda *args: args[-1] == "admission")
+        self.assertEqual(result["outcome"], "REVERTED")
+        self.assertEqual(self.hub.read_bytes(), self.original)
+        self.hub.write_bytes(candidate.read_bytes())
+        with self.assertRaises(hub_deploy.Refused):
+            self.topic_change(None, lambda *_: True)
+
     def test_change_restarts_services_and_binds_a_new_manifest(self):
         window = self.accept()
         candidate = self.write_candidate(topic_panel={"enabled": True})
