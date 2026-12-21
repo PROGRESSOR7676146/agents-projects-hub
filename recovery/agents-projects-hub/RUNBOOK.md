@@ -1,6 +1,6 @@
 # Agents Projects Hub recovery capsule
 
-Maintained for Hub `0.11.71`, state schema `64`. This capsule is a bounded local
+Maintained for Hub `0.11.73`, state schema `65`. This capsule is a bounded local
 recovery guide, not authority to weaken policy, retry ambiguous work, expose
 private state, or perform a rollout.
 
@@ -38,7 +38,7 @@ ACTIVE_BIN doctor HUB_CONFIG
 ```
 
 Acceptance requires `release-info.ok=true`, `clean_tree=true`, an exact Git
-SHA, schema `64/64`, and `deployment_revision.status=converged`. A live process
+SHA, schema `65/65`, and `deployment_revision.status=converged`. A live process
 or package version alone is not deployment identity.
 
 ## Classify before repair
@@ -54,10 +54,14 @@ or package version alone is not deployment identity.
 - Mixed/unknown revision: stop promotion and use immutable manifest/rollback
   gates; do not reinstall from a dirty checkout.
 - Schema/integrity failure: stop database users and preserve evidence before a
-  reviewed restore. After a separately authorized schema-64 migration,
+  reviewed restore. After a separately authorized schema-65 migration,
   ordinary runtime rollback retains that additive state schema; do not open
-  schema 64 with an older executable. A rollback must keep the recovery fence
+  schema 65 with an older executable. A rollback must keep the recovery fence
   when late receipts arrive. Preserve all original spool files and recovery evidence.
+- Keep unavailable-topic results, private notice claims and waiting work intact.
+  The schema-65 rollback preserves the queue barrier and completed local decisions.
+  It suspends private copies and automatic reopen handling. After returning to
+  the install build, verify the original topic before resuming a rejected send.
 - An explicit artifact-loss record is degraded owner evidence, not a delivery
   receipt or an update-ready backup. Preserve it, but do not use it to satisfy
   a recovery-required activation gate; a reappeared artifact is required again.

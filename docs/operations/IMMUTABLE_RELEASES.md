@@ -158,6 +158,24 @@ The report states `temporary_state_only: true`, `service_actions: false`, and
 gate is synthetic fault/release evidence, not permission or evidence for a live
 rollout.
 
+## Schema 65 rollback qualification
+
+Use 0.11.73 with the separately reviewed 0.11.72 rollback based on
+0.11.71. A generated rollback cannot preserve the new queue obligations.
+Keep both on topic routing. Require attended migration, a verified archive
+reader and a populated-copy rehearsal before activation.
+
+Check a saved result, a queued successor, a document, an unclaimed offer,
+a claimed notice with and without a receipt, and a settled local decision
+across both wheels and repeated restarts. Preserve attempts, spool, receipts,
+private recipients and claims. The rollback blocks new inputs from joining
+batches with private recipients. It permits the same explicit local
+settlement with the unfinished-tail guard. It cannot send private offers or
+copies, resume from an open event, declare new artifact loss or delete files.
+New requests on rollback have no private recipient. On return, an unclaimed
+offer may still be sent until expiry. A claimed offer is never reissued.
+Check for a missed reopen before resuming the original delivery.
+
 ## Schema 64 rollback qualification
 
 The recovery journal refers to saved delivery parts. Use a separately
