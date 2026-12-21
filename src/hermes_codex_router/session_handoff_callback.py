@@ -25,7 +25,7 @@ from .controller_admission import (
 )
 from .custom_choice_wait import close_wait, open_wait, pending_card, remind_once
 from .diagnostic_log import survived
-from .handoff_recipient import picker_markup, recipient_choices
+from .handoff_recipient import model_step, picker_markup, recipient_choices
 from .paired_handoff import BRIDGE_NOTICE
 from .paired_handoff_controller import pair_variant
 from .reply_choices import CUSTOM_CHOICE_LABEL
@@ -90,7 +90,9 @@ def handle_session_handoff(
     if callback.data.startswith("ho:p:"):
         _answer(service, callback.callback_id, BRIDGE_NOTICE)
         return True
-    picker = callback.data.startswith(("ho:topic-agents:", "ho:topic-back:", "ho:to:"))
+    picker = callback.data.startswith(
+        ("ho:topic-agents:", "ho:topic-back:", "ho:models:", "ho:default:", "ho:use:")
+    )
     parsed = parse_handoff_callback(
         "ho:0:" + callback.data.split(":")[2] if picker else callback.data
     )
@@ -132,28 +134,26 @@ def handle_session_handoff(
             return True
         if callback.data.startswith(("ho:topic-agents:", "ho:topic-back:")):
             back = callback.data.startswith("ho:topic-back:")
+            markup = picker_markup(card, choices, back=back)
+            toast = "" if back else "Выберите нового исполнителя темы. Ему перейдёт только резюме."
+        else:
+            markup, destination = model_step(callback.data, choices)
+            toast = "Выберите модель. Доступность по каталогу, запуск не проверялся."
+        if markup is not None:
             try:
                 service.telegram.call(
                     "editMessageReplyMarkup",
                     chat_id=callback.chat_id,
                     message_id=callback.message_id,
-                    reply_markup=json.dumps(
-                        picker_markup(card, choices, back=back), ensure_ascii=False
-                    ),
+                    reply_markup=json.dumps(markup, ensure_ascii=False),
                 )
-                _answer(
-                    service,
-                    callback.callback_id,
-                    "" if back else "Выберите нового исполнителя темы. Ему перейдёт только резюме.",
-                )
+                _answer(service, callback.callback_id, toast)
             except TelegramError as error:
                 survived("session_handoff.markup", error)
             return True
-        chosen = choices.get(callback.data)
-        if chosen is None:
+        if destination is None:
             _answer(service, callback.callback_id, STALE)
             return True
-        destination = (chosen.agent_id, chosen.default_model, chosen.default_effort)
     label = labels[index - 1] if index else None
     if label == CUSTOM_CHOICE_LABEL:
         if target.session_id != job.session_id:

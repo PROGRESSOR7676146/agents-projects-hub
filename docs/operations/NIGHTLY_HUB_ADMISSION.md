@@ -230,6 +230,17 @@ Version 0.11.62 keeps the 0.11.61 epochs and adds only the deployer rule
 of ADR 0137. Use it, not 0.11.61, for the attended 63 to 64 upgrade with the
 0.11.60 rollback.
 
+The worker reservation, return evidence and archive arguments require
+storage epoch 6 and configuration semantics 5. Worker changes themselves
+stay attended. A forward install after a verified return also stays attended.
+Feature defaults 8 includes retained Claude transcripts. A session without
+a period saves 36500 days on first launch. A rollback does not remove that
+setting. An explicit period survives private file replacement. Invalid or
+unwritable settings that need a change refuse launch before the turn starts.
+Check private archive coverage and space before the attended bootstrap.
+Use an installation with a declared baseline and a worker-aware kit before
+resuming unattended updates. Never republish a stale declaration.
+
 A new epoch requires qualification of a new kit. Repeating capsule activation after
 a lost observation verifies the same generation before recording the outcome. Keep the
 recovery checkout and archived rollback wheels for retained plans.

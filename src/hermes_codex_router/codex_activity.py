@@ -27,6 +27,7 @@ CodexActivityCategory = Literal[
     "retry",
     "network",
     "permissions",
+    "user_input",
 ]
 CodexVisiblePhase = Literal["commentary", "final_answer", "unknown"]
 
@@ -116,6 +117,30 @@ def normalize_codex_activity(
     if not isinstance(method, str) or not isinstance(params, dict):
         return None
     if params.get("threadId") != thread_id or params.get("turnId") != turn_id:
+        return None
+    if method == "item/tool/requestUserInput":
+        # Only a blocking question is a wait. Discard all question content.
+        request = _request_identity(message.get("id"))
+        item = _identity(params.get("itemId"))
+        questions = params.get("questions")
+        if (
+            params.get("isBlocking") is True
+            and request is not None
+            and item is not None
+            and isinstance(questions, list)
+            and 1 <= len(questions) <= 3
+            and all(
+                isinstance(q, dict)
+                and all(
+                    isinstance(q.get(key), str) and q[key].strip()
+                    for key in ("id", "header", "question")
+                )
+                for q in questions
+            )
+        ):
+            return CodexActivityEvent(
+                "approval_requested", "user_input", thread_id, turn_id, item, request
+            )
         return None
     if method in _APPROVALS:
         request_id = _request_identity(message.get("id"))

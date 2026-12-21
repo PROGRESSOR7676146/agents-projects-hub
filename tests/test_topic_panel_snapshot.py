@@ -80,6 +80,26 @@ class TopicPanelSnapshotTests(unittest.TestCase):
         self.assertEqual((snapshot.headline, snapshot.agent), ("preparing", "Claude"))
         self.assertIsNone(snapshot.started_at)
 
+    def test_pending_and_receipted_followups_have_different_labels(self) -> None:
+        from hermes_codex_router.topic_panel_view import render_panel_body
+
+        parent, _ = self.execute()
+        child = self.enqueue()
+        self.assertIn("агент пока не видит", render_panel_body(self.read()))
+        with self.db:
+            self.db.execute(
+                "UPDATE provider_jobs SET status='completed' WHERE job_id=?", (child.job_id,)
+            )
+        self.assertNotIn("Передано в текущий ход", render_panel_body(self.read()))
+        with self.db:
+            self.db.execute(
+                "INSERT INTO provider_job_absorptions VALUES(?,?,?,?)",
+                (child.job_id, parent, "example-turn", self.now.isoformat()),
+            )
+        self.assertIn("Передано в текущий ход: 1", render_panel_body(self.read()))
+        self.finish_job(parent, "completed")
+        self.assertNotIn("Передано в текущий ход", render_panel_body(self.read()))
+
     def test_executing_claude_reports_only_visible_agent_messages(self) -> None:
         job_id, token = self.execute()
         ExecutionJournal(self.state).prepare_claude_session(job_id, token, self.root)
@@ -267,6 +287,20 @@ class TopicPanelSnapshotTests(unittest.TestCase):
                 self.assertEqual(snapshot.owner_reasons, reasons)
                 self.assertEqual(snapshot.activity_kind, kind)
                 self.assertEqual(snapshot.activity_at, seen)
+
+        with self.db:
+            self.db.execute(
+                "UPDATE task_activity SET mode='approval' WHERE job_id=?", (job.job_id,)
+            )
+            self.db.execute(
+                "INSERT INTO task_activity_entries VALUES(?, 'approval', ?, 'user_input', NULL, 'pending')",
+                (job.job_id, "a" * 64),
+            )
+        from hermes_codex_router.topic_panel_view import render_panel_body
+
+        panel = render_panel_body(self.read())
+        self.assertIn("ждёт вашего ответа", panel)
+        self.assertNotIn("разрешения", panel)
 
         with self.db:
             self.db.execute(

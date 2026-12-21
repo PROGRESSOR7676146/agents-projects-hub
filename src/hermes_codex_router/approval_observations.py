@@ -59,6 +59,8 @@ _APPROVAL_CATEGORIES_RU = {
 
 
 def approval_notice_html(category: str) -> str:
+    if category == "user_input":
+        return "💬 Codex ждёт вашего ответа на вопрос в текущем сеансе Codex."
     APPROVAL_CATEGORIES[category]  # unknown categories stay a programming error
     return (
         f"🔐 Codex просит разрешение: {_APPROVAL_CATEGORIES_RU[category]}. "

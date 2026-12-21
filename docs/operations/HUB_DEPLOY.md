@@ -316,7 +316,9 @@ A return journal alone cannot prove the installation reopened.
 
 The reader requires adjacent unamended windows, the original accepted release,
 a bound worker rollback, both saved plans, the original reservation and no
-possible archive handoff. A failed automatic return records the candidate and
+possible archive handoff. This includes a failed contraction back to a smaller
+inventory. The larger plan references the smaller one in either direction.
+The reservation must match the actual source and attempted target in order. A failed automatic return records the candidate and
 return stages and exception types in `RECOVERY_REQUIRED`. Inspect those stages,
 the last effect intents and actual service identities before qualifying a
 separate recovery. Leave reservations, journals and holds intact. No other
