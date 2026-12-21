@@ -105,7 +105,8 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
     guards.
   - Project/destination bindings MUST remain fixed; scope movement requires separate exact
     full-control consent for every retained queue-only hold.
-  - Full-control consent MUST separately preview one parked unknown or policy-exhausted target
+  - Full-control consent MUST separately preview one parked unknown, policy-exhausted or
+    explicitly rejected unavailable-topic target
     without a sender lease, retain exact historical identity/evidence and require explicit
     acceptance of unconfirmed delivery.
   - Its preview MUST be read-only and content/path-free; apply MUST recheck and append only
@@ -185,3 +186,7 @@ Under REQ-QUEUE-005 (schema 65, ADR 0140, offline) the following rules apply.
 - An authorized owner reopening that exact topic through Telegram MAY resume
   the rejected original from its first unconfirmed part. The event MUST be
   idempotent and cannot authorize replay of an ambiguous send.
+- Permanent loss MAY be settled only through exact local delivery control
+  after separate resolution of unfinished successors. A changed tail MUST
+  invalidate a pending preview. Consent MUST preserve the actual attempt
+  count and original failed delivery and prevent any reopen or private copy.

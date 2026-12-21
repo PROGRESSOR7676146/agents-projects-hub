@@ -12,7 +12,7 @@ at that time. It cannot establish deletion or authorize erasure.
 
 [REQ-QUEUE-005](../product/DELIVERY_AND_RECEIPTS.md#unavailable-forum-topic)
 owns the behavior. The Controller records the author and configured Hub bot
-with fresh group admission. A batch cannot span recipients. No migration,
+with fresh group admission. Ordinary batched requests cannot span recipients. Passive forwarded context never assigns a recipient. No migration,
 duplicate input, quote, title or acceptance actor may assign an old job to
 an owner. The existing HubState transaction owns the new rows. The external
 sender parks the original under its live send lease and records a private
@@ -27,6 +27,12 @@ before the copy send. The original receipt ledger and spool stay intact.
 The title is escaped display data and can change without changing identity.
 Opening a different topic with the same name has no effect.
 
+A missing topic may never reopen. The positively rejected outbox is failed
+with its true attempt count. The job retains its result-ready barrier until
+an observed owner reopen or a local delivery-control decision. An unfinished
+tail prevents that decision. Resolving those jobs separately and previewing
+again avoids triggering or discarding them merely to unblock a provider drain.
+
 ## Rollout and recovery
 
 Schema 65 adds recipient and offer tables. The ordinary migration backup,
@@ -35,3 +41,8 @@ are required before installation. A rollback reader must honor parked sends,
 preserve private notice fences and never infer a recipient. A schema-64
 reader cannot open upgraded state. No runtime cutover is part of this change.
 See [queue recovery](../operations/QUEUE_RECOVERY.md#unavailable-forum-topic).
+
+The public recovery capsule continues to describe the released 0.11.71 on
+schema 64. Update the capsule only in the separately qualified release pair.
+The private test fixture models an already sealed future base for rollback
+generator tests. It cannot change release artifacts.

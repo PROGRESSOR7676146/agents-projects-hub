@@ -436,7 +436,7 @@ class DeliveryStateFacade:
             not self._connection.in_transaction
             and self._connection.execute(
                 "SELECT 1 FROM telegram_outbox WHERE sender_agent_id = ? AND status = 'pending' "
-                "AND error_code IS NOT 'topic_unavailable' AND available_at <= ? AND attempt_count < 20 LIMIT 1",
+                "AND available_at <= ? AND attempt_count < 20 LIMIT 1",
                 (sender, timestamp),
             ).fetchone()
             is None
@@ -447,7 +447,6 @@ class DeliveryStateFacade:
                 f"""SELECT outbox.* FROM telegram_outbox outbox
                    JOIN provider_jobs job ON job.job_id = outbox.job_id
                    WHERE outbox.sender_agent_id = ? AND outbox.status = 'pending'
-                     AND outbox.error_code IS NOT 'topic_unavailable'
                      AND outbox.available_at <= ? AND outbox.attempt_count < 20
                      AND NOT EXISTS (
                        SELECT 1 FROM telegram_outbox earlier_outbox
@@ -455,7 +454,8 @@ class DeliveryStateFacade:
                          ON earlier_job.job_id = earlier_outbox.job_id
                        WHERE earlier_job.topic_id = job.topic_id
                          AND earlier_job.topic_sequence < job.topic_sequence
-                         AND earlier_outbox.status NOT IN ('delivered', 'failed')
+                         AND (earlier_outbox.status NOT IN ('delivered', 'failed')
+                              OR (earlier_outbox.status='failed' AND earlier_outbox.error_code='topic_unavailable'))
                          AND NOT ({outbox_delivery_hold_released("earlier_outbox")}
                                   OR {final_control_reconciled("earlier_outbox")}
                                   OR {nonblocking_execution_notice("earlier_outbox")})
@@ -733,10 +733,13 @@ class DeliveryStateFacade:
         """Count parked results as outstanding, without raising a slow-sender alarm."""
         return self._connection.execute(
             """SELECT * FROM (
-                 SELECT COUNT(*) AS finals,
-                        COUNT(*) FILTER (WHERE error_code='topic_unavailable') AS parked,
-                        MIN(created_at) FILTER (WHERE error_code IS NOT 'topic_unavailable') AS oldest_final
+                 SELECT COUNT(*) AS finals, MIN(created_at) AS oldest_final
                  FROM telegram_outbox WHERE status IN ('pending','sending')
+               ) CROSS JOIN (
+                 SELECT COUNT(*) AS parked FROM telegram_outbox o
+                 WHERE status='failed' AND error_code='topic_unavailable'
+                   AND NOT EXISTS (SELECT 1 FROM telegram_delivery_control_dispositions dc
+                                   WHERE dc.outbox_id=o.outbox_id)
                ) CROSS JOIN (
                  SELECT COUNT(*) AS progress, MIN(created_at) AS oldest_progress
                  FROM provider_progress_deliveries WHERE status IN ('pending','sending')

@@ -39,9 +39,11 @@ class TopicRescue:
 
     def _read(self, outbox: str, token: str) -> Rescue | None:
         row = self.db.execute(
-            """SELECT * FROM telegram_outbox WHERE outbox_id=? AND status='pending'
+            """SELECT * FROM telegram_outbox WHERE outbox_id=? AND status='failed'
                AND error_code='topic_unavailable' AND purpose='provider_result' AND chat_id<0
-               AND lease_token IS NULL AND send_started_at IS NULL""",
+               AND lease_token IS NULL AND send_started_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM telegram_delivery_control_dispositions dc
+                               WHERE dc.outbox_id=telegram_outbox.outbox_id)""",
             (outbox,),
         ).fetchone()
         if row is None:
@@ -77,7 +79,7 @@ class TopicRescue:
         now = now.astimezone(timezone.utc)
         with self.transaction():
             row = self.db.execute(
-                """UPDATE telegram_outbox SET status='pending', error_code='topic_unavailable',
+                """UPDATE telegram_outbox SET status='failed', error_code='topic_unavailable',
                    lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,send_started_at=NULL,updated_at=?
                    WHERE outbox_id=? AND status='sending' AND lease_token=? AND lease_expires_at>?
                    AND purpose='provider_result' AND chat_id<0 AND send_started_at IS NOT NULL
@@ -161,9 +163,12 @@ class TopicRescue:
                 return False
             return (
                 self.db.execute(
-                    """UPDATE telegram_outbox SET error_code=NULL,available_at=?,attempt_count=MIN(attempt_count,19)
-                   WHERE chat_id=? AND thread_id=? AND status='pending' AND purpose='provider_result'
-                   AND error_code='topic_unavailable' AND send_started_at IS NULL""",
+                    """UPDATE telegram_outbox SET status='pending',error_code=NULL,available_at=?,
+                       attempt_count=MIN(attempt_count,19)
+                   WHERE chat_id=? AND thread_id=? AND status='failed' AND purpose='provider_result'
+                   AND error_code='topic_unavailable' AND send_started_at IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM telegram_delivery_control_dispositions dc
+                                   WHERE dc.outbox_id=telegram_outbox.outbox_id)""",
                     (now.astimezone(timezone.utc).isoformat(), chat, thread),
                 ).rowcount
                 > 0

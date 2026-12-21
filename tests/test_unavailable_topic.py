@@ -122,7 +122,7 @@ class UnavailableTopicTests(unittest.TestCase):
         self.svc.telegram.send_html.assert_called_once()
         self.assertIn("Saved &lt;answer&gt;", self.svc.telegram.send_html.call_args.args[2])
         self.assertEqual(self.state.get_provider_job(self.job.job_id).status, "result_ready")
-        self.assertEqual(self.state.get_telegram_outbox_for_job(self.job.job_id).status, "pending")
+        self.assertEqual(self.state.get_telegram_outbox_for_job(self.job.job_id).status, "failed")
         self.assertEqual(self.bot.send_html.call_count, 1)
 
     def test_forged_or_stale_press_fails_closed(self):
@@ -362,3 +362,71 @@ class UnavailableTopicTests(unittest.TestCase):
         self.assertEqual(
             [tuple(r) for r in rows], [(10, OWNER_ID, 1), (11, OWNER_ID, 2), (13, OWNER_ID + 1, 1)]
         )
+
+    def test_permanent_loss_requires_separate_tail_resolution_and_exact_local_consent(self):
+        from contextlib import closing
+
+        from hermes_codex_router.state import HubState, StateError
+
+        self.commit()
+        self.card()
+        outbox = self.state.get_telegram_outbox_for_job(self.job.job_id)
+
+        def preview():
+            with closing(HubState.open_read_only(self.svc.config.state_path)) as reader:
+                return reader.preview_delivery_control("final_outbox", outbox.outbox_id)
+
+        def apply(snapshot):
+            return self.state.reconcile_delivery_control(
+                "final_outbox",
+                outbox.outbox_id,
+                expected_snapshot=snapshot,
+                accept_unconfirmed_delivery=True,
+            )
+
+        self.assertEqual(
+            self.state.effective_nonterminal_provider_job_counts(("codex",)), {"codex": 2}
+        )
+        blocked = preview()
+        self.assertFalse(blocked.apply_available)
+        with self.assertRaises(StateError):
+            apply(blocked.snapshot)
+        tail = self.state.provider_jobs_for_topic(self.job.topic_id)[-1]
+        self.assertEqual(tail.status, "queued")
+        self.state.cancel_provider_job(tail.job_id)
+        with self.assertRaises(StateError):
+            apply(blocked.snapshot)
+        ready = preview()
+        self.assertTrue(ready.apply_available)
+        self.assertEqual(ready.delivery_status, "failed")
+        disposition = apply(ready.snapshot)
+        self.assertEqual(apply(ready.snapshot), disposition)
+        self.assertEqual(preview().control_effect, "delivery_wait_reconciled")
+        self.assertEqual(self.state.effective_nonterminal_provider_job_counts(("codex",)), {})
+        self.assertEqual(self.state.reliability_snapshot()["unavailable_topic_results"], 0)
+        self.assertFalse(self.reopen())
+        self.assertFalse(self.sender._deliver_one("codex", now=self.now))
+        kept = self.state.get_telegram_outbox_for_job(self.job.job_id)
+        self.assertEqual(kept.attempt_count, 1)
+        self.assertEqual(kept.status, "failed")
+        self.assertIsNone(kept.telegram_message_id)
+        self.assertEqual(self.state.get_provider_job(tail.job_id).status, "cancelled")
+        self.assertEqual(self.state.get_provider_job(self.job.job_id).status, "result_ready")
+
+    def test_reopen_invalidates_local_preview(self):
+        from hermes_codex_router.state import StateError
+
+        self.commit()
+        self.state.cancel_provider_job(
+            self.state.provider_jobs_for_topic(self.job.topic_id)[-1].job_id
+        )
+        target = self.state.get_telegram_outbox_for_job(self.job.job_id).outbox_id
+        pending = self.state.preview_delivery_control("final_outbox", target)
+        self.assertTrue(self.reopen())
+        with self.assertRaises(StateError):
+            self.state.reconcile_delivery_control(
+                "final_outbox",
+                target,
+                expected_snapshot=pending.snapshot,
+                accept_unconfirmed_delivery=True,
+            )
