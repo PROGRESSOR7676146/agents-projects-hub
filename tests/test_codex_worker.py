@@ -8,7 +8,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from unittest.mock import patch
 
 from hermes_codex_router import codex_recovery as codex_recovery_module
@@ -739,7 +739,9 @@ class CodexQueueWorkerTests(unittest.TestCase):
     def test_stop_ack_does_not_hide_unrelated_transport_failure(self):
         self._check_stop_health("interrupted", transport_failure=True)
 
-    def _check_stop_health(self, after: str, *, transport_failure: bool = False) -> None:
+    def _check_stop_health(
+        self, after: Literal["active", "interrupted"], *, transport_failure: bool = False
+    ) -> None:
         job_id = self.enqueue()
         release = threading.Event()
         interrupted = threading.Event()
