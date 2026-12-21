@@ -2270,6 +2270,24 @@ def window_status(installation: dict[str, Any]) -> dict[str, Any] | None:
     return result
 
 
+def _require_supervised_receipt(window, rows):
+    """A terminal rollback can still be waiting for its independent archive and poll check."""
+    path = window / "nightly-observation.json"
+    need(path.is_file(), "supervised window awaits ingress confirmation")
+    record = json.loads(_private_bytes(path))
+    binding = json.loads(_private_bytes(window / "metadata.json"))["nightly"]
+    need(
+        record["id"] == window.name
+        and record["outcome"] in ("ACCEPTED", "ROLLED_BACK")
+        and record["outcome"] in [row["phase"] for row in rows]
+        and all(
+            record[key] == binding[key]
+            for key in ("run_id", "ticket_sha256", "plan_sha256", "backup_receipt_sha256")
+        ),
+        "supervised confirmation differs from the window",
+    )
+
+
 def _unfinished(
     installation: dict[str, Any], input_path: str | None = None, *, hold: bool = True
 ) -> None:
@@ -2295,6 +2313,8 @@ def _unfinished(
             if any(_amendment_state(item) != "REVERTED" for item in _amendments(path)):
                 command += " --drop-amendments"
             raise Refused("unfinished window; run " + command + suffix)
+        if rows[0].get("supervised"):
+            _require_supervised_receipt(path, rows)
         # A release rollback drops the window's amendments, finished or not.
         if rows[-1]["phase"] != "ROLLED_BACK" and any(
             _amendment_state(item) not in AMENDMENT_DONE for item in _amendments(path)
@@ -2812,7 +2832,8 @@ def _open_window(installation, plan_dir, untouched, nightly=None, *, worker_sour
     if nightly is not None:
         metadata["nightly"] = nightly.binding
     _atomic_file(window / "metadata.json", canonical_document(metadata), 0o600)
-    _journal(window, "started")
+    supervised = "supervision" in metadata.get("nightly", {}).get("maintenance", {})
+    _journal(window, "started", **({"supervised": True} if supervised else {}))
     previous = last_window(installation)
     sequence = time.time_ns()
     if previous is not None:
@@ -3055,6 +3076,9 @@ def apply_window(
             if nightly is not None:
                 nightly.check_budget()
             outcome = "ACCEPTED" if monitor_ok else "CORE_HEALTHY_MONITOR_INCOMPLETE"
+            if nightly is not None and "supervision" in nightly.binding["maintenance"]:
+                need(monitor_ok, "supervised monitor incomplete")
+                outcome = "AWAITING_ARCHIVE"
             _journal(window, outcome)
             return {"id": window.name, "outcome": outcome}
         except Exception as exc:
@@ -3158,6 +3182,8 @@ def rollback_window(
             "nightly" not in metadata or previous["state"] in WINDOW_DONE,
             "interrupted nightly window requires hub_deploy_nightly.py recover",
         )
+        if "supervision" in metadata.get("nightly", {}).get("maintenance", {}):
+            _require_supervised_receipt(window, _journal_rows(window / "journal.jsonl"))
         # Owner decision 2026-11-23: a release rollback restores the pre-deploy
         # Hub config; amendments made after the window are dropped and listed,
         # and the caller acknowledges that with --drop-amendments. A rolled-back

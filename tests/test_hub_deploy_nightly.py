@@ -80,7 +80,7 @@ class SimulatedMaintenance(NightlyMaintenance):
         return {key: data[key] for key in keys}
 
 
-class NightlyTests(admission_fixture.TicketFixture):
+class NightlyFixture(admission_fixture.TicketFixture):
     def setUp(self):
         super().setUp()
         self.accepted_manifest()
@@ -201,6 +201,8 @@ class NightlyTests(admission_fixture.TicketFixture):
         observer.monitor_good = self.ops_adapter.monitor_good
         return nightly.observe(self.install, request, observer)
 
+
+class NightlyTests(NightlyFixture):
     def test_execute_binds_under_lock_observer_pins_result_and_retry_reads_original(self):
         request = self.publish()
         real = self.manager.stop

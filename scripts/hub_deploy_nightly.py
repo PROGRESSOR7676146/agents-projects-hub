@@ -237,7 +237,10 @@ class Admission:
         return None
 
     def prepare(self, plan):
-        self.binding["maintenance"] = self.maintenance.prepare(plan)
+        baseline = self.maintenance.prepare(plan)
+        if "supervision" in baseline:
+            self.maintenance.bind_pollers(plan, self.binding, baseline)
+        self.binding["maintenance"] = baseline
 
     def check_budget(self):
         self.budget.remaining()
@@ -328,49 +331,56 @@ def observe(installation, request, maintenance):
         terminal = [i for i, row in enumerate(rows) if row["phase"] in deploy.WINDOW_DONE]
         if terminal != [len(rows) - 1] or last["state"] not in {"ACCEPTED", "ROLLED_BACK"}:
             return status
-        plan = deploy.verify_saved_plan(request.plan, check_live=False)
-        deploy.need(
-            ticket.digest(plan) == request.plan_sha256 and plan["installation"] == installation,
-            "saved plan differs from the original window",
-        )
-        _verify_plan_toolchain(plan)
-        old = last["state"] == "ROLLED_BACK"
-        role = "old_runtime" if old else "new_runtime"
-        _match_files(plan, "before" if old else "after")
-        maintenance.verify(window, plan, data, role)
-        view = data["nightly"]["ticket"]["before" if old else "after"]
-        for unit, consumer in view["consumers"].items():
-            argv = ticket.effective_argv(unit, maintenance.runner)
-            deploy.need(
-                ticket.digest(argv) == consumer["argv_sha256"], "loaded service command changed"
-            )
-        observed_inputs = ticket.runtime_json(
-            plan["new_runtime"],
-            maintenance.runner,
-            "release-manifest",
-            "backup-inputs",
-            view["primary_configuration"]["path"],
-            view["worker_configuration"]["path"],
-        )
-        deploy.need(
-            observed_inputs.get("ok") is True
-            and all(
-                observed_inputs.get(key) == view[key]
-                for key in ("projection_version", "databases", "registry")
-            ),
-            "installed backup input projection changed",
-        )
-        snapshot = {} if old else _verify_snapshot(window, plan, data, rows, maintenance.runner)
-        if not old and "unattended" in plan:
-            ticket.publish_capsule(plan, Path(plan["unattended"]["capsules"]), maintenance.runner)
-        record = {
-            **status,
-            **snapshot,
-            "outcome": last["state"],
-            "git_sha": plan[role]["git_sha"],
-        }
+        if "supervision" in data["nightly"]["maintenance"]:
+            return status
+        record = readback(installation, request, maintenance, window, data, rows, last["state"])
         deploy._atomic_file(window / RECEIPT, deploy.canonical_document(record), 0o600)
         return record
+
+
+def readback(installation, request, maintenance, window, data, rows, outcome):
+    """Re-read live inputs with the deploy lock held. Never consult a saved observation."""
+    plan = deploy.verify_saved_plan(request.plan, check_live=False)
+    deploy.need(
+        ticket.digest(plan) == request.plan_sha256 and plan["installation"] == installation,
+        "saved plan differs from the original window",
+    )
+    _verify_plan_toolchain(plan)
+    old = outcome == "ROLLED_BACK"
+    role = "old_runtime" if old else "new_runtime"
+    _match_files(plan, "before" if old else "after")
+    maintenance.verify(window, plan, data, role)
+    view = data["nightly"]["ticket"]["before" if old else "after"]
+    for unit, consumer in view["consumers"].items():
+        argv = ticket.effective_argv(unit, maintenance.runner)
+        deploy.need(
+            ticket.digest(argv) == consumer["argv_sha256"], "loaded service command changed"
+        )
+    observed_inputs = ticket.runtime_json(
+        plan["new_runtime"],
+        maintenance.runner,
+        "release-manifest",
+        "backup-inputs",
+        view["primary_configuration"]["path"],
+        view["worker_configuration"]["path"],
+    )
+    deploy.need(
+        observed_inputs.get("ok") is True
+        and all(
+            observed_inputs.get(key) == view[key]
+            for key in ("projection_version", "databases", "registry")
+        ),
+        "installed backup input projection changed",
+    )
+    snapshot = {} if old else _verify_snapshot(window, plan, data, rows, maintenance.runner)
+    if not old and "unattended" in plan:
+        ticket.publish_capsule(plan, Path(plan["unattended"]["capsules"]), maintenance.runner)
+    return {
+        **_state(window, data),
+        **snapshot,
+        "outcome": outcome,
+        "git_sha": plan[role]["git_sha"],
+    }
 
 
 def recover(installation, request, budget, maintenance):
@@ -380,6 +390,10 @@ def recover(installation, request, budget, maintenance):
         deploy.need(match is not None, "backup run has no window")
         assert match is not None
         window, metadata = match
+        deploy.need(
+            "supervision" not in metadata["nightly"]["maintenance"],
+            "supervised window requires its bound finalizer",
+        )
         last = deploy.last_window(installation)
         deploy.need(last is not None and last["id"] == window.name, "window superseded")
         assert last is not None
