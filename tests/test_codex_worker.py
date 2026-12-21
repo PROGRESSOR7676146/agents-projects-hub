@@ -728,6 +728,18 @@ class CodexQueueWorkerTests(unittest.TestCase):
             worker.close()
 
     def test_emergency_stop_acknowledgement_cannot_confirm_terminal_turn(self) -> None:
+        self._check_stop_health("active", transport_failure=True)
+
+    def test_confirmed_owner_interrupt_keeps_worker_available_without_claiming_success(self):
+        self._check_stop_health("interrupted")
+
+    def test_stop_ack_and_interrupted_stream_without_saved_proof_still_fail(self):
+        self._check_stop_health("active")
+
+    def test_stop_ack_does_not_hide_unrelated_transport_failure(self):
+        self._check_stop_health("interrupted", transport_failure=True)
+
+    def _check_stop_health(self, after: str, *, transport_failure: bool = False) -> None:
         job_id = self.enqueue()
         release = threading.Event()
         interrupted = threading.Event()
@@ -738,11 +750,15 @@ class CodexQueueWorkerTests(unittest.TestCase):
                 # preparation against a one-second sender-thread deadline.
                 request_stop()
                 release.wait(3)
-                raise RuntimeError("interrupted transport")
+                if transport_failure:
+                    raise RuntimeError("interrupted transport")
+                turn = {"id": _turn_id, "status": "interrupted"}
+                stream = FakeTransport([{"method": "turn/completed", "params": {"turn": turn}}])
+                return CodexAppServerClient(stream, initialized=True).wait_for_turn(_turn_id)
 
         class ControlClient:
             def read_turn_outcome(self, **_kwargs: object) -> StoredTurnOutcome:
-                return StoredTurnOutcome("active")
+                return StoredTurnOutcome(after if interrupted.is_set() else "active")
 
             def interrupt_turn(self, **_kwargs: object) -> None:
                 interrupted.set()
@@ -757,6 +773,9 @@ class CodexQueueWorkerTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.main = MainClient()
                 self.calls = 0
+
+            def human_approvals_available(self) -> bool:
+                return True
 
             def start(self) -> None:
                 pass
@@ -800,6 +819,22 @@ class CodexQueueWorkerTests(unittest.TestCase):
             assert topic is not None
             self.assertTrue(interrupted.wait(2))
             self.assertEqual(worker.state.get_provider_job(job_id).status, "indeterminate")
+            health = worker.state._connection.execute(
+                "SELECT error_code,provider_state,success_at FROM runtime_health "
+                "WHERE instance_id=?",
+                (worker.worker_id,),
+            ).fetchone()
+            assert health is not None
+            if after == "interrupted" and not transport_failure:
+                self.assertEqual(tuple(health), (None, "ready", None))
+                evidence = worker.state._connection.execute(
+                    "SELECT terminal_status FROM provider_turn_terminal_evidence WHERE job_id=?",
+                    (job_id,),
+                ).fetchone()
+                self.assertEqual(evidence[0], "interrupted")
+            else:
+                self.assertTrue(health["error_code"])
+                self.assertEqual(health["provider_state"], "unavailable")
         finally:
             release.set()
             worker.close()

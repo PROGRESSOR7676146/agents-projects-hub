@@ -95,8 +95,11 @@ def _bounded_partial_text(text: str) -> str:
 class CodexTurnError(RpcError):
     """A failed wait retains visible output without claiming task success."""
 
-    def __init__(self, cause: BaseException, partial_text: str = "") -> None:
+    def __init__(
+        self, cause: BaseException, partial_text: str = "", *, interrupted: bool = False
+    ) -> None:
         super().__init__(str(cause))
+        self.interrupted = interrupted
         self.partial_text = _bounded_partial_text(partial_text)
         self.failure_reason = codex_failure_reason(cause)
 
@@ -1097,6 +1100,7 @@ class CodexAppServerClient:
                         raise CodexTurnError(
                             RpcError(str(message or f"Codex turn {turn.get('status')}")),
                             "\n\n".join(answers),
+                            interrupted=turn["status"] == "interrupted" and error is None,
                         )
                     try:
                         self._response_remaining(3600.0)

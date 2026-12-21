@@ -41,6 +41,9 @@ class Host:
     withdrawn: Callable[[], bool]
     # Fixed launcher must repeat operational gates under lock before maintenance.
     arm: Callable[[Path, InstallAdmission], None]
+    # Only a reviewed host may attest reconciled, effect-free refusals. It
+    # rechecks the evidence in review and again under the maintenance lock.
+    refused_plans: tuple[str, ...] = ()
 
 
 def verify_pair(pin, source, candidate, wheel_digest, schema, publisher, ops):
@@ -287,7 +290,9 @@ def stage_latest(installation, path, host, publisher, tag, revision, run):
             _baseline(installation, path, run) == baseline,
             "installed release changed during preparation",
         )
-        directory = deploy.create_plan(installation, old, new, run)
+        directory = deploy.create_plan(
+            installation, old, new, run, refused_plans=host.refused_plans
+        )
     return directory, back
 
 

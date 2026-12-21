@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .codex_appserver import CodexTurnError
 from .codex_failure import codex_failure_notice
 from .codex_recovery import checkpoint_failure_notice
 from .codex_retry_policy import preparation_retry_binding
@@ -13,6 +14,27 @@ if TYPE_CHECKING:
     from .hub_config import HubConfig
     from .state import HubState, ProviderJobRecord
     from .worker_execution import WorkerFailureClassification
+
+
+def confirmed_owner_interruption(
+    state: HubState, record: ProviderJobRecord, error: Exception, turn_status: str
+) -> bool:
+    """Classify worker health only after committing exact saved terminal evidence."""
+    if not (
+        isinstance(error, CodexTurnError)
+        and error.interrupted
+        and turn_status == "interrupted"
+        and record.status == "indeterminate"
+    ):
+        return False
+    control = state.codex_controls.read(record.job_id)
+    return (
+        control is not None
+        and control["interrupt_source"] == "live"
+        and control["stop_request_id"] is not None
+        and control["interrupt_outcome"] == "matched_ack"
+        and control["owner_quiesced_at"] is not None
+    )
 
 
 def commit_worker_failure_notice(

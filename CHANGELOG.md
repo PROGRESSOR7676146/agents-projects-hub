@@ -5,6 +5,9 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Keep a Codex worker available after a verified owner stop. Allow a fresh
+  installation offer after a reconciled refusal before any changes, preserving
+  the original fences. Reject bot-authored requests before preparation.
 - Keep a saved reply when Telegram rejects its forum topic and offer the
   requesting owner a private text copy. Reopening the topic resumes delivery.
 
