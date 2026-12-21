@@ -34,7 +34,9 @@ class RollbackReaderTests(TestCase):
         self.assertFalse(hasattr(self.state.delivery, "rescue"))
         self.svc.telegram = Mock()
         update = _callback_update(912, "saved:example", chat_id=OWNER_ID, thread_id=1)
-        update["callback_query"]["message"]["chat"]["type"] = "private"
+        query = update["callback_query"]
+        assert isinstance(query, dict)
+        query["message"]["chat"]["type"] = "private"
         self.assertTrue(self.svc.handle_update(update))
         self.svc.telegram.answer_callback.assert_called_once()
         self.assertIn("недоступна", self.svc.telegram.answer_callback.call_args.args[1])
