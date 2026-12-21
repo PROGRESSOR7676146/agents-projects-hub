@@ -68,6 +68,11 @@ command.
 
 ## Model-free nightly release selection
 
+[Supervised recovery](NIGHTLY_HUB_ADMISSION.md#supervised-recovery) has
+isolated fault coverage. The first installation needs a jointly qualified
+runner and kit, followed by interruption, recovery and actual polling checks.
+The existing runner still pauses for explicit recovery.
+
 The approved [nightly selection design](../decisions/0123-model-free-nightly-release-selection.md)
 extends the prepared-plan executor present at `d7c17f5`. The Hub publisher and planner,
 an expiring handoff, and the archive runner's sealed toolchain and morning readback require
