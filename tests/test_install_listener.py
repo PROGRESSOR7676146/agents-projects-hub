@@ -252,6 +252,20 @@ class InstallListenerTests(HubPanelControllerCase):
         with self.assertRaises(hub_deploy.Refused):
             current_request(self.config)
 
+    def test_handoff_from_delivered_bot_message_refuses_before_qualification(self) -> None:
+        self.queue()
+        self.db.execute(
+            """INSERT INTO telegram_outbox
+                (outbox_id,job_id,sender_agent_id,chat_id,thread_id,telegram_html,status,
+                 available_at,telegram_message_id,created_at,updated_at,delivered_at)
+               SELECT 'example-bot-answer',job_id,agent_id,chat_id,7,'Example','delivered',
+                      created_at,message_id,created_at,updated_at,updated_at FROM provider_jobs"""
+        )
+        self.db.commit()
+        with self.assertRaisesRegex(hub_deploy.Refused, "original owner message"):
+            current_request(self.config)
+        self.api.call.assert_not_called()
+
     def test_wrong_original_author_and_unconfirmed_publication(self) -> None:
         self.queue()
         request = current_request(self.config)

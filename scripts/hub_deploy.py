@@ -1491,6 +1491,7 @@ def create_plan(
     *,
     nightly: bool = False,
     unattended: dict[str, Any] | None = None,
+    refused_plans: tuple[str, ...] = (),
 ) -> Path:
     """Generate private evidence without changing the installed files."""
     old_config = Path(old["claude_config"])
@@ -1651,6 +1652,14 @@ def create_plan(
         _validate_plan_configs(plan_dir, plan, "new_runtime", "after", "candidate_config", runner)
         if "rollback" in new:
             _add_rollback_plan(plan_dir, plan, installation, old, new["rollback"], runner)
+        # Bind a deterministic successor to each adjudicated refusal. A new
+        # directory, timestamp or a second preparation cannot rotate a fence.
+        for previous in refused_plans:
+            need(
+                not nightly and "rollback" not in new and previous == bind_plan(plan)["sha256"],
+                "refused plan does not match this attended same-schema release",
+            )
+            plan["after_refusal"] = previous
         _write_private(plan_dir / "plan.json", canonical_document(bind_plan(plan)) + b"\n")
         verify_saved_plan(plan_dir)
         _sync_dir(plan_dir)
