@@ -135,6 +135,20 @@ class TaskActivityTests(unittest.TestCase):
         self.event("tool_completed", seconds=1202)
         self.assertEqual(len(self.evaluate(1502)), 1)
 
+    def test_user_question_suppresses_silence_until_exact_resolution(self):
+        self.bind()
+        self.event("approval_requested", request=21, category="user_input")
+        self.assertEqual(self.evaluate(4000), ())
+        message = self.db.execute("SELECT telegram_html FROM task_lifecycle_notices").fetchone()[0]
+        self.assertIn("ждёт вашего ответа", message)
+        self.assertNotIn("разрешение", message)
+        self.assertFalse(self.event("approval_resolved", request="21", category="user_input"))
+        self.assertTrue(
+            self.event("approval_resolved", request=21, category="user_input", seconds=4001)
+        )
+        self.assertEqual(self.row()["mode"], "ordinary")
+        self.assertEqual(len(self.evaluate(4302)), 1)
+
     def test_approval_exact_resolution_restores_tool_without_duplicate_notice(self):
         self.bind()
         self.event("tool_started")

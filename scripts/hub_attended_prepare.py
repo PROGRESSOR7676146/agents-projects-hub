@@ -104,11 +104,17 @@ def _returned_release(installation, path, latest):
     plan = deploy.verify_saved_plan(directory, check_live=False)
     attempted = deploy.verify_saved_plan(Path(meta["plan_dir"]), check_live=False)
     digest = deploy.bind_plan(plan)["sha256"]
+    target = deploy.bind_plan(attempted)["sha256"]
+    # Only the larger side of the pair points at the smaller plan. The
+    # reservation below must still bind the actual direction of travel.
+    paired = ("worker_window" not in plan and attempted.get("worker_window") == digest) or (
+        "worker_window" not in attempted and plan.get("worker_window") == target
+    )
     need(
-        "worker_window" not in plan
+        paired
         and plan["installation"] == installation
-        and digest == old["plan_sha256"] == attempted.get("worker_window")
-        and meta["plan_sha256"] == deploy.bind_plan(attempted)["sha256"]
+        and digest == old["plan_sha256"]
+        and meta["plan_sha256"] == target
         and meta.get("worker_source")
         == dict(
             id=source.name,

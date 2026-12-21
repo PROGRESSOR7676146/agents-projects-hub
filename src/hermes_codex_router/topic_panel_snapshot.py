@@ -135,7 +135,20 @@ def read_panel_snapshot(
             started_at = _time(job["provider_started_at"])
             kind, activity_at, waiting = _activity(connection, job, now)
             if waiting:
-                reasons.append("approval")
+                pending = {
+                    r[0]
+                    for r in connection.execute(
+                        """SELECT category FROM task_activity_entries
+                       WHERE job_id=? AND kind='approval' AND state='pending'""",
+                        (job["job_id"],),
+                    )
+                }
+                if "user_input" in pending:
+                    reasons.append("user_input")
+                    if len(pending) == 1:
+                        kind = None
+                if pending != {"user_input"}:
+                    reasons.append("approval")
             interim = connection.execute(
                 """SELECT MAX(delivered_at) FROM provider_progress_deliveries
                    WHERE job_id=? AND status='delivered'""",
@@ -185,7 +198,24 @@ def read_panel_snapshot(
             last_result, last_result_at = "delivered", _time(latest["delivered_at"])
         elif latest is not None:
             last_result = "saved"
+    pending_inputs = received_inputs = 0
+    if job is not None and job["status"] == "executing":
+        pending_inputs = connection.execute(
+            """SELECT count(*) FROM provider_jobs j JOIN provider_job_inputs i USING(job_id)
+               WHERE j.topic_id=? AND j.status='queued' AND j.attempt_count=0
+               AND j.topic_sequence>? AND NOT EXISTS (
+                   SELECT 1 FROM provider_job_holds h WHERE h.job_id=j.job_id AND h.decision='pending')""",
+            (topic_id, job["topic_sequence"]),
+        ).fetchone()[0]
+        received_inputs = connection.execute(
+            """SELECT count(*) FROM provider_job_absorptions a
+               JOIN provider_job_inputs i ON i.job_id=a.child_job_id
+               WHERE a.parent_job_id=?""",
+            (job["job_id"],),
+        ).fetchone()[0]
     return PanelSnapshot(
+        pending_inputs=pending_inputs,
+        received_inputs=received_inputs,
         observed_at=now,
         headline=headline,
         owner_reasons=tuple(reasons),

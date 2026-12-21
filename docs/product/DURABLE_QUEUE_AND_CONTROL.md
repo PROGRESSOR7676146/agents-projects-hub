@@ -147,6 +147,10 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#durable-queue-and-co
   - Activity MUST reflect meaningful exact-bound provider evidence, not heartbeat/typing; bounded
     configurable quiet warnings re-arm only on progress and MUST NOT approve, stop, unlock or
     replay.
+  - Only an exact blocking Codex question on an observed turn MAY show a user-input wait.
+    It MUST suppress quiet warnings until resolution without becoming an approval request.
+    Never retain question content or infer a wait from prose. Show pending inputs separately
+    from follow-ups with a saved same-turn receipt in the panel and session status.
   - Active-work retries MUST join/report that work or refuse visibly; stop notices MUST separate
     pending interruption, proven terminality, held/cancelled work and unaffected topics.
   - First notice delivery MUST recheck current binding/lease/generation/writer/root and suppress

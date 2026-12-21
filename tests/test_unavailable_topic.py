@@ -337,3 +337,28 @@ class UnavailableTopicTests(unittest.TestCase):
         assert self.sender._deliver_one("codex", now=self.now)
         assert self.state.get_provider_job(j.job_id).status == "completed"
         assert self.bot.send_html.call_count == 1 and self.bot.send_document.call_count == 2
+
+    def test_busy_followups_stay_with_the_same_private_recipient(self):
+        self.assertTrue(self.svc.handle_update(_topic_update(10, "first")))
+        parent = self.state.lease_provider_job("codex", "worker", now=self.now)
+        assert parent and parent.lease_token
+        self.state.mark_provider_job_executing(parent.job_id, parent.lease_token)
+        self.hub.with_config(message_batch_quiet_ms=1200, message_batch_max_ms=5000)
+        self.assertTrue(self.svc.handle_update(_topic_update(11, "question")))
+        expired = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        with self.state._connection as db:
+            db.execute(
+                "UPDATE provider_jobs SET created_at=?,next_attempt_at=? WHERE message_id=11",
+                (expired, expired),
+            )
+        for i, actor in [(12, OWNER_ID), (13, OWNER_ID + 1)]:
+            self.assertTrue(self.svc.handle_update(_topic_update(i, "detail", sender_id=actor)))
+        rows = self.state._connection.execute(
+            """SELECT j.message_id,r.owner,COUNT(*) FROM provider_job_inputs i
+               JOIN provider_jobs j ON j.job_id=i.job_id
+               JOIN telegram_request_owners r ON r.job_id=i.job_id
+               GROUP BY j.job_id ORDER BY j.message_id"""
+        )
+        self.assertEqual(
+            [tuple(r) for r in rows], [(10, OWNER_ID, 1), (11, OWNER_ID, 2), (13, OWNER_ID + 1, 1)]
+        )

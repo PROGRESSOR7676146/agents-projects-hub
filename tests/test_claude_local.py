@@ -150,6 +150,16 @@ class ClaudeLocalTests(unittest.TestCase):
             [],
         )
 
+    def test_retention_repairs_public_settings_without_overwriting_explicit_value(self):
+        import json
+
+        path = self.home / "settings.json"
+        path.write_text('{"cleanupPeriodDays": 90, "theme": "dark"}')
+        path.chmod(0o644)
+        claude_local.keep_session_transcripts(self.home)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(json.loads(path.read_text()), {"cleanupPeriodDays": 90, "theme": "dark"})
+
     def test_session_transcripts_are_kept_unless_the_owner_chose_a_period(self) -> None:
         import json
 

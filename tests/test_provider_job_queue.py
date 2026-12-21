@@ -118,6 +118,54 @@ class ProviderJobQueueTests(unittest.TestCase):
             [(1,)],
         )
 
+    def test_busy_tail_survives_quiet_deadline_restart_and_command_closes_it(self) -> None:
+        self.enqueue(510)
+        parent = self.state.lease_provider_job("codex", "worker")
+        assert parent is not None and parent.lease_token
+        self.state.mark_provider_job_executing(parent.job_id, parent.lease_token)
+
+        def send(n: int, text: str):
+            return self.state.enqueue_or_append_provider_job(
+                chat_id=self.topic.chat_id,
+                topic_id=self.topic.topic_id,
+                agent_id="codex",
+                session_id=self.codex.session_id,
+                session_generation=self.codex.generation,
+                model=self.codex.model,
+                effort=self.codex.effort,
+                quiet_ms=1500,
+                max_ms=8000,
+                idempotency_key=f"telegram:busy:{n}",
+                message_id=n,
+                payload_text=text,
+                appended_user_text=text,
+                context_watermark=None,
+            )
+
+        first, _ = send(511, "question")
+        expired = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        with self.state._connection as db:
+            db.execute(
+                "UPDATE provider_jobs SET created_at=?, next_attempt_at=? WHERE job_id=?",
+                (expired, expired, first.job_id),
+            )
+        self.state.close()
+        self.state = HubState.open(self.path, codex_permission_profile=None)
+        second, _ = send(512, "detail")
+        third, _ = send(513, "correction")
+        self.assertEqual(first.job_id, second.job_id)
+        self.assertEqual(first.job_id, third.job_id)
+        self.assertEqual(
+            [part.splitlines()[-1] for part in third.payload_text.split("\n\nFOLLOW-UP")],
+            ["question", "detail", "correction"],
+        )
+        self.assertFalse(send(512, "replay")[1])
+        self.assertLessEqual(
+            datetime.fromisoformat(str(third.next_attempt_at)), datetime.now(timezone.utc)
+        )
+        self.state.flush_message_batch(self.topic.topic_id)
+        self.assertNotEqual(send(514, "after command")[0].job_id, first.job_id)
+
     def test_burst_inputs_append_to_one_delayed_job_and_remain_idempotent(self) -> None:
         common: BurstJobCommon = {
             "chat_id": self.topic.chat_id,

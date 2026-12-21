@@ -729,6 +729,20 @@ class DeliveryStateFacade:
         ).fetchall()
         return tuple(self.progress_record(row) for row in rows)
 
+    def pending_summary(self) -> sqlite3.Row:
+        """Count parked results as outstanding, without raising a slow-sender alarm."""
+        return self._connection.execute(
+            """SELECT * FROM (
+                 SELECT COUNT(*) AS finals,
+                        COUNT(*) FILTER (WHERE error_code='topic_unavailable') AS parked,
+                        MIN(created_at) FILTER (WHERE error_code IS NOT 'topic_unavailable') AS oldest_final
+                 FROM telegram_outbox WHERE status IN ('pending','sending')
+               ) CROSS JOIN (
+                 SELECT COUNT(*) AS progress, MIN(created_at) AS oldest_progress
+                 FROM provider_progress_deliveries WHERE status IN ('pending','sending')
+               )"""
+        ).fetchone()
+
     def uncertain_counts(self) -> dict[str, int]:
         """Passive aggregate only; uncertainty is distinct from pending retries."""
         row = self._connection.execute(

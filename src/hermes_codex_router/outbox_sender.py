@@ -672,6 +672,7 @@ class TelegramOutboxSender:
             state_path=self.config.state_path,
             now=now,
             choice_telegram=self.telegram_bots.get("hub"),
+            rescue_enabled=self.config.hub_delivery_hold_recovery_enabled,
             choose_agent=agent_id in self.config.external_worker_agent_ids
             and len(self.config.external_worker_agent_ids) > 1,
         )

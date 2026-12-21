@@ -36,7 +36,7 @@ def pending_approval_waits(
         f"JOIN ({CURRENT_ACTIVITY_BINDINGS_SQL}) live ON live.job_id=a.job_id AND "
         + " AND ".join(f"a.{key} IS live.{key}" for key in ACTIVITY_BINDING)
         + " LEFT JOIN task_lifecycle_notices n ON n.event_key='activity:'||a.job_id||':approval:'||e.identity "
-        "WHERE e.kind='approval' AND e.state='pending' ORDER BY a.job_id,e.identity LIMIT 257",
+        "WHERE e.kind='approval' AND e.category!='user_input' AND e.state='pending' ORDER BY a.job_id,e.identity LIMIT 257",
         (timestamp,),
     ).fetchall()
     truncated = len(rows) > 256

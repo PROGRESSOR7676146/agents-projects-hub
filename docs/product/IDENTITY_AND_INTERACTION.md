@@ -58,6 +58,10 @@ addressing (ADR 0111).
 - **REQ-ROUTE-009 (Implemented behind queue mode):** Compatible consecutive messages MAY form one
   bounded turn, but MUST each be saved. Only the same active session may extend an open batch;
   commands, binding changes and batch limits close it.
+  - With batching enabled, compatible ordinary messages MUST still join the never-leased
+    queued tail while a prior turn in that session is leased or executing. Expiry of the
+    collection window MUST NOT delay dispatch again. Holds, albums, passive forwards and
+    already claimed work MUST NOT gain this extension. Each input retains its own identity.
 - **REQ-ROUTE-010 (Implemented for socket-backed Codex; opt-in Claude source, live acceptance
   pending; deterministic fallback elsewhere):** Later Codex input SHOULD use safe native steering;
   explicit rejection returns it to FIFO and ambiguity MUST remain uncertain. Unsupported steering
@@ -257,6 +261,11 @@ addressing (ADR 0111).
     topic’s source and any saved destination session, open a fresh destination session and
     admit the visible summary once. No prior dialogue, files or closeout job are sent.
     Same-provider options and custom choices remain independent of provider selection.
+  - For another agent the picker MUST prefer its latest eligible model and effort in this
+    topic, then the same project, then the configured default. A fresh cached catalog allows
+    the owner to keep or change that pair. Opening, paging or leaving it MUST admit nothing.
+    Every final press rechecks the offered pairs and card. With no fresh catalog only the
+    explicit configured fallback is available. A catalog entry does not prove entitlement.
   - New paired handoffs and old pair buttons MUST be refused. A compatibility reader MUST
     preserve already accepted decisions, including waits and delivered closeouts (ADR 0131).
 

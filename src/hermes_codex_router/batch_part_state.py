@@ -1,8 +1,8 @@
 """Append one Telegram part to a still-collecting queued batch (REQ-ROUTE-009).
 
 Every method runs inside a HubState-owned immediate transaction and never
-commits or opens one. A part joins only an unleased tail job whose quiet and
-absolute windows are both open; otherwise the caller keeps its own fallback.
+commits or opens one. Ordinary follow-ups can join an eligible queued tail
+while the preceding turn still runs. Albums and forwards retain their windows.
 """
 
 from __future__ import annotations
@@ -27,6 +27,70 @@ class BatchPartState:
     def __init__(self, state: HubState) -> None:
         self.state = state
 
+    def collecting_tail(
+        self,
+        topic_id: int,
+        session_id: str,
+        generation: int,
+        agent_id: str,
+        model: str,
+        effort: str,
+        profile: str | None,
+        ingress: str | None,
+        recipient: tuple[int, int] | None,
+        group_key: str | None,
+        handoff_id: str | None,
+        timestamp: str,
+        floor: str,
+    ) -> sqlite3.Row | None:
+        """The write transaction serializes append with both lease paths.
+
+        A null deadline means unbatched or already claimed. Explicit flushes
+        stamp the deadline and update with the same control timestamp.
+        The busy exception never extends a deadline or admits a held request.
+        """
+        # One personal fallback destination per batch, including busy follow-ups.
+        owner, bot = recipient or (None, None)
+        return self.state._connection.execute(
+            """SELECT j.* FROM provider_jobs j
+               WHERE j.topic_id=? AND j.session_id=? AND j.session_generation=?
+                 AND j.agent_id=? AND j.model=? AND j.effort=?
+                 AND j.codex_permission_profile IS ?
+                 AND (SELECT ingress_identity FROM provider_job_telegram_ingress
+                      WHERE job_id=j.job_id) IS ?
+                 AND (SELECT owner FROM telegram_request_owners r WHERE r.job_id=j.job_id) IS ?
+                 AND (SELECT bot FROM telegram_request_owners r WHERE r.job_id=j.job_id) IS ?
+                 AND j.input_group_key IS ? AND j.handoff_id IS ?
+                 AND j.status='queued' AND j.attempt_count=0 AND j.next_attempt_at IS NOT NULL
+                 AND j.next_attempt_at != j.updated_at
+                 AND j.topic_sequence=(SELECT MAX(topic_sequence) FROM provider_jobs
+                                       WHERE topic_id=j.topic_id)
+                 AND NOT EXISTS (SELECT 1 FROM provider_job_holds h WHERE h.job_id=j.job_id
+                                 AND h.decision='pending')
+                 AND ((j.next_attempt_at>? AND j.created_at>=?) OR (
+                     j.input_group_key IS NULL AND j.handoff_id IS NULL AND EXISTS (
+                         SELECT 1 FROM provider_jobs p WHERE p.topic_id=j.topic_id
+                         AND p.session_id=j.session_id AND p.session_generation=j.session_generation
+                         AND p.status IN ('leased','executing') AND p.topic_sequence<j.topic_sequence
+                     )))""",
+            (
+                topic_id,
+                session_id,
+                generation,
+                agent_id,
+                model,
+                effort,
+                profile,
+                ingress,
+                owner,
+                bot,
+                group_key,
+                handoff_id,
+                timestamp,
+                floor,
+            ),
+        ).fetchone()
+
     @staticmethod
     def context_covered(candidate: sqlite3.Row, context_watermark: int | None) -> bool:
         """Whether the candidate already carries all passive context of a new part."""
@@ -34,57 +98,6 @@ class BatchPartState:
             return True
         covered = candidate["context_watermark"]
         return covered is not None and context_watermark <= int(covered)
-
-    def candidate(
-        self,
-        topic_id: int,
-        agent_id: str,
-        session_id: str,
-        session_generation: int,
-        model: str,
-        effort: str,
-        group_key: str | None,
-        profile: str | None,
-        ingress: str | None,
-        recipient: tuple[int, int] | None,
-        timestamp: str,
-        absolute_floor: str,
-    ) -> sqlite3.Row | None:
-        """Distinct request owners must never share a private result."""
-        owner, bot = recipient or (None, None)
-        return self.state._connection.execute(
-            """SELECT * FROM provider_jobs
-                   WHERE topic_id = ? AND agent_id = ? AND session_id = ?
-                     AND session_generation = ? AND model = ? AND effort = ?
-                     AND input_group_key IS ?
-                     AND codex_permission_profile IS ?
-                     AND (SELECT ingress_identity FROM provider_job_telegram_ingress ingress
-                          WHERE ingress.job_id=provider_jobs.job_id) IS ?
-                     AND (SELECT owner FROM telegram_request_owners r WHERE r.job_id=provider_jobs.job_id) IS ?
-                     AND (SELECT bot FROM telegram_request_owners r WHERE r.job_id=provider_jobs.job_id) IS ?
-                     AND status = 'queued' AND next_attempt_at > ?
-                     AND created_at >= ?
-                     AND topic_sequence = (
-                         SELECT MAX(tail.topic_sequence) FROM provider_jobs tail
-                         WHERE tail.topic_id = provider_jobs.topic_id
-                     )
-                   ORDER BY topic_sequence DESC LIMIT 1""",
-            (
-                topic_id,
-                agent_id,
-                session_id,
-                session_generation,
-                model,
-                effort,
-                group_key,
-                profile,
-                ingress,
-                owner,
-                bot,
-                timestamp,
-                absolute_floor,
-            ),
-        ).fetchone()
 
     def append_in_transaction(
         self,
@@ -119,6 +132,8 @@ class BatchPartState:
             milliseconds=max_ms
         )
         next_attempt = min(current + timedelta(milliseconds=quiet_ms), hard_deadline)
+        if str(candidate["next_attempt_at"]) <= timestamp:
+            next_attempt = datetime.fromisoformat(str(candidate["next_attempt_at"]))
         connection.execute(
             """INSERT INTO observed_messages
                (chat_id, message_id, observer_agent_id, observed_at)

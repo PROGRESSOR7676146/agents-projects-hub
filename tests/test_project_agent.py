@@ -135,6 +135,141 @@ class ProjectAgentTests(unittest.TestCase):
         keys = json.loads(self.hub.calls[-1][1]["reply_markup"])["inline_keyboard"]
         return mid, next(row[0]["callback_data"] for row in keys if "Claude" in row[0]["text"])
 
+    def test_handoff_suggests_topic_then_project_and_rechecks_catalog_before_commit(self):
+        from datetime import datetime, timezone
+
+        from hermes_codex_router.provider_catalog_cache import CachedProviderModel, CatalogSnapshot
+
+        self.state.ensure_satellite(self.topic_id, "claude", "topic-model", "low")
+        self.state.activate_agent(self.other, "claude", "project-model", "high")
+        snapshot = CatalogSnapshot(
+            "claude",
+            tuple(
+                CachedProviderModel(m, m, (e,), str(i))
+                for i, (m, e) in enumerate(
+                    (("topic-model", "low"), ("project-model", "high"), ("claude-example", "high"))
+                )
+            ),
+            datetime.now(timezone.utc),
+            "route",
+            None,
+        )
+
+        def buttons():
+            return [
+                b
+                for row in json.loads(self.hub.calls[-1][1]["reply_markup"])["inline_keyboard"]
+                for b in row
+            ]
+
+        with (
+            patch.object(self.service, "_cached_provider_catalog", return_value=snapshot) as read,
+            patch(
+                "hermes_codex_router.provider_catalog_cache.ProviderCatalogCache.is_stale",
+                return_value=False,
+            ),
+        ):
+            mid, choose = self.offer()
+            self.assertIn("topic-model", buttons()[0]["text"])
+            self.press(mid, choose, callback_id="review")
+            self.assertIn("Оставить topic-model", buttons()[0]["text"])
+            self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+            confirm = buttons()[0]["callback_data"]
+            self.assertLessEqual(len(confirm.encode()), 64)
+            back = buttons()[-1]["callback_data"]
+            self.press(mid, back, callback_id="back-to-agent")
+            self.assertIn("topic-model", buttons()[0]["text"])
+            read.return_value = replace(snapshot, models=snapshot.models[1:])
+            self.press(mid, confirm, callback_id="stale")
+            self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+            self.press(mid, back, callback_id="refresh")
+            self.assertIn("project-model", buttons()[0]["text"])
+            self.press(mid, buttons()[0]["callback_data"], callback_id="options")
+            change = next(b for b in buttons() if "claude-example" in b["text"])
+            self.press(mid, change["callback_data"], callback_id="select")
+            job = self.state.provider_jobs_for_topic(self.topic_id)[-1]
+            self.assertEqual(
+                (job.agent_id, job.model, job.effort), ("claude", "claude-example", "high")
+            )
+            self.assertEqual(len(self.state.provider_jobs_for_topic(self.topic_id)), 2)
+
+    def test_handoff_paging_does_not_let_a_picker_token_start_a_turn(self):
+        from datetime import datetime, timezone
+
+        from hermes_codex_router.provider_catalog_cache import CachedProviderModel, CatalogSnapshot
+
+        snapshot = CatalogSnapshot(
+            "claude",
+            tuple(CachedProviderModel(f"model-{i}", "model", ("high",), str(i)) for i in range(10)),
+            datetime.now(timezone.utc),
+            "route",
+            None,
+        )
+
+        def keys():
+            return [
+                b
+                for row in json.loads(self.hub.calls[-1][1]["reply_markup"])["inline_keyboard"]
+                for b in row
+            ]
+
+        with (
+            patch.object(self.service, "_cached_provider_catalog", return_value=snapshot),
+            patch(
+                "hermes_codex_router.provider_catalog_cache.ProviderCatalogCache.is_stale",
+                return_value=False,
+            ),
+        ):
+            mid, choose = self.offer()
+            self.press(mid, choose.replace("ho:models:", "ho:use:") + ":9", callback_id="forged")
+            self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+            self.press(mid, choose, callback_id="open")
+            self.press(
+                mid,
+                next(b["callback_data"] for b in keys() if b["text"] == "›"),
+                callback_id="page",
+            )
+            self.assertTrue(all(len(b["callback_data"].encode()) <= 64 for b in keys()))
+            self.assertEqual(self.state.active_session(self.topic_id), self.s1)
+            self.press(
+                mid,
+                next(b["callback_data"] for b in keys() if "model-9" in b["text"]),
+                callback_id="model",
+            )
+            self.assertEqual(self.state.active_session(self.topic_id).model, "model-9")
+
+    def test_handoff_keeps_the_previous_effort_in_a_fresh_session(self):
+        from datetime import datetime, timezone
+
+        from hermes_codex_router.provider_catalog_cache import CachedProviderModel, CatalogSnapshot
+
+        self.state.ensure_satellite(self.topic_id, "claude", "topic-model", "low")
+        snapshot = CatalogSnapshot(
+            "claude",
+            (
+                CachedProviderModel("topic-model", "topic-model", ("low", "high"), "new"),
+                CachedProviderModel("claude-example", "default", ("high",), "old"),
+            ),
+            datetime.now(timezone.utc),
+            "route",
+            None,
+        )
+        with (
+            patch.object(self.service, "_cached_provider_catalog", return_value=snapshot),
+            patch(
+                "hermes_codex_router.provider_catalog_cache.ProviderCatalogCache.is_stale",
+                return_value=False,
+            ),
+        ):
+            mid, choose = self.offer()
+            self.press(mid, choose, callback_id="show")
+            keys = json.loads(self.hub.calls[-1][1]["reply_markup"])["inline_keyboard"]
+            self.press(mid, keys[0][0]["callback_data"], callback_id="keep")
+        target = self.state.active_session(self.topic_id)
+        self.assertEqual(
+            (target.agent_id, target.model, target.effort), ("claude", "topic-model", "low")
+        )
+
     def test_transfer_is_one_fresh_job_no_closeout_no_second_use(self):
         dormant = self.state.ensure_satellite(self.topic_id, "claude", "old", "low")
         mid, data = self.offer()
