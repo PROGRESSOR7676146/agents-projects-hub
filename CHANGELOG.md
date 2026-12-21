@@ -5,6 +5,12 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.72] - 2026-12-21
+
+- Schema-65 rollback only. Retain unavailable-topic results, private notice
+  fences and locally settled decisions. Suspend private recovery, receipt-bound
+  cleanup and new artifact-loss declarations.
+
 ## [0.11.71] - 2026-12-21
 
 - Keep compatible follow-ups together during a busy turn. Distinguish queued

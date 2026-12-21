@@ -31,6 +31,11 @@ def handle_reserved_message(
 def handle_reserved_callback(
     service: Any, callback: TopicCallback, update: dict[str, Any]
 ) -> bool | None:
+    if callback.data.startswith("saved:"):
+        service.telegram.answer_callback(
+            callback.callback_id, "Личная копия временно недоступна. Ответ сохранён."
+        )
+        return True
     if callback.data.startswith("hi:"):
         return handle_install_press(service, callback, update)
     return try_handle_telegram_delivery_hold_callback(service, callback)
