@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from hermes_codex_router.external_runtime import ExternalCliAdapter, ExternalRuntimeError
 
@@ -30,6 +32,8 @@ END = {
 
 
 class AntigravityStreamTests(unittest.TestCase):
+    # A CI runner's service belongs to the host manager, not the Hub user manager.
+    @patch.dict(os.environ, INVOCATION_ID="")
     def run_cli(self, events: list[dict[str, object]], progress: list[str]) -> str:
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder) / "fixture"
@@ -50,6 +54,26 @@ class AntigravityStreamTests(unittest.TestCase):
             )
             self.assertEqual(result.provider_session_id, "session")
             return result.text
+
+    def test_managed_scope_binds_to_its_worker_and_demands_verified_cleanup(self) -> None:
+        adapter = ExternalCliAdapter("antigravity", executable="fixture")
+        scopes = adapter._agy.scopes
+        with (
+            patch.object(scopes, "_owner", return_value="example-worker@2.service"),
+            patch.object(scopes, "_systemd_run", "/usr/bin/systemd-run"),
+            patch.object(scopes, "_systemctl", "/usr/bin/systemctl"),
+            scopes.turn({"INVOCATION_ID": "example"}) as wrap,
+        ):
+            argv = wrap(("fixture", "--print"))
+            self.assertIn("--property=BindsTo=example-worker@2.service", argv)
+            self.assertIn("--property=After=example-worker@2.service", argv)
+            self.assertIn(f"--unit={scopes.last_unit}", argv)
+            self.assertRegex(str(scopes.last_unit), r"^hub-antigravity-[0-9a-f]{12}\.scope$")
+            self.assertFalse(adapter.confirm_owned_antigravity_exit())
+            adapter._agy.reaped = True
+            with patch.object(scopes, "_cleanup", side_effect=[False, True]):
+                self.assertFalse(adapter.confirm_owned_antigravity_exit())
+                self.assertTrue(adapter.confirm_owned_antigravity_exit())
 
     def test_only_completed_visible_step_before_tool_becomes_progress(self) -> None:
         progress: list[str] = []
@@ -114,7 +138,6 @@ class AntigravityStreamTests(unittest.TestCase):
         import sqlite3
         from dataclasses import replace
         from typing import Any, cast
-        from unittest.mock import patch
 
         from hermes_codex_router.progress_delivery import ProgressDeliveryQueue
         from tests.fault_matrix_support import FaultMatrixHarness, RecordingAdapter, RecordingBot
