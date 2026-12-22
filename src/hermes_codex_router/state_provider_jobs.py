@@ -1307,7 +1307,7 @@ class ProviderJobsStateFacade:
         return self.get(job_id)
 
     def recover_stale(
-        self, *, agent_id: str | None = None, now: datetime | None = None
+        self, *, agent_id: str | None = None, now: datetime | None = None, leased_only: bool = False
     ) -> ProviderJobRecovery:
         target_agent = self._bounded(agent_id, name="agent id", maximum=64) if agent_id else None
         timestamp = self._timestamp(now)
@@ -1331,13 +1331,6 @@ class ProviderJobsStateFacade:
                 "WHERE status = 'leased' AND lease_expires_at <= ? " + scope + " ORDER BY job_id",
                 params,
             ).fetchall()
-            executing = self._connection.execute(
-                "SELECT job_id, topic_id FROM provider_jobs "
-                "WHERE status = 'executing' AND lease_expires_at <= ? "
-                + scope
-                + " ORDER BY job_id",
-                params,
-            ).fetchall()
             self._connection.execute(
                 """UPDATE provider_jobs
                    SET status = 'queued', lease_owner = NULL, lease_token = NULL,
@@ -1348,6 +1341,16 @@ class ProviderJobsStateFacade:
                 + scope,
                 (timestamp, timestamp) + ((target_agent,) if target_agent is not None else ()),
             )
+            requeued = tuple(str(row["job_id"]) for row in leased)
+            if leased_only:
+                return ProviderJobRecovery(requeued, ())
+            executing = self._connection.execute(
+                "SELECT job_id, topic_id FROM provider_jobs "
+                "WHERE status = 'executing' AND lease_expires_at <= ? "
+                + scope
+                + " ORDER BY job_id",
+                params,
+            ).fetchall()
             self._connection.execute(
                 """UPDATE provider_jobs
                    SET status = 'indeterminate', lease_owner = NULL, lease_token = NULL,
@@ -1362,6 +1365,6 @@ class ProviderJobsStateFacade:
             for row in executing:
                 self._sync_visibility(str(row["job_id"]), timestamp)
         return ProviderJobRecovery(
-            requeued_job_ids=tuple(str(row["job_id"]) for row in leased),
+            requeued_job_ids=requeued,
             indeterminate_job_ids=tuple(str(row["job_id"]) for row in executing),
         )

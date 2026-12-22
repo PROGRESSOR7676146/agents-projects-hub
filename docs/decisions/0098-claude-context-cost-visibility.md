@@ -37,8 +37,10 @@ not say which limit applied.
    stopped or uncertain latest turn, or a turn without the summary, shows none.
    When the terminal event reports a positive `modelUsage.contextWindow` for
    the last main request's model and the request reports input and output
-   usage, the reply footer also gives an estimated remaining percentage and
-   token count. Hub subtracts that request's cached and uncached input and its
+   usage, the reply footer and `/status` also give an estimated remaining
+   percentage and token count. A correction settled with its parent uses
+   that joint turn's summary. A later request cannot inherit an earlier
+   terminal event's window. Hub subtracts that request's cached and uncached input and its
    output from the reported window. It keeps the compact last-request display
    when it cannot compute an estimate.
 4. A 429 without a native rejected rate-limit event naming a known account
