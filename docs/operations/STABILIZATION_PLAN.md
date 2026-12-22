@@ -95,7 +95,7 @@ triggers below. Historical evidence is not current deployment acceptance.
 ## Revised delivery scope
 
 [Unavailable forum topic](../decisions/0140-unavailable-topic.md) uses
-[0.11.73 and its 0.11.72 rollback](IMMUTABLE_RELEASES.md#schema-65-rollback-qualification).
+[a separately qualified schema-65 rollback](IMMUTABLE_RELEASES.md#schema-65-rollback-qualification).
 A disposable Telegram exercise observed a rejected send to a deleted topic,
 a private notice and text readback, and delivery in a sibling topic. The
 incoming button update was simulated. An administrator's send to a closed
