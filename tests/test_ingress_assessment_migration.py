@@ -105,6 +105,16 @@ class IngressAssessmentMigrationTests(unittest.TestCase):
                         columns(current)[value[1]],
                         self.old_columns[value[1]] + ("claude_material_notice",),
                     )
+                elif value[:2] == ("table", "incoming_materials"):
+                    # Schema 66 changes only the accepted kind, preserving columns and checks.
+                    actual_sql = next(obj[2] for obj in current_objects if obj[1] == value[1])
+                    self.assertEqual(
+                        actual_sql,
+                        value[2].replace(
+                            "content_kind IN ('text', 'image')",
+                            "content_kind IN ('text', 'image', 'document')",
+                        ),
+                    )
                 elif value[:2] == ("table", "telegram_outbox"):
                     self.assertEqual(
                         columns(current)[value[1]], self.old_columns[value[1]] + ("purpose",)

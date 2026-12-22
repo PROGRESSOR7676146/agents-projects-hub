@@ -758,7 +758,7 @@ class HubState(HubStateFacade):
             expected_transfer=expected_transfer,
         )
 
-    def return_codex_local_writer(
+    def return_local_writer(
         self,
         *,
         chat_id: int,
@@ -766,15 +766,19 @@ class HubState(HubStateFacade):
         topic_id: int,
         session_id: str,
         observer_agent_id: str,
+        antigravity: WriterTransferSnapshot | None = None,
     ) -> tuple[SessionRecord, bool]:
-        """Atomically claim a Codex /return and restore Telegram ownership."""
-        return self._sessions_state.return_codex_local_writer(
+        """Atomically claim a local /return and restore Telegram ownership."""
+        return self._sessions_state.return_local_writer(
             chat_id=chat_id,
             message_id=message_id,
             topic_id=topic_id,
             session_id=session_id,
             observer_agent_id=observer_agent_id,
+            antigravity=antigravity,
         )
+
+    return_codex_local_writer = return_local_writer
 
     def _session_origin_exists(self, session_id: str) -> bool:
         from .session_adoption_state import CodexSessionOrigins

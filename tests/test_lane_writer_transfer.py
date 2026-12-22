@@ -42,6 +42,23 @@ class LaneWriterTransferTests(unittest.TestCase):
     def command(self, number: int, text: str) -> bool:
         return self.controller.handle_update(self.harness.update(number, 77, text))
 
+    def test_antigravity_local_return_has_no_summary_and_requires_idle_writer(self) -> None:
+        from hermes_codex_router.antigravity_local import local_lock
+
+        session = self.state.activate_agent(self.topic.topic_id, "antigravity", "fictional", "high")
+        self.state.bind_provider_session(session.session_id, "example-conversation", None)
+        self.command(2, "/local")
+        with local_lock(self.harness.config.state_path, session.session_id):
+            self.assertTrue(self.command(3, "/return"))
+            self.assertEqual(self.state.get_session(session.session_id).writer_mode, "local")
+        self.assertTrue(self.command(4, "/return"))
+        self.assertEqual(self.state.get_session(session.session_id).writer_mode, "telegram")
+        self.assertFalse(self.command(4, "/return"))
+        self.assertEqual(
+            self.state.get_session(session.session_id).provider_session_id, "example-conversation"
+        )
+        self.assertEqual(self.state.provider_jobs_for_topic(self.topic.topic_id), ())
+
     def test_invalid_lane_return_preserves_local_writer_and_enqueues_nothing(self) -> None:
         self.command(2, "/local")
         before = self.state.get_session(self.session.session_id)

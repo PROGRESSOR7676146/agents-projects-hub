@@ -308,10 +308,8 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   duplicate prompt/completion cards and reply-to-continue. Interactive Codex
   sessions on the same shared socket retain the full Agent Session Remote UX.
 - Compact `/status`, `/accounts`, cached and paginated `/model`, confirmed
-  single-session `/new`, `/local`, and `/return` controls. Codex `/return` is an
-  idempotent local lease transition with no provider invocation, summary,
-  transcript copy, or session-ID change. OpenCode and Antigravity retain their
-  prior bounded-summary return pending separate native-resume acceptance.
+  single-session `/new`, `/local`, and `/return` controls. Codex and Antigravity return
+  ownership without invoking a model or copying a transcript. OpenCode retains bounded summaries.
 - Private last-known-good provider catalogs with bounded callback keys. The
   deterministic monitor refreshes stale Codex, OpenCode, and Antigravity
   catalogs hourly while the Hub is in use and every 12 hours when idle, without
@@ -394,8 +392,9 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   unit, and independently healthy runtime evidence remains visible alongside
   it. Token-bearing tlive dashboard URLs are neither returned nor logged by the
   probe.
-- Sandboxed Antigravity `accept-edits` mode; dangerous permission bypass is
-  rejected.
+- Sandboxed Antigravity `accept-edits` with scoped execution, bounded streaming, optional
+  additional workers and native file paths for verified images, PDF and XLSX. Source only.
+  See [ADR 0142](../decisions/0142-antigravity-turns.md) for rollout and acceptance limits.
 - Official Codex login with a shared-socket preference and official stdio
   fallback; the `codex-multi-auth` integration is retired and its configuration
   keys are rejected ([ADR 0047](../decisions/0047-retire-codex-multi-auth.md)).

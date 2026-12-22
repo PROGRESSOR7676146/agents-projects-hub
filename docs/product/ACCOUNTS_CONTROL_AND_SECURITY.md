@@ -87,9 +87,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   OpenCode exact exhaustion/reset requires observed rejection, and unsafe, stale or mismatched
   Antigravity caches MUST yield unknown.
 - **REQ-CMD-004 (Implemented):** Confirmed `/new` MUST reset only the active session; `/local`
-  transfers its writer and Codex `/return` changes only the lease. Codex local attachment MUST use
-  the owning server with retained permissions and no competing writer; other providers keep bounded
-  summaries pending acceptance.
+  transfers its writer and Codex or Antigravity `/return` changes only the lease. Codex local
+  attachment MUST use the owning server with retained permissions and no competing writer.
+  Other providers keep bounded summaries pending acceptance.
 - **REQ-CMD-005 (Implemented):** Menus MUST expose only supported controls: provider defaults are
   status/model/accounts/new/local/return/stop, project Hub menus are menu/connect/stop, and private
   Hub menus are start/projects/connect/cancel. Provider group menus stay empty; local
@@ -133,6 +133,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   terminal proof MAY resolve Codex uncertainty while queued work stays held. The resume command MUST
   preserve validated root, provider and model/effort; unsupported managed-profile transfer MUST
   refuse before preparation, launch or lease change.
+  - Managed Antigravity resume and return MUST serialize on the same local lock. The terminal
+    MUST recheck current local ownership and root before resuming. Return MUST recheck the
+    session and workspace and MUST NOT copy history or run a model.
   - Claude transfer is supported only for the `host` profile with a configured private route
     environment (ADR 0101): the displayed command MUST contain no credential, MUST recheck local
     ownership and take the session writer lock that every Hub turn also takes, and MUST open the

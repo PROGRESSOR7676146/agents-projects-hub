@@ -52,6 +52,7 @@ BASE_UNITS = (
     "agents-projects-hub-worker@.service",
     "agents-projects-hub-codex-worker@.service",
     "agents-projects-hub-claude-worker@.service",
+    "agents-projects-hub-antigravity-worker@.service",
     "agents-projects-hub-sender.service",
     "agents-projects-hub-project-provisioner.service",
     "agents-projects-hub-monitor.service",

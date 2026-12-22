@@ -1584,6 +1584,7 @@ class ExternalRuntimeTests(unittest.TestCase):
                     ):
                         adapter.run_turn(cwd=root, prompt="work")
 
+    @patch.dict(os.environ, INVOCATION_ID="")  # Standalone CLI fixture, no worker unit.
     def test_antigravity_surfaces_unsupported_network_location_safely(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1682,6 +1683,7 @@ class ExternalRuntimeTests(unittest.TestCase):
 
         self.assertEqual(result.text, "Visible answer")
 
+    @patch.dict(os.environ, INVOCATION_ID="")  # Standalone CLI fixture, no worker unit.
     def test_interrupt_kills_a_provider_that_ignores_sigterm(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

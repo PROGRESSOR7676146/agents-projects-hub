@@ -14,7 +14,7 @@ PROVIDER_WORKER_FAIRNESS_FRESHNESS = timedelta(minutes=2)
 
 
 def parallel_worker_declarations(agent_id: str) -> tuple[str, ...]:
-    if agent_id not in {"codex", "claude"}:
+    if agent_id not in {"codex", "claude", "antigravity"}:
         return ()
     return tuple(
         worker_instance_id(agent_id, slot) for slot in range(1, MAX_PROVIDER_WORKER_SLOTS + 1)
