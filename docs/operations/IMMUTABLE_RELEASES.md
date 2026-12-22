@@ -160,8 +160,11 @@ rollout.
 
 ## Schema 65 rollback qualification
 
-Use 0.11.73 with the separately reviewed 0.11.72 rollback based on
-0.11.71. A generated rollback cannot preserve the new queue obligations.
+The first install pair was 0.11.73 with the separately reviewed 0.11.72
+rollback based on 0.11.71. For a later candidate such as 0.11.74, verify
+the latest stable tag on main and qualify its exact published wheel with
+the rollback again. A generated rollback cannot preserve the new queue
+obligations.
 Keep both on topic routing. Require attended migration, a verified archive
 reader and a populated-copy rehearsal before activation.
 

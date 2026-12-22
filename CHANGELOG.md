@@ -5,6 +5,14 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.74] - 2026-12-22
+
+- Guide Codex to ask for clarification in Telegram on new and resumed
+  turns. Owners can choose a suggested answer or write their own. Tool
+  approvals stay separate.
+- Show both pending questions and approvals in the private status widget
+  when Codex is waiting for both.
+
 ## [0.11.73] - 2026-12-21
 
 - Keep a Codex worker available after a verified owner stop. Allow a fresh
