@@ -71,7 +71,7 @@ class ControllerRetryOrchestrator:
             thread_id=message.thread_id,
             notice_message_id=message.reply_to_message_id,
         )
-        if message.chat_id == message.sender_id and source is None and preparation_source is None:
+        if message.chat_id > 0 and source is None and preparation_source is None:
             # Private replies become controls only for exact retained notices;
             # ordinary private "retry" input keeps its productive semantics.
             return None

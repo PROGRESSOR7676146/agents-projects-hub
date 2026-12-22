@@ -19,6 +19,8 @@ from .delivery_retry import delivery_retry_delay
 from .diagnostic_log import survived
 from .final_delivery import FinalDeliveryResult, deliver_final_part
 from .hub_config import HubConfig
+from .personal_chats import PERSONAL_BASE, for_agent, verify_bot
+from .personal_transport import ChatTransport
 from .private_turn_widget_sender import PrivateWidgetSender
 from .progress_delivery import ProgressDeliveryQueue
 from .progress_delivery_sender import deliver_progress
@@ -123,6 +125,7 @@ class TelegramOutboxSender:
                         f"Telegram token for external worker agent {agent_id} must be private"
                     )
                 token = agent.token_file.read_text(encoding="utf-8").strip()
+                verify_bot(for_agent(config, agent_id), token)
                 bots[agent_id] = TelegramBotApi(token)
             if config.hub_bot is not None:
                 token_file = config.hub_bot.token_file
@@ -136,7 +139,10 @@ class TelegramOutboxSender:
                 f"missing Telegram sender identity for agent: {missing[0]}"
             )
         self.config = config
-        self.telegram_bots = dict(telegram_bots)
+        self.telegram_bots = {
+            name: cast(TelegramSender, ChatTransport(config, name, telegram_bots))
+            for name in telegram_bots
+        }
         self.sender_id = sender_id
         self.state = HubState.open(
             config.state_path, codex_permission_profile=config.codex_permission_profile
@@ -671,9 +677,12 @@ class TelegramOutboxSender:
             outbox,
             state_path=self.config.state_path,
             now=now,
-            choice_telegram=self.telegram_bots.get("hub"),
+            choice_telegram=self.telegram_bots.get("hub")
+            if outbox.chat_id < PERSONAL_BASE
+            else None,
             rescue_enabled=self.config.hub_delivery_hold_recovery_enabled,
-            choose_agent=agent_id in self.config.external_worker_agent_ids
+            choose_agent=outbox.chat_id < PERSONAL_BASE
+            and agent_id in self.config.external_worker_agent_ids
             and len(self.config.external_worker_agent_ids) > 1,
         )
         self._record_delivery_result(result)

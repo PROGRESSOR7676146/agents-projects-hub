@@ -274,3 +274,26 @@ No provider RPC or schema is added. Owner: Hub maintainer. Last verified base:
 `008a1a95c78ee77893448b700ef866940c8baae1`. Next: exact-candidate source review
 and publication, supported fast evidence, then separately authorized Telegram
 acceptance. Other consequential modes remain follow-ups; closure is partial.
+
+## Why
+
+A read-only audit on 2026-09-27 found strong design and safety invariants but
+weak enforcement: a branch carried three commits on a red suite; the last
+fifteen pull requests merged without any review; `service.py` and
+`state.py` kept growing after the refactoring plan closed, with no bounded
+exception recorded; 31 production handlers swallowed exceptions silently and
+the package had no logging; CI validated freshly resolved dependencies instead
+of the lock; README still announced v0.5; and repository-complete features
+accumulated without live acceptance, contrary to product principle 10.
+
+## Owner decisions (2026-09-27)
+
+- The Claude CPA worker scaffold is fixed, reviewed and merged as a scaffold.
+  The owner later withdrew the provider-expansion gate (ADR 0045): Claude work
+  continues as editor-first under ADR 0067. The [stabilization plan](STABILIZATION_PLAN.md)
+  tracks the remaining backlog.
+- Large or lifecycle/security pull requests receive an independent review by
+  an agent that did not write them, recorded in the pull request. Merge authority
+  now follows [AGENTS.md](../../AGENTS.md#review-merge-and-scope).
+- Hotspot growth is enforced by an automated ratchet, not a report.
+- Diagnostics record exception class and a static site, never exception text.

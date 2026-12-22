@@ -265,9 +265,10 @@ def main(argv: list[str] | None = None) -> int:
 
     from .claude_host_profile import validate_host_route_settings
     from .hub_config import HubConfigError, load_hub_config
-    from .registry import ExecutionRootError, load_registry
+    from .project_resolution import ProjectResolutionError
+    from .registry import ExecutionRootError
     from .state import HubState, StateError
-    from .topic_execution import resolve_topic_execution_root
+    from .topic_execution import resolve_local_execution_root
 
     try:
         config = load_hub_config(args.config)
@@ -296,8 +297,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if not session.provider_session_id:
                 raise ValueError("this Hub session has no Claude conversation yet")
-            topic = state.get_topic(session.topic_id)
-            root = resolve_topic_execution_root(state, load_registry(config.registry_path), topic)
+            root = resolve_local_execution_root(config, state, session)
             arguments = model_effort_arguments(session.model, session.effort)
             return session.provider_session_id, root, arguments
         finally:
@@ -318,7 +318,14 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("the Hub session changed; send /local again")
     except ClaudeSessionBusy:
         return _fail("the session is busy: a Hub turn or another local CLI is running")
-    except (StateError, ExecutionRootError, KeyError, OSError, ValueError) as error:
+    except (
+        StateError,
+        ProjectResolutionError,
+        ExecutionRootError,
+        KeyError,
+        OSError,
+        ValueError,
+    ) as error:
         if lock is not None:
             os.close(lock)
         detail = str(error) if type(error) is ValueError else type(error).__name__

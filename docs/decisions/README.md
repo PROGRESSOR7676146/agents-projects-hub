@@ -167,3 +167,4 @@ introduces a durable trade-off whose rationale must outlive its implementation.
 - [0140. Unavailable forum topic](0140-unavailable-topic.md) — preserve a saved result and offer the author a private copy.
 - [0141. Supervised nightly recovery](0141-supervised-nightly-recovery.md) — recover an interrupted same-schema window and verify the archive and Telegram polling before completion.
 - [0142. Scoped Antigravity turns and native input](0142-antigravity-turns.md) — worker scope, stream, verified file snapshots and model-free return.
+- [0143. Persistent personal chats](0143-personal-chats.md) — scope private work by receiving bot and owner.

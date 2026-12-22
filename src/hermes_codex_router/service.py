@@ -10,6 +10,7 @@ import time
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from typing import Any, cast
 
 from .catalog_refresh import native_codex_catalog_source
 from .claude_catalog import controller_claude_snapshot
@@ -44,6 +45,7 @@ from .controller_commands import (
     TextCommandDecision,
 )
 from .controller_ingress_polls import ControllerIngressPolls
+from .controller_input import callback_receipt_key, controller_input, initial_offset, stop_topic
 from .controller_reserved import handle_reserved_callback, handle_reserved_message
 from .controller_result_publication import (
     PreparedResultPublication,
@@ -87,6 +89,8 @@ from .model_selection import (
 from .notice_copy import limit_notice, not_started_notice
 from .owner_decision_callback import OWNER_DECISION_PREFIXES, handle_owner_decision_callback
 from .paired_handoff_controller import settle_closeouts
+from .personal_chats import for_agent, verify_bot
+from .personal_transport import ChatTransport
 from .project_editing import ProjectEditStore
 from .project_ingress import callback_message, prepare_recipient
 from .project_onboarding import ProjectOnboardingStore
@@ -220,8 +224,9 @@ class ProjectHubService:
         except BaseException:
             self.state.close()
             raise
-        self.agent = config.require_agent("codex")
-        if self.agent.runtime != "codex" or self.agent.token_file is None:
+        self.personal = for_agent(config, ingress_identity) if direct_messages_only else None
+        self.agent = config.require_agent(self.personal.agent_id if self.personal else "codex")
+        if (not self.personal and self.agent.runtime != "codex") or self.agent.token_file is None:
             raise ServiceError("managed Codex bot is not configured")
         self.ingress_identity = ingress_identity or (
             "hub" if config.hub_bot is not None else self.agent.agent_id
@@ -256,7 +261,17 @@ class ProjectHubService:
         )
         assert ingress_token_file is not None
         token = read_telegram_token(ingress_token_file, self.ingress_identity)
+        try:
+            verify_bot(self.personal, token)
+        except ValueError:
+            self.state.close()
+            raise
         self.telegram = TelegramBotApi(token)
+        if self.personal:
+            self.telegram = cast(
+                Any,
+                ChatTransport(config, self.agent.agent_id, {self.agent.agent_id: self.telegram}),
+            )
         # Codex remains the productive provider identity. With a separate Hub
         # ingress its token is opened lazily only if this compatibility process
         # still owns Codex response delivery.
@@ -341,7 +356,8 @@ class ProjectHubService:
         force: bool = False,
     ) -> None:
         """Best-effort Controller liveness with bounded, non-secret identity only."""
-        if not getattr(self, "_publishes_controller_health", True):
+        personal = getattr(self, "personal", None)
+        if not getattr(self, "_publishes_controller_health", True) and not personal:
             return
         now_monotonic = time.monotonic()
         last_publish = getattr(self, "_health_last_publish_monotonic", 0.0)
@@ -350,7 +366,11 @@ class ProjectHubService:
         try:
             self.state.upsert_runtime_health(
                 component="controller",
-                instance_id=CONTROLLER_INSTANCE_ID,
+                instance_id=f"external-ingress-{personal.agent_id}-dm"
+                if personal
+                else CONTROLLER_INSTANCE_ID,
+                agent_id=personal.agent_id if personal else None,
+                runtime=self.agent.runtime if personal else None,
                 pid=os.getpid(),
                 process_start_marker=self._health_process_start_marker,
                 started_at=self._health_started_at,
@@ -1395,7 +1415,7 @@ class ProjectHubService:
             f"CURRENT USER COMMAND:\n{text}"
         )
 
-    def _ensure_codex_session(self, topic: TopicRecord) -> SessionRecord:
+    def _ensure_default_session(self, topic: TopicRecord) -> SessionRecord:
         session = self.state.active_session(topic.topic_id)
         if session is None:
             return self.state._sessions_state.open_empty_topic(
@@ -1405,7 +1425,7 @@ class ProjectHubService:
                 self.agent.default_effort,
             )
         if session.agent_id != self.agent.agent_id:
-            raise ServiceError("Codex is not the active agent in this topic")
+            raise ServiceError("The default provider is not active in this topic")
         return session
 
     def _ensure_provider_thread(
@@ -1854,7 +1874,7 @@ class ProjectHubService:
         if callback.data.startswith(OWNER_DECISION_PREFIXES):
             return handle_owner_decision_callback(self, callback)
         if not self.state.claim_callback(
-            callback.callback_id,
+            callback_receipt_key(callback),
             observer_agent_id=getattr(self, "ingress_identity", self.agent.agent_id),
         ):
             self.telegram.answer_callback(callback.callback_id)
@@ -2084,6 +2104,9 @@ class ProjectHubService:
         )
 
     def _project_binding_for_chat(self, chat_id: int) -> ProjectBinding:
+        personal = getattr(self, "personal", None)
+        if personal and chat_id == personal.chat_id:
+            return ProjectBinding(personal.project_id, chat_id)
         try:
             resolved = resolve_project_context(self.config, self.state, chat_id=chat_id)
         except ProjectResolutionError as exc:
@@ -2672,6 +2695,8 @@ class ProjectHubService:
             message.sender_id, message.chat_id, message.thread_id
         ):
             return False
+        if getattr(self, "personal", None):
+            return True
         if message.is_forwarded or is_emergency_stop(message.text):
             return False
         from .assessment_inputs import is_assessment_command
@@ -2717,22 +2742,15 @@ class ProjectHubService:
             raise
 
     def _handle_update(self, update: dict[str, object]) -> bool:
-        direct_messages_only = getattr(self, "direct_messages_only", False)
         ingress_identity = getattr(self, "ingress_identity", self.agent.agent_id)
-        if direct_messages_only:
-            callback = parse_direct_callback(update)
-        else:
-            callback = parse_topic_callback(update) or parse_direct_callback(update)
-        if callback is not None:
-            if (handled := handle_reserved_callback(self, callback, update)) is not None:
+        item = controller_input(self, update)
+        if isinstance(item, bool):
+            return item
+        if isinstance(item, TopicCallback):
+            if (handled := handle_reserved_callback(self, item, update)) is not None:
                 return handled
-            return self._handle_callback(callback)
-        if direct_messages_only:
-            message = parse_direct_message(update)
-        else:
-            message = parse_topic_message(update) or parse_direct_message(update)
-        if message is None:
-            return False
+            return self._handle_callback(item)
+        message = item
         if not self.config.is_authorized(message.sender_id, message.chat_id, message.thread_id):
             return False
         if (handled := handle_reserved_message(self, message, update)) is not None:
@@ -2881,35 +2899,7 @@ class ProjectHubService:
                 telegram_ingress_identity=self._telegram_group_ingress(message),
             )
         if isinstance(decision, EmergencyStopDecision):
-            active = self.state.active_session(topic.topic_id)
-            target_agent_id = active.agent_id if active is not None else self.agent.agent_id
-            request_id, cancelled, pending = self.state.request_emergency_stop(
-                topic_id=topic.topic_id,
-                chat_id=message.chat_id,
-                message_id=message.message_id,
-                target_agent_id=target_agent_id,
-                prepare_notice=(
-                    self.config.hub_bot is not None and self.config.outbox_runtime == "external"
-                ),
-            )
-            discarded_materials = self._discard_pending_materials(topic, keep_session=None)
-            discarded_materials += self._discard_terminal_materials(topic)
-            detail = "Останавливаю активную работу" if pending else "Активной работы нет"
-            if cancelled:
-                detail += f"; отменено задач в очереди: {cancelled}"
-            if message.attachments or message.unavailable_materials:
-                detail += "; вложения в команде остановки не приняты и не прочитаны"
-            if discarded_materials:
-                detail += f"; удалено ожидающих материалов: {discarded_materials}"
-            detail += "."
-            durable = (
-                self.config.hub_bot is not None
-                and self.config.outbox_runtime == "external"
-                and bool(self.state.task_notices.notices_for_stop(request_id))
-            )
-            if not durable:
-                self._send_text(message, detail)
-            return True
+            return stop_topic(self, message, topic)
         if isinstance(decision, ControlCommandDecision):
             command = decision.command
         elif isinstance(decision, ProductiveRouteDecision):
@@ -2985,7 +2975,7 @@ class ProjectHubService:
             ):
                 return False
         if command and command.name == "pilot":
-            session = self._ensure_codex_session(topic)
+            session = self._ensure_default_session(topic)
             status = "connected" if session.provider_session_id else "registered"
             self._send_text(message, f"Codex topic session is {status}.")
             return True
@@ -3069,7 +3059,7 @@ class ProjectHubService:
 
                 self._send_text(message, MANAGED_LOCAL_REFUSAL)
                 return True
-            session = self._ensure_codex_session(topic)
+            session = self._ensure_default_session(topic)
             if session.codex_permission_profile is not None:
                 from .codex_permissions import MANAGED_LOCAL_REFUSAL
 
@@ -3367,7 +3357,10 @@ class ProjectHubService:
                 )
             return True
         if command and command.name == "model":
-            self._show_provider_menu(message, topic)
+            if getattr(self, "personal", None):
+                self._show_model_menu(message, topic, self.agent.agent_id)
+            else:
+                self._show_provider_menu(message, topic)
             return True
         if command and command.name == "agent":
             if not command.arguments:
@@ -3477,7 +3470,9 @@ class ProjectHubService:
         ):
             return False
         session = (
-            self._ensure_codex_session(topic) if target_agent_id == self.agent.agent_id else active
+            self._ensure_default_session(topic)
+            if target_agent_id == self.agent.agent_id
+            else active
         )
         if session is None or session.agent_id != target_agent_id:
             return self._refuse_claimed(message, "Исполнитель изменился. Проверьте /status.")
@@ -3614,7 +3609,7 @@ class ProjectHubService:
                 else None
             )
         self.state.record_runtime_event(ingress_identity, "info", "service_started", "polling")
-        offset = self.state.get_bot_offset(ingress_identity)
+        offset = initial_offset(self, ingress_identity)
         while not stop.is_set():
             self._publish_runtime_health()
             provisioning = getattr(getattr(self, "config", None), "project_provisioning", None)

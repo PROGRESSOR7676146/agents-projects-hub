@@ -12,6 +12,7 @@ from .agent_mail_config import AgentMailConfigError, parse_agent_mail
 from .claude_catalog import CLAUDE_EFFORTS, parse_claude_catalog
 from .claude_permissions_config import ClaudeFilePermissionsConfig, parse_claude_file_permissions
 from .codex_permissions import validate_permission_profile_id
+from .personal_chats import PersonalChat, parse_chats
 from .provider_catalog import ProviderModel
 from .worker_identity import MAX_PROVIDER_WORKER_SLOTS
 
@@ -181,6 +182,7 @@ class HubConfig:
     task_no_progress_seconds: int = 300
     task_tool_no_progress_seconds: int = 1200
     direct_message_project_id: str | None = None
+    personal_chats: tuple[PersonalChat, ...] = ()
     recovery_plane: RecoveryPlaneSettings = field(
         default_factory=lambda: RecoveryPlaneSettings(
             False,
@@ -1396,6 +1398,7 @@ def load_hub_config(
     from .session_adoption_policy import validate_adoption_mode
 
     try:
+        config = replace(config, personal_chats=parse_chats(root.get("personal_chats", []), config))
         validate_managed_execution_mode(config)
         validate_adoption_mode(config)
     except ValueError as exc:

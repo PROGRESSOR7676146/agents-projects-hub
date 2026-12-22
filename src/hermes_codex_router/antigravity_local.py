@@ -28,9 +28,8 @@ def local_lock(state_path: Path, session_id: str) -> Iterator[int]:
 def main() -> int:
     from .hub_config import load_hub_config
     from .local_transfer import _antigravity_route_ids, local_resume_command
-    from .registry import load_registry
     from .state import HubState
-    from .topic_execution import resolve_topic_execution_root
+    from .topic_execution import resolve_local_execution_root
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
@@ -51,8 +50,7 @@ def main() -> int:
                 or not session.provider_session_id
             ):
                 raise ValueError("local ownership required")
-            topic = state.get_topic(session.topic_id)
-            root = resolve_topic_execution_root(state, load_registry(config.registry_path), topic)
+            root = resolve_local_execution_root(config, state, session)
             cmd = local_resume_command(
                 agent.runtime,
                 agent.executable,

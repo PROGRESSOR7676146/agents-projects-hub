@@ -45,6 +45,17 @@ def validate_execution_root(registry: ProjectRegistry, project: Project) -> Path
         root = project.root.resolve(strict=True)
         if root != project.root or not root.is_dir():
             raise ExecutionRootError()
+        if project.directory_identity is not None:
+            info = root.stat()
+            git = root / ".git"
+            if (
+                (info.st_dev, info.st_ino) != project.directory_identity
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077
+                or git.is_symlink()
+                or not git.is_dir()
+            ):
+                raise ExecutionRootError()
         if not any(
             allowed.is_absolute()
             and root.is_relative_to(allowed)

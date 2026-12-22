@@ -32,6 +32,7 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#durable-queue-and-co
     workers MUST bind each invocation to a dedicated scope that stops with the worker.
   - Claude MUST use external execution and remain text-only unless separately enabled; Hermes and
     legacy direct chats remain outside this queue.
+    Opted-in private work follows REQ-ID-008 and uses the existing worker slots.
   - One worker's failure, exhaustion or restart MUST NOT block local commands or eligible work on
     independent roots.
 - **REQ-QUEUE-003 (Implemented for Hub-owned queue consumers):** Topics MUST execute strict FIFO,

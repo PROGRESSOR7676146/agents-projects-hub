@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 
+from .personal_chats import PERSONAL_BASE
 from .state import HubState, StateError
 
 
 def requires_bound_controls(state: HubState, topic_id: int) -> bool:
-    return (
+    return state.get_topic(topic_id).chat_id >= PERSONAL_BASE or (
         state._connection.execute(
             """SELECT 1 FROM codex_session_origins o JOIN agent_sessions s
            ON s.session_id=o.session_id WHERE s.topic_id=? LIMIT 1""",

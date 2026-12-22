@@ -563,7 +563,15 @@ def _session_command(args: argparse.Namespace) -> int:
 
 def _validate_hub_command(args: argparse.Namespace) -> int:
     config = load_hub_config(args.config, allow_unbound=args.allow_unbound)
-    load_registry(config.registry_path)
+    from .hub_config import read_telegram_token
+    from .personal_chats import verify_bot
+
+    registry = load_registry(config.registry_path)
+    for route in config.personal_chats:
+        agent = config.require_agent(route.agent_id)
+        assert agent.token_file is not None
+        verify_bot(route, read_telegram_token(agent.token_file, agent.agent_id))
+        route.registry(registry, agent.display_name)
     _print(
         {
             "ok": True,
@@ -577,13 +585,15 @@ def _validate_hub_command(args: argparse.Namespace) -> int:
 
 def _serve_command(args: argparse.Namespace) -> int:
     config = load_provider_service_config(args.config, args.agent)
+    from .personal_chats import for_agent
+
     service = (
         ProjectHubService(
             config,
-            ingress_identity="codex",
+            ingress_identity=args.agent,
             direct_messages_only=config.hub_bot is not None,
         )
-        if args.agent == "codex"
+        if args.agent == "codex" or for_agent(config, args.agent) is not None
         else ExternalAgentService(config, args.agent, direct_messages_only=True)
     )
     with stop_on_signals(service, cleanup=service.close):
