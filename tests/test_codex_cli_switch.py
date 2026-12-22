@@ -164,8 +164,10 @@ class SwitchTests(fixtures.StoreFixture):
         attempt = Mock(side_effect=["overload", "passed", "overload"])
         result = gate.evidence(self.store, "b" * 40, self.new, self.old, gate=attempt)
         self.assertEqual(result["outcome"], "quarantined")
-        with self.assertRaises(ValueError):
-            gate.evidence(self.store, "b" * 40, self.new, self.old, gate=attempt)
+        self.assertEqual(
+            gate.evidence(self.store, "b" * 40, self.new, self.old, gate=attempt), result
+        )
+        self.assertEqual(attempt.call_count, 3)
         gate.evidence(self.store, "b" * 40, self.new, self.new, gate=self.gate)
 
     def test_snapshot_includes_wal_excludes_login_and_rejects_unknown_db(self):
@@ -229,3 +231,40 @@ class SwitchTests(fixtures.StoreFixture):
         )
         with self.assertRaises(ValueError):
             switch.rollback_manifest(self.window, installed, current + b" ", rollback, self.store)
+
+    def test_first_switch_records_native_pin_and_returns_to_store_seed(self):
+        original = self.root / "native"
+        original.write_bytes(b"binary")
+        original.chmod(0o500)
+        external = dict(
+            self.original, codex_binary={"path": str(original), "sha256": core.sha(original)}
+        )
+        core.write(self.manifest, external)
+        gate.evidence(self.store, SHA, self.old, self.old, gate=self.gate)
+        self.services.crash_at = "server"
+        with self.assertRaises(Crash):
+            self.run_switch()
+        self.assertEqual(self.run_switch()["outcome"], "restored")
+        self.assertEqual(core.read(self.manifest), external)
+        self.assertEqual(self.run_switch("next")["outcome"], "promoted")
+        gate.evidence(self.store, SHA, self.old, self.new, gate=self.gate)
+        back = self.tx.change("back", self.new, self.old, allowed=lambda: True, rollback=True)
+        self.assertEqual(back["outcome"], "rolled_back")
+        self.assertEqual(core.read(self.manifest), self.original)
+
+    def test_transient_rollback_start_failure_does_not_ban_return(self):
+        self.run_switch()
+        gate.evidence(self.store, SHA, self.old, self.new, gate=self.gate)
+        self.services.failure = "server"
+        self.assertEqual(
+            self.tx.change("back", self.new, self.old, allowed=lambda: True, rollback=True)[
+                "outcome"
+            ],
+            "restored",
+        )
+        self.assertEqual(
+            self.tx.change("again", self.new, self.old, allowed=lambda: True, rollback=True)[
+                "outcome"
+            ],
+            "rolled_back",
+        )

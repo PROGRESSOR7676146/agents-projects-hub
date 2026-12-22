@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -101,7 +102,7 @@ def qualify(
         ),
         "not_inactive",
     )
-    old = fetch(store, seed)
+    old = fetch(store, seed, expected_entry=pin["codex_binary"]["sha256"])
     require(old["entry_sha256"] == pin["codex_binary"]["sha256"], "seed_mismatch")
     result = gate.evidence(store, release, old, old, gate=probe)
     obj = old
@@ -123,7 +124,12 @@ def qualify(
     )
 
 
+def _deadline(*_):
+    raise TimeoutError("qualification_timeout")
+
+
 def main():
+    result: dict
     try:
         request = core.decode(sys.stdin.buffer.read(32768))
         require(
@@ -137,17 +143,45 @@ def main():
             result = status(store, manifest, release)
         elif request["action"] == "cli-qualify":
             require("CODEX_THREAD_ID" not in os.environ, "not_an_independent_operator")
-            result = qualify(store, manifest, release, request["seed"], request["candidate"])
+            signal.signal(signal.SIGALRM, _deadline)
+            signal.alarm(1400)
+            try:
+                result = qualify(store, manifest, release, request["seed"], request["candidate"])
+            finally:
+                signal.alarm(0)
         else:
             raise ValueError("unknown_action")
-    except Exception:
+    except TimeoutError:
+        result = dict(
+            schema=1, cli="codex", outcome="inconclusive", reason="timeout", service_confirmed=False
+        )
+    except Exception as error:
+        safe = {
+            "seed_mismatch",
+            "not_inactive",
+            "foreign_release",
+            "untrusted_signature",
+            "integrity_mismatch",
+            "invalid_pin",
+            "downgrade",
+            "wrong_release",
+            "invalid_stable_version",
+            "not_an_independent_operator",
+            "store_capacity",
+            "disk_reserve",
+            "version_republished",
+            "invalid_quarantine",
+            "registry_redirect",
+            "invalid_layout",
+        }
         result = dict(
             schema=1,
             cli="codex",
             outcome="refused",
-            reason="qualification_precondition",
+            reason=str(error) if str(error) in safe else "qualification_precondition",
             service_confirmed=False,
         )
+    result["release"] = CURRENT_RELEASE.git_sha
     print(json.dumps(result, sort_keys=True))
 
 

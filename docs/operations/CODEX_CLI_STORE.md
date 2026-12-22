@@ -22,6 +22,11 @@ python3 -I scripts/hub_deploy.py cli-qualify --cli codex --installation /home/ex
 The tool serializes against deploy, rejects unfinished Hub windows and archive
 holds before writing, and invokes the configured clean release's own Python.
 Qualification creates a private `codex-cli-store` below the operations directory.
+Allow roughly half a GiB per build. Inactive qualification caps the store at six
+objects and checks for two GiB of spare space beyond its archive and expanded
+tree bounds. Capacity exhaustion refuses a new version without pruning existing
+objects. The child has a 1,400 second budget within the host's 1,500 seconds.
+An expired qualification budget returns `inconclusive`.
 It never edits the server manifest, restarts units, opens the installation's
 Codex home, creates an active selection or updates terminal entries. A failure
 can leave admitted candidates and earlier evidence intact. Repeating a check
@@ -51,7 +56,7 @@ npm registry signature before extraction. Registry signatures authenticate
 registry metadata. They do not attest to the publisher's build process.
 A new registry key needs release review. Tree identity covers paths, bytes and
 execute bits. The launch module resolves the manifest entry against a committed
-selection while holding the shared lock through exec. The same local entry
+selection and keeps the shared lock until its direct child exits. The same local entry
 is intended for terminal, discovery and stdio. The separate app-server keeps
 its manifest. No production entry is repointed here.
 

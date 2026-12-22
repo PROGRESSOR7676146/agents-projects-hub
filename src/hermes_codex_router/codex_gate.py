@@ -150,8 +150,16 @@ def evidence(store: Path, release: str, obj: dict, old: dict, *, gate=run) -> di
     name = f"{release}-{old['sha256']}-{obj['sha256']}.json"
     refusal = store / "quarantine" / name
     path = store / "pairs" / name
-    require(not os.path.lexists(refusal), "quarantined")
     identity = dict(schema=1, release=release, previous=old["sha256"], candidate=obj["sha256"])
+    if os.path.lexists(refusal):
+        saved = core.read(refusal)
+        require(
+            all(saved.get(key) == value for key, value in identity.items())
+            and saved.get("outcome") == "quarantined"
+            and saved.get("reason") in (*STEPS[:-1], "post_check"),
+            "invalid_quarantine",
+        )
+        return saved
     if os.path.lexists(path):
         saved = core.read(path)
         require(

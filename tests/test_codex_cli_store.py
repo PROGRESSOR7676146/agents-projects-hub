@@ -157,8 +157,8 @@ class StoreTests(StoreFixture):
         )
         before = manifest.read_bytes()
 
-        def fetch(store, version):
-            return npm.publish(store, version, package(version), now=10)
+        def fetch(store, version, **options):
+            return npm.publish(store, version, package(version), now=10, **options)
 
         with patch("hermes_codex_router.codex_gate.run", return_value="passed") as probe:
             result = qualify(
@@ -248,3 +248,30 @@ class StoreTests(StoreFixture):
             reply["release"] = rev
             reply["outcome"] = "unknown"
             self.assertEqual(deploy.main(argv, runner=run), 3)
+            reply["outcome"] = "passed"
+            self.assertEqual(deploy.main(argv, runner=run), 3)
+            reply["outcome"] = "refused"
+            del reply["release"]
+            self.assertEqual(deploy.main(argv, runner=run), 3)
+
+    def test_foreign_seed_writes_no_admission(self):
+        with self.assertRaisesRegex(ValueError, "seed_mismatch"):
+            npm.publish(self.store, "1.2.3", package(), now=10, expected_entry="b" * 64)
+        self.assertFalse(list((self.store / "candidates").iterdir()))
+        self.assertFalse(list((self.store / "objects").iterdir()))
+
+    def test_initialization_failure_leaves_no_partial_store(self):
+        store = self.root / "another"
+        with patch.object(core, "write", side_effect=OSError), self.assertRaises(OSError):
+            core.initialize(store, "codex")
+        self.assertFalse(store.exists())
+        core.initialize(store, "codex")
+
+    def test_capacity_refusal_preserves_admitted_object(self):
+        first = npm.publish(self.store, "1.2.3", package(), now=10)
+        with (
+            patch.object(npm, "MAX_OBJECTS", 1),
+            self.assertRaisesRegex(ValueError, "store_capacity"),
+        ):
+            npm.publish(self.store, "1.2.4", package("1.2.4"), now=11)
+        self.assertTrue(npm.verify(self.store, first).exists())

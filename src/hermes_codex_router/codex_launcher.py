@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import signal
+import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -50,9 +52,18 @@ def main() -> int:
     root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
         inputs = core.read(root / "agents-projects-hub" / "codex-launch.json")
-        with launch(Path(inputs["store"]), Path(inputs["manifest"])) as (entry, fd, env):
-            os.set_inheritable(fd, True)
-            os.execve(entry, [entry, *sys.argv[1:]], env)
+        with launch(Path(inputs["store"]), Path(inputs["manifest"])) as (entry, _, env):
+            # Only this guardian owns the shared lock. A long-lived tool started by
+            # the terminal must not postpone all later switches after Codex exits.
+            with subprocess.Popen([entry, *sys.argv[1:]], env=env, close_fds=True) as child:
+
+                def forward(signum, _frame):
+                    child.send_signal(signum)
+
+                for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+                    signal.signal(signum, forward)
+                code = child.wait()
+                return code if code >= 0 else 128 - code
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         print("Codex unavailable: selection busy, unfinished or unverified", file=sys.stderr)
         return 1

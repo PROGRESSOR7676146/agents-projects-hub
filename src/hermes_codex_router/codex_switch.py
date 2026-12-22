@@ -159,6 +159,24 @@ class Transaction:
         self.pending.unlink()
         core.sync(self.store)
 
+    def _predecessor(self, original, obj):
+        if original == pin(self.store, obj):
+            return True
+        # Before activation the manifest still names the original native file.
+        # A later deliberate rollback must use the verified store seed.
+        if os.path.lexists(self.store / "active.json"):
+            return False
+        path = Path(original["path"])
+        return (
+            path.is_absolute()
+            and path.resolve() == path
+            and path.is_file()
+            and not path.stat().st_mode & 0o222
+            and os.access(path, os.X_OK)
+            and original["sha256"] == obj["entry_sha256"] == core.sha(path)
+            and gate.evidence(self.store, self.release, obj, obj, gate=None)["outcome"] == "passed"
+        )
+
     def _recover(self, pending):
         run = pending["run_id"]
         before = base64.b64decode(pending["before"], validate=True)
@@ -177,7 +195,7 @@ class Transaction:
             self._service(pending, pending["success"], current)
             return
         require(
-            core.decode(before)["codex_binary"] == pin(self.store, pending["old"]), "rollback_pin"
+            self._predecessor(core.decode(before)["codex_binary"], pending["old"]), "rollback_pin"
         )
         self.services.stop_workers(pending["workers"])
         self.services.stop_server()
@@ -200,7 +218,7 @@ class Transaction:
         require(
             len(before) <= 16384
             and previous["hub_git_sha"] == self.release
-            and previous["codex_binary"] == pin(self.store, old),
+            and self._predecessor(previous["codex_binary"], old),
             "wrong_predecessor",
         )
         target = dict(previous, codex_binary=pin(self.store, new))
@@ -242,7 +260,18 @@ class Transaction:
             self.services.verify_server(target)
         except Exception:
             name = f"{self.release}-{old['sha256']}-{new['sha256']}.json"
-            core.write(self.store / "quarantine" / name, dict(amendment, reason="post_check"))
+            if not rollback:
+                core.write(
+                    self.store / "quarantine" / name,
+                    dict(
+                        schema=1,
+                        release=self.release,
+                        previous=old["sha256"],
+                        candidate=new["sha256"],
+                        outcome="quarantined",
+                        reason="post_check",
+                    ),
+                )
             raise
         require(core.sha(self.manifest) == amendment["new"], "foreign_manifest")
         core.write(self._amendment(run), amendment)

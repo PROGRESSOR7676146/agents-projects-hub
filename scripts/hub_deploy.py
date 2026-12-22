@@ -4092,12 +4092,14 @@ def claude_restore_main(
 
 def codex_store_main(args, runner, runtime_owner):
     """Run only the verified installed adapter, holding the same lock as Hub releases."""
+    release = None
     try:
         installation = load_installation(Path(args.installation))
         with _lock(installation):
             if args.action == "cli-qualify":
                 _unfinished(installation, args.installation)
             active = configured_release(installation, runner, runtime_owner)
+            release = active["git_sha"]
             _check_runtime(runner, active, "Codex gate runtime changed")
             request = dict(
                 action=args.action,
@@ -4119,25 +4121,25 @@ def codex_store_main(args, runner, runtime_owner):
                 timeout=1500,
             )
             report = claude_store.strict_json(result.stdout)
+            accepted = (
+                {"inactive", "current", "service_pending", "inspection_required", "refused"}
+                if args.action == "cli-status"
+                else {"passed", "inconclusive", "quarantined", "refused"}
+            )
             need(
-                report.get("outcome")
-                in {
-                    "inactive",
-                    "current",
-                    "passed",
-                    "inconclusive",
-                    "quarantined",
-                    "service_pending",
-                    "inspection_required",
-                    "refused",
-                }
+                report.get("outcome") in accepted
                 and report.get("cli") == "codex"
                 and report.get("schema") == 1
-                and (
-                    report.get("release") == active["git_sha"] or report.get("outcome") == "refused"
-                ),
+                and report.get("release") == release,
                 "invalid Codex store reply",
             )
+    except subprocess.TimeoutExpired:
+        report = dict(
+            schema=1,
+            cli="codex",
+            outcome="inconclusive" if args.action == "cli-qualify" else "refused",
+            reason="timeout",
+        )
     except (
         OSError,
         ValueError,
@@ -4148,6 +4150,8 @@ def codex_store_main(args, runner, runtime_owner):
         subprocess.SubprocessError,
     ):
         report = {"schema": 1, "cli": "codex", "outcome": "refused", "reason": "store_unavailable"}
+    if release is not None:
+        report["release"] = release
     print(json.dumps(report, sort_keys=True))
     return {
         "inactive": 0,

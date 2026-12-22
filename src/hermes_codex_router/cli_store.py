@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import tempfile
 import time
@@ -133,14 +134,20 @@ def check(store: Path, name: str) -> None:
 def initialize(store: Path, name: str) -> None:
     """The caller holds the installation's deploy lock. Never adopt an unknown tree."""
     _location(store)
-    store.mkdir(mode=0o700, exist_ok=True)
-    private_dir(store)
-    if not any(store.iterdir()):
-        for child in DIRECTORIES:
-            (store / child).mkdir(mode=0o700)
-        (store / "launch.lock").touch(mode=0o600, exist_ok=False)
-        write(store / "store.json", {"schema": 1, "component": name + "-cli-store"})
-        sync(store.parent)
+    if store.exists():
+        private_dir(store)
+    if not store.exists() or not any(store.iterdir()):
+        staging = Path(tempfile.mkdtemp(prefix=".cli-init-", dir=store.parent))
+        try:
+            for child in DIRECTORIES:
+                (staging / child).mkdir(mode=0o700)
+            (staging / "launch.lock").touch(mode=0o600, exist_ok=False)
+            write(staging / "store.json", {"schema": 1, "component": name + "-cli-store"})
+            staging.rename(store)
+            sync(store.parent)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
     check(store, name)
 
 

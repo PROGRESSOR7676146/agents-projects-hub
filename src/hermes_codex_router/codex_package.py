@@ -27,6 +27,7 @@ KEY_ID = "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
 KEY_DER = base64.b64decode(
     "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g=="
 )
+MAX_OBJECTS = 6
 MAX_ARCHIVE = 320 << 20
 MAX_EXPANDED = 900 << 20
 
@@ -186,13 +187,28 @@ def remove_tree(tree: Path) -> None:
     shutil.rmtree(tree)
 
 
-def publish(store: Path, version: str, archive: BinaryIO, *, now: float) -> dict:
+def publish(
+    store: Path, version: str, archive: BinaryIO, *, now: float, expected_entry: str | None = None
+) -> dict:
     """Internal publishing step. The caller authenticated the open file under deploy lock."""
     core.stable(version)
-    tmp = Path(tempfile.mkdtemp(dir=store / "objects"))
+    objects = store / "objects"
+    # A killed admission cannot publish an unfinished tree. Only our reserved
+    # scratch prefix is reclaimable under the installation lock.
+    for stale in objects.glob(".extract-*"):
+        if stale.is_dir() and not stale.is_symlink() and stale.stat().st_uid == os.getuid():
+            remove_tree(stale)
+    require(
+        os.path.lexists(store / "candidates" / (version + ".json"))
+        or len(list(objects.iterdir())) < MAX_OBJECTS,
+        "store_capacity",
+    )
+    tmp = Path(tempfile.mkdtemp(dir=objects, prefix=".extract-"))
     try:
         _extract(archive, tmp)
         _layout(tmp, version)
+        entry_sha = core.sha(tmp / ENTRY)
+        require(expected_entry is None or expected_entry == entry_sha, "seed_mismatch")
         digest = core.tree_digest(tmp, seal=True)
         target = store / "objects" / digest
         path = store / "candidates" / (version + ".json")
@@ -204,7 +220,7 @@ def publish(store: Path, version: str, archive: BinaryIO, *, now: float) -> dict
         obj = {
             "version": version,
             "sha256": digest,
-            "entry_sha256": core.sha(tmp / ENTRY),
+            "entry_sha256": entry_sha,
             "admitted_at": int(now),
         }
         if os.path.lexists(target):
@@ -219,9 +235,17 @@ def publish(store: Path, version: str, archive: BinaryIO, *, now: float) -> dict
             remove_tree(tmp)
 
 
-def admit(store: Path, version: str, metadata: dict, archive: BinaryIO, *, now: float) -> dict:
+def admit(
+    store: Path,
+    version: str,
+    metadata: dict,
+    archive: BinaryIO,
+    *,
+    now: float,
+    expected_entry: str | None = None,
+) -> dict:
     authenticate(version, metadata, archive)
-    return publish(store, version, archive, now=now)
+    return publish(store, version, archive, now=now, expected_entry=expected_entry)
 
 
 class _Direct(urllib.request.HTTPRedirectHandler):
@@ -240,11 +264,14 @@ def _fetch(url: str, output: BinaryIO, limit: int) -> None:
             output.write(chunk)
 
 
-def fetch(store: Path, version: str) -> dict:
+def fetch(store: Path, version: str, *, expected_entry: str | None = None) -> dict:
     url = _url(version)
+    require(shutil.disk_usage(store).free > MAX_ARCHIVE + MAX_EXPANDED + (2 << 30), "disk_reserve")
     with tempfile.TemporaryFile(dir=store) as meta, tempfile.TemporaryFile(dir=store) as archive:
         _fetch(f"{ORIGIN}/@openai%2fcodex/{version}-linux-x64", meta, 1 << 20)
         meta.seek(0)
         metadata = core.decode(meta.read())
         _fetch(url, archive, MAX_ARCHIVE)
-        return admit(store, version, metadata, archive, now=time.time())
+        return admit(
+            store, version, metadata, archive, now=time.time(), expected_entry=expected_entry
+        )
