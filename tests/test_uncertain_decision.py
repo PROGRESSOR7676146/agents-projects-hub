@@ -685,7 +685,29 @@ class WorkerOfferTests(_StateFixture):
         worker.config = SimpleNamespace(hub_uncertain_decision_enabled=config_on)  # type: ignore[assignment]
         worker.state = self.state
         worker.adapter = adapter
+        worker._agy_proof_job = None
         return worker
+
+    def test_antigravity_requires_its_own_scope_proof(self) -> None:
+        from types import SimpleNamespace
+
+        job = self.enqueue(50)
+        for status in (True, False):
+            adapter = SimpleNamespace(
+                confirm_owned_claude_exit=lambda: True,
+                confirm_owned_antigravity_exit=lambda: status,
+            )
+            worker = self.worker(runtime="antigravity", adapter=adapter)
+            worker._agy_proof_job = "previous-job"
+            self.assertFalse(worker._offers_decision(job))
+            worker._agy_proof_job = job.job_id
+            self.assertEqual(worker._offers_decision(job), status)
+        self.assertFalse(
+            self.worker(
+                runtime="antigravity",
+                adapter=SimpleNamespace(confirm_owned_claude_exit=lambda: True),
+            )._offers_decision(job)
+        )
 
     def test_offer_requires_enabled_claude_and_a_positive_exit_proof(self) -> None:
         from types import SimpleNamespace

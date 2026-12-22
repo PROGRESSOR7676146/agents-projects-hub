@@ -771,7 +771,7 @@ class ProviderJobsStateFacade:
                         _parallel_worker_declarations(contender_agent)[
                             : capacities.get(contender_agent, 1)
                         ]
-                        if contender_agent in {"codex", "claude"}
+                        if contender_agent in {"codex", "claude", "antigravity"}
                         else (f"{contender_agent}-worker",)
                     )
                     if instance_id in expected_ids and instance_id not in busy_workers:

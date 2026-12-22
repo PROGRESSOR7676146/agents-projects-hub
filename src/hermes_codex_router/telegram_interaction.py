@@ -3,7 +3,7 @@ from __future__ import annotations
 TELEGRAM_CONTRACT_VERSION = 1
 CODEX_TELEGRAM_CONTRACT_VERSION = 3
 # Runtimes whose interim messages reach the user during the turn.
-_PROGRESS_RUNTIMES = frozenset({"codex", "claude"})
+_PROGRESS_RUNTIMES = frozenset({"codex", "claude", "antigravity"})
 TLIVE_APPROVAL_ONLY_MARKER = "TLIVE APPROVAL-ONLY SESSION"
 
 # Provider parity is deliberately phased. Keep prompt-fallback runtimes on the

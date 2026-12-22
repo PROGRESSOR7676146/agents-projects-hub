@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Literal, Sequence
+from typing import Callable, Literal, Sequence, TypedDict
 
 from .artifacts import (
     ValidatedArtifact,
@@ -457,6 +457,10 @@ def wait_for_codex_provider_turn(
     return client.wait_for_turn(turn_id)
 
 
+class _TimeoutOverride(TypedDict, total=False):
+    timeout: float
+
+
 def invoke_external_provider_turn(
     adapter: ExternalCliAdapter,
     job: ProviderJobRecord,
@@ -473,6 +477,8 @@ def invoke_external_provider_turn(
     claude_permission_wait: PermissionWaitClock | None = None,
     claude_images: tuple[VerifiedClaudeImage, ...] = (),
     pending_stop_request: Callable[[], str | None] | None = None,
+    antigravity_seconds: int = 900,
+    antigravity_progress: Callable[[str, int, str], None] | None = None,
     claude_corrections: ClaudeCorrectionCallbacks | None = None,
 ) -> ExternalTurnResult:
     """Invoke one external CLI turn from an immutable job snapshot."""
@@ -504,9 +510,9 @@ def invoke_external_provider_turn(
                 claude_images=claude_images,
                 claude_corrections=claude_corrections,
                 **(
-                    {"timeout": HOST_TURN_SECONDS}
+                    _TimeoutOverride(timeout=HOST_TURN_SECONDS)
                     if isinstance(claude_sandbox, ClaudeHostConfig)
-                    else {}
+                    else _TimeoutOverride()
                 ),
             )
         except ClaudeProcessStopped as exc:
@@ -528,6 +534,29 @@ def invoke_external_provider_turn(
         ):
             raise ClaudeStreamError("claude returned a different session or runtime")
         return result
+    if getattr(adapter, "runtime", None) == "antigravity":
+        from .external_runtime import ExternalTurnInterrupted
+
+        try:
+            return adapter.run_turn(
+                cwd=project.root,
+                prompt=prompt,
+                session_id=job.provider_session_id,
+                model=job.model if job.model != "provider-selected" else None,
+                effort=job.effort,
+                interrupt_prepared=interrupt_prepared,
+                staging_dir=staging_dir,
+                timeout=antigravity_seconds,
+                on_antigravity_progress=antigravity_progress,
+            )
+        except ExternalTurnInterrupted as exc:
+            if (
+                pending_stop_request
+                and (request := pending_stop_request())
+                and adapter.confirm_owned_antigravity_exit()
+            ):
+                raise ProviderTurnStopped(request) from exc
+            raise
     return adapter.run_turn(
         cwd=project.root,
         prompt=prompt,

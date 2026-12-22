@@ -270,38 +270,101 @@ class PersonalChatTests(unittest.TestCase):
                 prepare(config, "claude", 42)
         self.assertNotIn("personal_chats", json.loads(self.path.read_text()))
 
+    def add_external_bot(self, name: str, number: int) -> Path:
+        root = self.base / name
+        init_git_root(root)
+        root.chmod(0o700)
+        token = self.base / f"{name}-token"
+        token.write_text(f"{555000 + number}:example-secret")
+        token.chmod(0o600)
+        self.doc["agents"].append(
+            dict(
+                agent_id=name,
+                runtime=name,
+                display_name=name,
+                telegram_username=f"example_{name}_bot",
+                token_file=str(token),
+            )
+        )
+        self.doc["external_worker_agent_ids"].append(name)
+        self.doc["personal_chats"].append(
+            dict(
+                agent_id=name,
+                owner_user_id=42,
+                bot_user_id=555000 + number,
+                root=str(root),
+                device=root.stat().st_dev,
+                inode=root.stat().st_ino,
+            )
+        )
+        self.save()
+        return root
+
+    def test_antigravity_local_rechecks_the_personal_folder_and_returns(self) -> None:
+        from hermes_codex_router import antigravity_local
+
+        root = self.add_external_bot("antigravity", 2)
+        hub_token = self.base / "hub-token"
+        hub_token.write_text("987654:example-secret")
+        hub_token.chmod(0o600)
+        service = self.open_bot("antigravity")
+        self.assertTrue(service.handle_update(self.message(10, "/start")))
+        assert service.personal
+        topic = service.state.find_topic(service.personal.chat_id, 1)
+        assert topic
+        session = service.state.active_session(topic.topic_id)
+        assert session
+        service.state.bind_provider_session(session.session_id, "example-conversation", None)
+        self.assertTrue(service.handle_update(self.message(11, "/local")))
+        self.assertEqual(service.state.get_session(session.session_id).writer_mode, "local")
+        args = ["agy-local", "--config", str(self.path), session.session_id]
+        with patch("sys.argv", args), patch.object(antigravity_local, "subprocess") as runner:
+            runner.run.return_value.returncode = 0
+            self.assertEqual(antigravity_local.main(), 0)
+            self.assertEqual(runner.run.call_args.kwargs["cwd"], root)
+            self.assertIn("example-conversation", runner.run.call_args.args[0])
+            moved = root.with_name("moved")
+            root.rename(moved)
+            init_git_root(root)
+            root.chmod(0o700)
+            with self.assertRaises(ProjectResolutionError):
+                antigravity_local.main()
+            runner.run.assert_called_once()
+            root.rename(root.with_name("replacement"))
+            moved.rename(root)
+        self.assertTrue(service.handle_update(self.message(12, "/return")))
+        self.assertEqual(service.state.get_session(session.session_id).writer_mode, "telegram")
+        self.assertEqual(service.state.provider_jobs_for_topic(topic.topic_id), ())
+
+    def test_old_offset_store_must_be_upgraded_before_switching_the_poller(self) -> None:
+        from hermes_codex_router import migrations
+        from hermes_codex_router.controller_input import initial_offset
+        from hermes_codex_router.state import HubState, StateError
+        from tests.schema_fixtures import project_historical_database
+
+        self.add_external_bot("opencode", 1)
+        source = self.base / "fixture.db"
+        old = HubState.open(source)
+        old.set_bot_offset("opencode", 400)
+        old.close()
+        path = self.base / "state-opencode-dm.db"
+        project_historical_database(source, path, 65)
+        original = path.read_bytes()
+        service = self.open_bot("opencode")
+        with self.assertRaisesRegex(StateError, "state_schema_unsupported"):
+            initial_offset(service, "opencode")
+        self.assertEqual(path.read_bytes(), original)
+        self.assertIsNone(service.state.get_bot_offset("opencode"))
+        upgrade = migrations.migrate_database(path)
+        self.assertIsNotNone(upgrade.backup_path)
+        self.assertEqual(initial_offset(service, "opencode"), 400)
+
     def test_external_bots_keep_legacy_offset_and_use_distinct_roots(self) -> None:
         from hermes_codex_router.controller_input import initial_offset
         from hermes_codex_router.state import HubState
 
         for number, name in enumerate(("opencode", "antigravity"), start=1):
-            root = self.base / name
-            init_git_root(root)
-            root.chmod(0o700)
-            token = self.base / f"{name}-token"
-            token.write_text(f"{555000 + number}:example-secret")
-            token.chmod(0o600)
-            self.doc["agents"].append(
-                dict(
-                    agent_id=name,
-                    runtime=name,
-                    display_name=name,
-                    telegram_username=f"example_{name}_bot",
-                    token_file=str(token),
-                )
-            )
-            self.doc["external_worker_agent_ids"].append(name)
-            self.doc["personal_chats"].append(
-                dict(
-                    agent_id=name,
-                    owner_user_id=42,
-                    bot_user_id=555000 + number,
-                    root=str(root),
-                    device=root.stat().st_dev,
-                    inode=root.stat().st_ino,
-                )
-            )
-            self.save()
+            root = self.add_external_bot(name, number)
             path = self.base / f"state-{name}-dm.db"
             old = HubState.open(path)
             old.set_bot_offset(name, 400)

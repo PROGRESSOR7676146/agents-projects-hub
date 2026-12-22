@@ -21,7 +21,7 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#identity-and-interaction).
   until local confirmation; Telegram MUST NOT rebind roots.
 - **REQ-ID-007 (Accepted):** Saved sessions MAY be resumed on explicit switching; Hub MUST NOT merge
   native histories or allow direct input to a dormant session.
-- **REQ-ID-008 (Implemented behind local configuration, ADR 0142):** An opted-in personal
+- **REQ-ID-008 (Implemented behind local configuration, ADR 0143):** An opted-in personal
   provider chat MUST use a private persistent Git directory per receiving bot and owner.
   New conversations and model changes MUST keep its files. Replace conversation context
   only on an explicit reset or handoff. Never migrate old sessions or fall back to a
@@ -104,11 +104,15 @@ addressing (ADR 0111).
   receives the full current contract in its system prompt on every invocation, whatever its
   acknowledged version (ADR 0013); other sessions receive it until a successful turn acknowledges
   it, then bounded reminders.
-  - Runtimes with interim delivery (Codex, Claude) MUST be asked for an early message stating
+  - Runtimes with interim delivery (Codex, Claude and queued Antigravity) MUST be asked for an early message stating
     how the request was understood (goal, reasons, context, scope, approach) and for progress at
     milestones and at least every ten minutes; Claude texts followed by a tool call or a newer
     native request MUST be submitted to the progress outbox, subject to its rate limit and
     supersession, and the final answer MUST NOT be submitted as progress (ADR 0099).
+  - Antigravity workers MUST submit only completed public response text followed by a tool
+    step as agent progress. Hub MAY identify the first tool start when the agent is silent.
+    The final step MUST match the successful result for the same conversation.
+    Tool output, thoughts and unknown event payloads MUST stay private (ADR 0142).
 - **REQ-UX-002 (Implemented):** Replies MUST be concise, outcome-first and copyable, with restrained
   emoji and visible progress but no hidden reasoning. Materially missing audience, facts, format or
   language MUST prompt one focused question before drafting; presentation notes cannot change safety
@@ -190,6 +194,9 @@ addressing (ADR 0111).
     while the tail turn still collects its burst MUST join it (ADR 0111).
   - Unsupported, excessive or unavailable content MUST fail visibly; metadata alone is not reading,
     and the Bot API's 20 MiB file limit remains.
+  - Queued Antigravity MAY receive PNG, JPEG, PDF and bounded XLSX via verified per-job
+    snapshots. Hub MUST NOT render or extract documents. File availability MUST NOT imply
+    native understanding. Malformed, unsupported and oversized files require visible refusal.
   - Claude images require explicit default-off opt-in, verified original bytes and disabled tools;
     protected file tools MUST NOT be combined with images. The unconfined `host` profile MAY carry
     images in the initial frame of its streamed input channel, with `claude_stream_input` enabled

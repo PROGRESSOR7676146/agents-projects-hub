@@ -160,7 +160,7 @@ class IncomingMaterialsStateFacade:
             )
             if material.status == "stored":
                 if (
-                    material.content_kind not in {"text", "image"}
+                    material.content_kind not in {"text", "image", "document"}
                     or storage_path is None
                     or material.byte_size is None
                     or material.sha256 is None

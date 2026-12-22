@@ -197,6 +197,8 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 
 ## Live-acceptance backlog
 
+- Antigravity workers with schema 66 await the [scoped turn and attachment checks](../decisions/0142-antigravity-turns.md#acceptance).
+
 Assigned agent sessions run the technical items through the owner's test
 accounts; the owner accepts what depends on intent, such as the widget's look
 ([ADR 0121](../decisions/0121-agents-run-technical-live-checks.md)).
@@ -233,6 +235,10 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   menu offers an older Anthropic version that completes a turn; the Codex menu still matches the
   route.
 
+- [Codex store](CODEX_CLI_STORE.md) (ADR 0129). Pending service and worker
+  integration, boot and deploy fences, all launch paths, stopped-state
+  checks, Hub release → Codex change → Hub rollback, cold restore and a
+  qualified nightly kit. Activation requires a separate owner request.
 - Claude CLI store (ADR 0113, v0.11.32): pending the migration deploy, the host update
   tool's nightly `claude-promote` call and the first promotion and rollback in
   the installed system. Capture and ordinary cold restore with a rollback

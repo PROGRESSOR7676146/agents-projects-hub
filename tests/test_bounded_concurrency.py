@@ -153,6 +153,37 @@ class BoundedConcurrencyTests(unittest.TestCase):
             )
         )
 
+    def test_three_antigravity_workers_lease_distinct_roots_and_share_global_limit(self) -> None:
+        for index in range(1, 5):
+            topic, session = self.topic_session(
+                project_id=f"example-project-{index}",
+                thread_id=1250 + index,
+                agent_id="antigravity",
+                root=self.base / f"antigravity-root-{index}",
+            )
+            self.enqueue(topic, session, 925 + index)
+        for slot in range(1, 4):
+            worker_id = "antigravity-worker" if slot == 1 else f"antigravity-worker-{slot}"
+            lease = self.state.lease_provider_job(
+                "antigravity",
+                worker_id,
+                max_parallel_roots=3,
+                scheduler_agents=("antigravity",),
+                agent_capacities={"antigravity": 3},
+            )
+            self.assertIsNotNone(lease)
+            assert lease is not None and lease.lease_token is not None
+            self.state.mark_provider_job_executing(lease.job_id, lease.lease_token)
+        self.assertIsNone(
+            self.state.lease_provider_job(
+                "antigravity",
+                "antigravity-worker-4",
+                max_parallel_roots=4,
+                scheduler_agents=("antigravity",),
+                agent_capacities={"antigravity": 3},
+            )
+        )
+
     def test_claude_slot_declaration_preserves_rolling_global_reduction(self) -> None:
         clock = datetime.now(timezone.utc)
         for index in range(1, 4):

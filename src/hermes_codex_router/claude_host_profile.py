@@ -78,7 +78,7 @@ def validate_host_result(result: subprocess.CompletedProcess[str], session_id: s
 
 
 CLEANUP_TIMEOUT = 10.0
-_SCOPE_NAME = re.compile(r"hub-claude-host-[0-9a-f]{12}\.scope\Z")
+_SCOPE_NAME = re.compile(r"hub-(?:claude-host|antigravity)-[0-9a-f]{12}\.scope\Z")
 _SERVICE_NAME = re.compile(r"[A-Za-z0-9_.:@\\-]+\.service\Z")
 
 
@@ -111,9 +111,12 @@ class ClaudeHostScopes:
         self,
         unavailable: Callable[[str, str], Exception],
         owner: Callable[[], str | None] = owning_service,
+        *,
+        antigravity: bool = False,
     ) -> None:
         self._unavailable = unavailable
         self._owner = owner
+        self._prefix = "antigravity" if antigravity else "claude-host"
         self._systemd_run: str | None = None
         self._systemctl: str | None = None
         self.pending: set[str] = set()
@@ -214,7 +217,7 @@ class ClaudeHostScopes:
         if not environment.get("INVOCATION_ID"):
             yield lambda argv: argv
             return
-        unit = f"hub-claude-host-{uuid.uuid4().hex[:12]}.scope"
+        unit = f"hub-{self._prefix}-{uuid.uuid4().hex[:12]}.scope"
         owner = self._owner()
         if not _SCOPE_NAME.fullmatch(unit) or owner is None:
             raise self._unavailable(

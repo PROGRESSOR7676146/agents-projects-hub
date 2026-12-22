@@ -5,6 +5,10 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Antigravity project turns can report progress, read verified PNG, JPEG, PDF
+  and XLSX files, run with separate slots and return from a local CLI without
+  a summary call. Installation requires a schema-66 rollback reader.
+
 ## [0.11.74] - 2026-12-22
 
 - Guide Codex to ask for clarification in Telegram on new and resumed

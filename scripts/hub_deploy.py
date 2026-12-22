@@ -52,6 +52,7 @@ BASE_UNITS = (
     "agents-projects-hub-worker@.service",
     "agents-projects-hub-codex-worker@.service",
     "agents-projects-hub-claude-worker@.service",
+    "agents-projects-hub-antigravity-worker@.service",
     "agents-projects-hub-sender.service",
     "agents-projects-hub-project-provisioner.service",
     "agents-projects-hub-monitor.service",
@@ -4090,6 +4091,80 @@ def claude_restore_main(
     return claude_store.EXIT[result["outcome"]]
 
 
+def codex_store_main(args, runner, runtime_owner):
+    """Run only the verified installed adapter, holding the same lock as Hub releases."""
+    release = None
+    try:
+        installation = load_installation(Path(args.installation))
+        with _lock(installation):
+            if args.action == "cli-qualify":
+                _unfinished(installation, args.installation)
+            active = configured_release(installation, runner, runtime_owner)
+            release = active["git_sha"]
+            _check_runtime(runner, active, "Codex gate runtime changed")
+            request = dict(
+                action=args.action,
+                release=active["git_sha"],
+                manifest=installation["codex_manifest"],
+                store=str(Path(installation["ops_dir"]) / "codex-cli-store"),
+                seed=args.seed_version,
+                candidate=args.candidate_version,
+            )
+            result = runner(
+                [
+                    str(Path(active["root"]) / "venv/bin/python"),
+                    "-I",
+                    "-B",
+                    "-m",
+                    "hermes_codex_router.codex_store_command",
+                ],
+                input=json.dumps(request),
+                timeout=1500,
+            )
+            report = claude_store.strict_json(result.stdout)
+            accepted = (
+                {"inactive", "current", "service_pending", "inspection_required", "refused"}
+                if args.action == "cli-status"
+                else {"passed", "inconclusive", "quarantined", "refused"}
+            )
+            need(
+                report.get("outcome") in accepted
+                and report.get("cli") == "codex"
+                and report.get("schema") == 1
+                and report.get("release") == release,
+                "invalid Codex store reply",
+            )
+    except subprocess.TimeoutExpired:
+        report = dict(
+            schema=1,
+            cli="codex",
+            outcome="inconclusive" if args.action == "cli-qualify" else "refused",
+            reason="timeout",
+        )
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        Refused,
+        subprocess.SubprocessError,
+    ):
+        report = {"schema": 1, "cli": "codex", "outcome": "refused", "reason": "store_unavailable"}
+    if release is not None:
+        report["release"] = release
+    print(json.dumps(report, sort_keys=True))
+    return {
+        "inactive": 0,
+        "current": 0,
+        "passed": 0,
+        "inconclusive": 1,
+        "quarantined": 1,
+        "service_pending": 2,
+        "inspection_required": 2,
+    }.get(report["outcome"], 3)
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -4111,6 +4186,8 @@ def main(
             "rollback",
             "status",
             "reconfigure",
+            "cli-status",
+            "cli-qualify",
             *CLAUDE_ACTIONS,
             "claude-capture",
             "claude-restore",
@@ -4128,6 +4205,8 @@ def main(
     parser.add_argument("--drop-amendments", action="store_true")
     parser.add_argument("--candidate")
     parser.add_argument("--candidate-version")
+    parser.add_argument("--seed-version")
+    parser.add_argument("--cli", choices=("codex",))
     parser.add_argument("--into")
     parser.add_argument("--wait")
     parser.add_argument("--from", dest="source")
@@ -4137,6 +4216,17 @@ def main(
         help="claude-restore only: start a new rollback history at the captured active CLI",
     )
     args = parser.parse_args(argv)
+    if args.action in ("cli-status", "cli-qualify"):
+        allowed = {"action", "installation", "cli"}
+        if args.action == "cli-qualify":
+            allowed.update({"seed_version", "candidate_version"})
+        if not all(getattr(args, k) for k in allowed) or any(
+            value for k, value in vars(args).items() if k not in allowed
+        ):
+            parser.error("specify --cli codex, and both versions only for cli-qualify")
+        return codex_store_main(args, runner, runtime_owner)
+    if args.cli is not None or args.seed_version is not None:
+        parser.error("--cli and --seed-version belong to CLI store operations")
     if args.as_baseline and (
         args.action != "claude-restore"
         or "--as-baseline" not in (sys.argv[1:] if argv is None else argv)

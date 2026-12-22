@@ -2863,17 +2863,23 @@ class ProjectHubService:
         if isinstance(decision, PassiveForwardDecision):
             if self.state.message_already_observed(message.chat_id, message.message_id):
                 return False
+            forwarded_session = self.state.active_session(topic.topic_id)
             forwarded_materials: tuple[IncomingMaterialDraft, ...] = ()
             if message.attachments or message.unavailable_materials:
                 try:
                     forwarded_materials = receive_incoming_materials(
-                        message, telegram=self.telegram, state_path=self.config.state_path
+                        message,
+                        telegram=self.telegram,
+                        state_path=self.config.state_path,
+                        antigravity=self.config.require_agent(
+                            forwarded_session.agent_id if forwarded_session else self.agent.agent_id
+                        ).runtime
+                        == "antigravity",
                     )
                 except TelegramError as exc:
                     raise QueueAcceptanceError(
                         "forwarded Telegram material has no durable disposition"
                     ) from exc
-            forwarded_session = self.state.active_session(topic.topic_id)
             if forwarded_session is None:
                 forwarded_session = self.state._sessions_state.open_empty_topic(
                     topic.topic_id,
@@ -2944,14 +2950,14 @@ class ProjectHubService:
             if command and command.name == "return"
             else None
         )
-        queued_non_codex_return = bool(
+        queued_summary_return = bool(
             return_session is not None
-            and return_session.agent_id != "codex"
+            and return_session.agent_id not in {"codex", "antigravity"}
             and self._queue_enabled(return_session.agent_id)
         )
-        atomic_codex_return = bool(
+        atomic_local_return = bool(
             return_session is not None
-            and return_session.agent_id == "codex"
+            and return_session.agent_id in {"codex", "antigravity"}
             and return_session.writer_mode == "local"
             and not self.state.topic_has_running_dispatch(topic.topic_id)
             and not self.state.topic_has_pending_provider_job(topic.topic_id)
@@ -2959,8 +2965,8 @@ class ProjectHubService:
         if (
             command
             and command.name in CONTROL_COMMANDS
-            and not queued_non_codex_return
-            and not atomic_codex_return
+            and not queued_summary_return
+            and not atomic_local_return
         ):
             if not self.state.claim_message(
                 message.chat_id,
@@ -3220,16 +3226,30 @@ class ProjectHubService:
                     "Provider work or retained result delivery blocks /return; inspect /status.",
                 )
                 return True
-            if session.agent_id == "codex":
+            if session.agent_id in {"codex", "antigravity"}:
+                from contextlib import nullcontext
+
+                from .antigravity_local import local_lock
+
                 try:
-                    _, created = self.state.return_codex_local_writer(
-                        chat_id=message.chat_id,
-                        message_id=message.message_id,
-                        topic_id=topic.topic_id,
-                        session_id=session.session_id,
-                        observer_agent_id=self.agent.agent_id,
-                    )
-                except StateError:
+                    snapshot = None
+                    if session.agent_id == "antigravity":
+                        snapshot = self.state.writer_transfer_snapshot(topic, session)
+                        resolve_topic_execution_root(self.state, self.registry, topic)
+                    with (
+                        local_lock(self.config.state_path, session.session_id)
+                        if snapshot
+                        else nullcontext()
+                    ):
+                        _, created = self.state.return_local_writer(
+                            chat_id=message.chat_id,
+                            message_id=message.message_id,
+                            topic_id=topic.topic_id,
+                            session_id=session.session_id,
+                            observer_agent_id=self.agent.agent_id,
+                            antigravity=snapshot,
+                        )
+                except (StateError, OSError, ExecutionRootError):
                     self._send_text(
                         message,
                         "Ownership was not returned: session or provider activity changed. Retry /return after the CLI is closed.",
@@ -3237,6 +3257,12 @@ class ProjectHubService:
                     return True
                 if not created:
                     return False
+                if snapshot:
+                    self._send_text(
+                        message,
+                        "Ownership returned to Telegram. The next turn continues the same Antigravity session.",
+                    )
+                    return True
                 from .session_adoption_state import CodexSessionOrigins
                 from .turn_continuation_state import TurnContinuationState
 

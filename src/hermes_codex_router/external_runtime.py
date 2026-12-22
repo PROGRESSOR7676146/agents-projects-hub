@@ -6,7 +6,6 @@ import pwd
 import selectors
 import signal
 import subprocess
-import tempfile
 import threading
 import time
 import uuid
@@ -17,6 +16,7 @@ from typing import Callable, Iterator, Mapping, MutableMapping
 from urllib.parse import urlsplit
 
 from .antigravity_model import launch_arguments, request_served
+from .antigravity_stream import AntigravityProcess, Progress, StreamError
 from .claude_cli_capabilities import (
     ClaudeCliCapabilities,
     ClaudeCliCapabilityError,
@@ -326,10 +326,25 @@ class ExternalCliAdapter:
         self._turn_usage: dict[str, object] | None = None
         self._claude_capabilities = ClaudeCliCapabilities()
         self._host_scopes = ClaudeHostScopes(ProviderUnavailableError)
+        self._agy = AntigravityProcess(
+            ClaudeHostScopes(
+                lambda code, message: ProviderUnavailableError(
+                    code.replace("claude_host", "antigravity"),
+                    message.replace("Claude host", "Antigravity"),
+                ),
+                antigravity=True,
+            ),
+            self._interrupt_requested,
+        )
+
+    def confirm_owned_antigravity_exit(self) -> bool:
+        return self.runtime == "antigravity" and self._agy.confirmed()
 
     def interrupt(self) -> bool:
         """Terminate only this adapter's active provider process group."""
         self._interrupt_requested.set()
+        if self.runtime == "antigravity":
+            return self._agy.interrupt()
         with self._process_lock:
             process = self._active_process
             if process is None:
@@ -356,6 +371,7 @@ class ExternalCliAdapter:
                 if exit_code is None:
                     raise ExternalRuntimeError("provider process is already active")
             self._interrupt_requested.clear()
+            self._agy.reaped = False
             self._claude_stop_process = None
 
     def build_argv(
@@ -368,6 +384,7 @@ class ExternalCliAdapter:
         effort: str | None = None,
         new_session_id: str | None = None,
         structured_input: bool = False,
+        antigravity_seconds: int = 900,
     ) -> tuple[str, ...]:
         canonical_cwd = cwd.expanduser().resolve(strict=True)
         if not prompt.strip():
@@ -398,12 +415,13 @@ class ExternalCliAdapter:
                 "--print",
                 prompt,
                 "--output-format",
-                "json",
+                "stream-json",
+                "--no-server",
                 "--sandbox",
                 "--mode",
                 "accept-edits",
                 "--print-timeout",
-                "15m",
+                f"{antigravity_seconds}s",
             ]
             if session_id:
                 argv.extend(("--conversation", session_id))
@@ -515,6 +533,7 @@ class ExternalCliAdapter:
         model: str | None = None,
         effort: str | None = None,
         timeout: float = 900,
+        on_antigravity_progress: Progress | None = None,
         interrupt_prepared: bool = False,
         staging_dir: Path | None = None,
         new_session_id: str | None = None,
@@ -538,6 +557,7 @@ class ExternalCliAdapter:
             model=model,
             effort=effort,
             new_session_id=new_session_id,
+            antigravity_seconds=max(1, int(timeout)),
             structured_input=bool(claude_images) or correction_input is not None,
         )
         environment = self._turn_environment(claude_sandbox, project_id)
@@ -565,8 +585,6 @@ class ExternalCliAdapter:
             self.prepare_interruptible_turn()
         detected_limit: list[ProviderLimit] = []
         antigravity_log = ""
-        owned_antigravity_log = False
-        active_antigravity_log_path: Path | None = None
         owned_claude = self._uses_default_runner and self.runtime == "claude"
         if owned_claude:
             result = self._run_owned_claude_turn(
@@ -583,18 +601,20 @@ class ExternalCliAdapter:
                 input_data=input_data,
                 correction_input=correction_input,
             )
+        elif self._uses_default_runner and self.runtime == "antigravity":
+            try:
+                result, antigravity_log = self._agy.run(
+                    below_hub_priority(argv),
+                    cwd,
+                    environment,
+                    timeout,
+                    session_id,
+                    on_antigravity_progress,
+                    self.antigravity_log_path,
+                )
+            except (StreamError, OSError, subprocess.SubprocessError) as exc:
+                raise ExternalRuntimeError("Antigravity invocation could not be verified") from exc
         elif self._uses_default_runner:
-            if self.runtime == "antigravity":
-                if self.antigravity_log_path is None:
-                    descriptor, temporary_log = tempfile.mkstemp(prefix="hub-agy-", suffix=".log")
-                    os.close(descriptor)
-                    active_antigravity_log_path = Path(temporary_log)
-                    owned_antigravity_log = True
-                else:
-                    active_antigravity_log_path = self.antigravity_log_path
-                    active_antigravity_log_path.write_text("", encoding="utf-8")
-                    active_antigravity_log_path.chmod(0o600)
-                argv = (*argv, "--log-file", str(active_antigravity_log_path))
             log_offset: int | None = None
             if self.runtime == "opencode":
                 try:
@@ -674,19 +694,6 @@ class ExternalCliAdapter:
             finally:
                 limit_stop.set()
                 limit_monitor.join(timeout=1)
-                if self.runtime == "antigravity" and active_antigravity_log_path is not None:
-                    try:
-                        with active_antigravity_log_path.open("rb") as log:
-                            size = active_antigravity_log_path.stat().st_size
-                            log.seek(max(0, size - 262144))
-                            antigravity_log = log.read(262144).decode("utf-8", errors="replace")
-                    except OSError:
-                        pass
-                    if owned_antigravity_log:
-                        try:
-                            active_antigravity_log_path.unlink()
-                        except OSError:
-                            pass
                 with self._process_lock:
                     if self._active_process is process:
                         self._active_process = None
@@ -1360,6 +1367,8 @@ class ExternalCliAdapter:
                         "unsupported_network_location",
                         "Antigravity is unavailable from the computer's current network location.",
                     )
+            if self.runtime == "antigravity":
+                raise ExternalRuntimeError("Antigravity returned no verified result")
             raise ExternalRuntimeError(f"{self.runtime} failed safely: {detail}")
         values = _json_values(result.stdout)
         if not values:

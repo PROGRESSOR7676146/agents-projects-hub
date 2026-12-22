@@ -18,7 +18,7 @@ class TelegramInteractionPromptTests(unittest.TestCase):
         self.assertEqual(telegram_contract_version("codex"), 3)
         self.assertEqual(telegram_contract_version("claude"), 3)
         self.assertEqual(telegram_contract_version("opencode"), 1)
-        self.assertEqual(telegram_contract_version("antigravity"), 1)
+        self.assertEqual(telegram_contract_version("antigravity"), 3)
         self.assertEqual(telegram_contract_version("hermes"), 1)
 
     def test_only_claude_preserves_the_prior_checkpoint_for_rollback(self) -> None:
@@ -30,7 +30,7 @@ class TelegramInteractionPromptTests(unittest.TestCase):
                 )
 
     def test_choice_rule_reaches_full_contract_and_reminder(self) -> None:
-        for runtime in ("codex", "claude"):
+        for runtime in ("codex", "claude", "antigravity"):
             for new_session in (True, False):
                 prompt = telegram_developer_instructions(runtime=runtime, new_session=new_session)
                 with self.subTest(runtime=runtime, new_session=new_session):
@@ -72,7 +72,7 @@ class TelegramInteractionPromptTests(unittest.TestCase):
         self.assertIn("TELEGRAM TRANSPORT REMINDER v3", reminder)
         self.assertIn("never work silently until the final answer", reminder)
         self.assertIn("before your first tool call", reminder)
-        for runtime in ("opencode", "antigravity"):
+        for runtime in ("opencode",):
             prompt = telegram_developer_instructions(runtime=runtime, new_session=True)
             self.assertIn("TELEGRAM INTERACTION CONTRACT v1", prompt)
             self.assertNotIn("Within the first minute", prompt)

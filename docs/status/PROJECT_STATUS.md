@@ -14,7 +14,7 @@ Offline evidence only; live checks: [backlog](../operations/STABILIZATION_PLAN.m
 
 | Capability | Repository state | Live acceptance | Contract |
 | --- | --- | --- | --- |
-| Persistent private workspaces | Opt-in with the external queue. Controller, worker and sender tested with fake transports. | Pending per installation, including file backup | [REQ-ID-008](../product/IDENTITY_AND_INTERACTION.md), [ADR 0142](../decisions/0142-personal-chats.md) |
+| Persistent private workspaces | Opt-in with the external queue. Controller, worker and sender tested with fake transports. | Pending per installation, including file backup | [REQ-ID-008](../product/IDENTITY_AND_INTERACTION.md), [ADR 0143](../decisions/0143-personal-chats.md) |
 | Claude corrections during execution | Opt-in bounded implementation (schema55); offline tests and native source review at `99f0416`; `host` branch and interim progress covered offline (2026-11-11) | Pending | [REQ-ROUTE-010](../product/IDENTITY_AND_INTERACTION.md), [ADR 0083](../decisions/0083-durable-claude-corrections.md) |
 | Multiple Codex worker slots | Implemented | Pending (three projects) | [REQ-QUEUE-002](../product/DURABLE_QUEUE_AND_CONTROL.md), [ADR 0038](../decisions/0038-multiple-codex-worker-slots.md) |
 | Claude Code CPA worker | Text-only default; opt-in developer and workstation implemented; confined linked worktrees; subscription route: ADR 0082 | Bounded ordinary-root developer acceptance complete; workstation live-accepted on 0.11.5; linked-worktree productive acceptance and full parity remain separate | [REQ-AUTH-009/SEC-008](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0067](../decisions/0067-claude-editor-first.md) |
@@ -46,6 +46,7 @@ Offline evidence only; live checks: [backlog](../operations/STABILIZATION_PLAN.m
 | Backup-bound nightly Hub release | Read-only admission plus source executor and independent observation for same-schema plans. Offline fault tests cover admission, exact run binding, interrupted recovery and snapshot readback. In v0.11.55 the executor bounds monitor startup by the current phase and refuses unsafe repeat recovery before stopping restored services. [Supervised recovery](../decisions/0141-supervised-nightly-recovery.md) adds an opt-in observer with isolated fault tests | Compatible Base-produced receipt, topology timing and scheduler acceptance pending | [REQ-OPS-010](../product/PERSISTENCE_AND_RECOVERY.md), [ADR 0117](../decisions/0117-nightly-hub-admission-evidence.md), [runbook](../operations/NIGHTLY_HUB_ADMISSION.md) |
 | Generated migration rollback | Offline tool in v0.11.51: exact-tree check, reviewed table inventory and attended two-release package | First independently published generated pair and installed rehearsal pending | [ADR 0128](../decisions/0128-generated-migration-rollback.md), [procedure](../operations/IMMUTABLE_RELEASES.md#prepare-a-migration-rollback) |
 | Archive consumer gate for manual deploys | Source release v0.11.51 (ADR 0127): `scripts/hub_archive_gate.py` `preflight`, `adopt`, `verify`, `supersede`; durable hold before a single hand-off, strict body and exit parsing, bounded child process, deploy-lock identity recheck; offline tests with a fake consumer | First real `adopt` and `verify` confirmed after the same-schema v0.11.51 install (2026-12-13); first use on a migrating install pending | [REQ-OPS-010](../product/PERSISTENCE_AND_RECOVERY.md), [ADR 0127](../decisions/0127-archive-consumer-gate-for-manual-deploys.md), [runbook](../operations/HUB_DEPLOY.md#archive-consumer-gate) |
+| Codex CLI qualification | Inactive store, signed admission, isolated pair gate, launch resolver and offline switch recovery. Service operations are test doubles. | Pending independent service integration, archive and nightly qualification, separate activation | [REQ-OPS-015](../product/PERSISTENCE_AND_RECOVERY.md), [host interface](../operations/CODEX_CLI_STORE.md) |
 | Claude CLI store and nightly promotion | Released in v0.11.32 for the `host` profile: digest store outside releases, one `current` pointer, publisher-manifest admission, one-day soak on Hub's clock, release-bound model-free gate per pair, `hub_deploy` claude-status/promote/rollback with host-tool exit codes, migration seed from the sealed binary | Pending installation, migration deploy, host update tool integration and the first nightly promotion. Archive capture under the deploy lock (`claude-capture`), owner-reserved `claude-restore` (cold, before Hub starts) and the rollback boundary are released in v0.11.52; optional `--as-baseline` is in v0.11.54 with offline coverage; activation waits for a joint cold restore with the archive owner | [REQ-OPS-015](../product/PERSISTENCE_AND_RECOVERY.md), [ADR 0113](../decisions/0113-claude-cli-store-and-nightly-promotion.md), [ADR 0130](../decisions/0130-claude-store-archive-capture.md) |
 | Local no-tlive mode | Released in v0.11.33 (ADR 0116): `tlive_enabled: false` loads only with Codex `full` and no confined Claude profile; doctor and monitor then treat Hermes as the only recovery channel, the app-server check and the ADR 0017 marker are unchanged; reconfigurable | Pending the switch of an installation | [REQ-OPS-005](../product/PERSISTENCE_AND_RECOVERY.md), [ADR 0116](../decisions/0116-local-no-tlive-mode.md) |
 | Claude process observations (schema 42) | Ordinary quiet notices implemented; offline candidate under publication validation | Pending | [REQ-QUEUE-012](../product/DURABLE_QUEUE_AND_CONTROL.md), [ADR 0059](../decisions/0059-claude-process-observation-notices.md) |
@@ -308,10 +309,8 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   duplicate prompt/completion cards and reply-to-continue. Interactive Codex
   sessions on the same shared socket retain the full Agent Session Remote UX.
 - Compact `/status`, `/accounts`, cached and paginated `/model`, confirmed
-  single-session `/new`, `/local`, and `/return` controls. Codex `/return` is an
-  idempotent local lease transition with no provider invocation, summary,
-  transcript copy, or session-ID change. OpenCode and Antigravity retain their
-  prior bounded-summary return pending separate native-resume acceptance.
+  single-session `/new`, `/local`, and `/return` controls. Codex and Antigravity return
+  ownership without invoking a model or copying a transcript. OpenCode retains bounded summaries.
 - Private last-known-good provider catalogs with bounded callback keys. The
   deterministic monitor refreshes stale Codex, OpenCode, and Antigravity
   catalogs hourly while the Hub is in use and every 12 hours when idle, without
@@ -394,8 +393,9 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   unit, and independently healthy runtime evidence remains visible alongside
   it. Token-bearing tlive dashboard URLs are neither returned nor logged by the
   probe.
-- Sandboxed Antigravity `accept-edits` mode; dangerous permission bypass is
-  rejected.
+- Sandboxed Antigravity `accept-edits` with scoped execution, bounded streaming, optional
+  additional workers and native file paths for verified images, PDF and XLSX. Source only.
+  See [ADR 0142](../decisions/0142-antigravity-turns.md) for rollout and acceptance limits.
 - Official Codex login with a shared-socket preference and official stdio
   fallback; the `codex-multi-auth` integration is retired and its configuration
   keys are rejected ([ADR 0047](../decisions/0047-retire-codex-multi-auth.md)).

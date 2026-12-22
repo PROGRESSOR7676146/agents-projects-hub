@@ -1,6 +1,6 @@
 # Private provider workspaces
 
-[ADR 0142](../decisions/0142-personal-chats.md) covers identity and queue ownership.
+[ADR 0143](../decisions/0143-personal-chats.md) covers identity and queue ownership.
 The optional `personal_chats` array defaults to empty. Each entry selects one
 owner and one locally managed bot with an external worker. The central Hub bot,
 Hermes, project groups and unselected provider bots retain their existing roles.
@@ -11,6 +11,10 @@ Hermes, project groups and unselected provider bots retain their existing roles.
    local hand-off and sender. Check the provider identity and its existing
    permission profile. Keep the previous configuration and release. Back up
    the state and check that the original poller, queue and delivery are idle.
+   Complete any [schema upgrade and rollback qualification](../decisions/0142-antigravity-turns.md)
+   separately, with the old routes still configured. Include each legacy
+   provider DM database. The new poller cannot migrate an old cursor store.
+   It refuses to start if an existing store has an incompatible schema.
 2. After local registration is authorized, run the following as the service
    owner with the installed Python. The example uses fictional inputs.
 
@@ -35,7 +39,8 @@ Hermes, project groups and unselected provider bots retain their existing roles.
    `serve` with the matching `--agent`. The new route supersedes the legacy
    DM project only on this bot. Earlier conversations stay on their old roots.
    Preserve legacy DM databases. OpenCode and Antigravity consult the old
-   read-only offset on startup and keep the higher cursor.
+   read-only offset on startup and keep the higher cursor. While these files
+   remain in place, include them in later schema checks and backups.
 
 ## Verify and roll back
 

@@ -24,6 +24,7 @@ from hermes_codex_router.privacy_scan import (
     _start_history_pool,
     main,
     scan_history,
+    scan_repository,
 )
 
 PERSON_EMAIL = "person@private." + "example.invalid"
@@ -320,6 +321,52 @@ class HistoryScanBatchTests(unittest.TestCase):
         )
         self.commit({"notes.txt": b"Clean notes\n"}, f"Moved from {HOME}someone/work")
         self.git("tag", "-a", "v1", "-m", f"Release by {PERSON_EMAIL}")
+
+    def test_size_review_is_only_for_exact_historical_document(self) -> None:
+        name = "docs/operations/STABILIZATION_PLAN.md"
+        data = b"x" * 50_001
+        self.commit({name: data}, "Historical plan")
+        size_rule = "oversized documentation requires review"
+        with patch(
+            "hermes_codex_router.privacy_scan._REVIEWED_PLAN_SHA256",
+            hashlib.sha256(data).hexdigest(),
+        ):
+            self.assertEqual(scan_history(self.root, jobs=1), [])
+            self.assertEqual([item.rule for item in scan_repository(self.root)], [size_rule])
+            blob = self.git("rev-parse", f"HEAD:{name}")
+            other = _scan_history_chunk([(blob, "blob", "docs/other.md", data)])
+            self.assertEqual(
+                [item.rule for item in other], [f"{size_rule} in historical blob {blob[:12]}"]
+            )
+            self.commit({name: b"y" + data[1:]}, "Change one byte")
+            changed = self.git("rev-parse", f"HEAD:{name}")
+            self.commit({name: data[:-1]}, "Within the limit")
+            self.assertEqual(scan_repository(self.root), [])
+            self.assertEqual(
+                [item.rule for item in scan_history(self.root, jobs=1)],
+                [f"{size_rule} in historical blob {changed[:12]}"],
+            )
+
+    def test_historical_size_review_keeps_content_checks(self) -> None:
+        name = "docs/operations/STABILIZATION_PLAN.md"
+        for suffix, rule in (
+            (PERSON_EMAIL.encode(), "non-example email address"),
+            (b"\0", "binary tracked file requires explicit review"),
+            (b"\xff", "non-UTF-8 tracked file requires review"),
+        ):
+            data = b"x" * (50_000 - len(suffix)) + b"\n" + suffix
+            blob = self.git("hash-object", "--stdin", input_data=data)
+            with (
+                self.subTest(rule=rule),
+                patch(
+                    "hermes_codex_router.privacy_scan._REVIEWED_PLAN_SHA256",
+                    hashlib.sha256(data).hexdigest(),
+                ),
+            ):
+                result = _scan_history_chunk([(blob, "blob", name, data)])
+                self.assertEqual(
+                    [item.rule for item in result], [f"{rule} in historical blob {blob[:12]}"]
+                )
 
     def test_parallel_chunks_match_serial_findings_in_order(self) -> None:
         self.build_history()

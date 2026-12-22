@@ -195,6 +195,11 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
     restart; model turns MUST NOT stage/apply/rollback.
   - A Hermes-restarting switch MUST arm independent recovery of its previous version; Hub releases
     retain their own verified procedure.
+  - Before activation the host MAY qualify an official Codex CLI pair under the deploy lock
+    (ADR 0129). Qualification MUST verify the registry signature, archive integrity, layout and
+    exact native seed, then use isolated model-free forward and reverse checks. A passing
+    result MUST NOT change installed selections, services or shared Codex data. Evidence MUST
+    bind the Hub revision and both immutable trees. A fixture cannot prove installed rollback.
   - Under the owner's standing authorization (ADR 0113), the Claude CLI of unconfined Hub workers
     MAY instead be promoted unattended, only in a configured nightly window and only to a digest
     that matches the publisher's version manifest, is stored once outside releases, aged one day

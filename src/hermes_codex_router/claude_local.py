@@ -265,11 +265,10 @@ def main(argv: list[str] | None = None) -> int:
 
     from .claude_host_profile import validate_host_route_settings
     from .hub_config import HubConfigError, load_hub_config
-    from .personal_chats import PERSONAL_BASE
-    from .project_resolution import ProjectResolutionError, resolve_project_context
-    from .registry import ExecutionRootError, load_registry
+    from .project_resolution import ProjectResolutionError
+    from .registry import ExecutionRootError
     from .state import HubState, StateError
-    from .topic_execution import resolve_topic_execution_root
+    from .topic_execution import resolve_local_execution_root
 
     try:
         config = load_hub_config(args.config)
@@ -298,15 +297,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if not session.provider_session_id:
                 raise ValueError("this Hub session has no Claude conversation yet")
-            topic = state.get_topic(session.topic_id)
-            registry = (
-                resolve_project_context(
-                    config, state, chat_id=topic.chat_id, expected_project_id=topic.project_id
-                ).registry
-                if topic.chat_id >= PERSONAL_BASE
-                else load_registry(config.registry_path)
-            )
-            root = resolve_topic_execution_root(state, registry, topic)
+            root = resolve_local_execution_root(config, state, session)
             arguments = model_effort_arguments(session.model, session.effort)
             return session.provider_session_id, root, arguments
         finally:

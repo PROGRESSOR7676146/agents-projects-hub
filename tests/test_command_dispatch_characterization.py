@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +18,14 @@ from hermes_codex_router.registry import ExecutionRootError
 from hermes_codex_router.state import StateError
 from tests.hub_service_harness import ANTIGRAVITY, CODEX, HubHarness, text_update
 from tests.stop_fixtures import pending_stop
+
+OPENCODE = replace(
+    ANTIGRAVITY,
+    agent_id="opencode",
+    runtime="opencode",
+    display_name="OpenCode",
+    telegram_username="example_opencode_bot",
+)
 
 
 class ExternalSummary:
@@ -120,7 +129,7 @@ class CommandDispatchCharacterizationTests(unittest.TestCase):
         hub = self.harness()
         hub.activate(CODEX, writer_mode="local")
         with patch.object(
-            type(hub.service.state), "return_codex_local_writer", side_effect=StateError("x")
+            type(hub.service.state), "return_local_writer", side_effect=StateError("x")
         ):
             self.assertTrue(hub.send("/return"))
         self.assertIn("Ownership was not returned", hub.last_reply)
@@ -136,48 +145,48 @@ class CommandDispatchCharacterizationTests(unittest.TestCase):
         self.assertEqual(hub.session().writer_mode, "telegram")
         self.assertEqual(hub.client.turns, 0)
 
-    def test_queued_non_codex_return_enqueues_a_summary_turn(self) -> None:
-        hub = self.harness(agents=(CODEX, ANTIGRAVITY))
-        hub.activate(ANTIGRAVITY, writer_mode="local")
+    def test_queued_opencode_return_enqueues_a_summary_turn(self) -> None:
+        hub = self.harness(agents=(CODEX, OPENCODE))
+        hub.activate(OPENCODE, writer_mode="local")
         self.assertTrue(hub.send("/return"))
         jobs = hub.service.state.provider_jobs_for_topic(hub.topic().topic_id)
-        self.assertEqual([job.agent_id for job in jobs], ["antigravity"])
+        self.assertEqual([job.agent_id for job in jobs], ["opencode"])
         self.assertIn("Summarize only", jobs[0].payload_text)
 
-    def test_inline_non_codex_return_publishes_the_local_interval(self) -> None:
-        hub = self.harness(agents=(CODEX, ANTIGRAVITY), dispatch_mode="inline")
-        hub.activate(ANTIGRAVITY, writer_mode="local")
+    def test_inline_opencode_return_publishes_the_local_interval(self) -> None:
+        hub = self.harness(agents=(CODEX, OPENCODE), dispatch_mode="inline")
+        hub.activate(OPENCODE, writer_mode="local")
         external = ExternalSummary()
-        hub.set_external_services({"antigravity": external})
+        hub.set_external_services({"opencode": external})
         self.assertTrue(hub.send("/return"))
         self.assertEqual(len(external.calls), 1)
         self.assertEqual(external.calls[0]["project_id"], "example-project")
         self.assertEqual(hub.session().writer_mode, "telegram")
 
-    def test_inline_non_codex_return_reports_summary_failure_after_transfer(self) -> None:
+    def test_inline_opencode_return_reports_summary_failure_after_transfer(self) -> None:
         for external, expected in (
             (None, "(ServiceError)."),
             (ExternalSummary(RuntimeError("secret detail")), "(RuntimeError)."),
         ):
             with self.subTest(expected=expected):
-                hub = self.harness(agents=(CODEX, ANTIGRAVITY), dispatch_mode="inline")
-                hub.activate(ANTIGRAVITY, writer_mode="local")
-                hub.set_external_services({} if external is None else {"antigravity": external})
+                hub = self.harness(agents=(CODEX, OPENCODE), dispatch_mode="inline")
+                hub.activate(OPENCODE, writer_mode="local")
+                hub.set_external_services({} if external is None else {"opencode": external})
                 self.assertTrue(hub.send("/return"))
                 self.assertIn("but the local summary failed safely", hub.last_reply)
                 self.assertTrue(hub.last_reply.endswith(expected))
                 self.assertNotIn("secret detail", hub.last_reply)
                 self.assertEqual(hub.session().writer_mode, "telegram")
 
-    def test_inline_non_codex_return_keeps_local_owner_when_transfer_fails(self) -> None:
+    def test_inline_opencode_return_keeps_local_owner_when_transfer_fails(self) -> None:
         cases = (
             (StateError("changed"), "session state changed. Retry /return."),
             (ExecutionRootError(), None),
         )
         for error, expected in cases:
             with self.subTest(error=type(error).__name__):
-                hub = self.harness(agents=(CODEX, ANTIGRAVITY), dispatch_mode="inline")
-                hub.activate(ANTIGRAVITY, writer_mode="local")
+                hub = self.harness(agents=(CODEX, OPENCODE), dispatch_mode="inline")
+                hub.activate(OPENCODE, writer_mode="local")
                 with patch(
                     "hermes_codex_router.service.resolve_topic_execution_root",
                     side_effect=error,
@@ -190,9 +199,9 @@ class CommandDispatchCharacterizationTests(unittest.TestCase):
                     self.assertEqual(hub.last_reply, error.public_message)
                 self.assertEqual(hub.session().writer_mode, "local")
 
-    def test_inline_non_codex_return_refuses_a_worktree_lane(self) -> None:
-        hub = self.harness(agents=(CODEX, ANTIGRAVITY), dispatch_mode="inline")
-        hub.activate(ANTIGRAVITY, writer_mode="local")
+    def test_inline_opencode_return_refuses_a_worktree_lane(self) -> None:
+        hub = self.harness(agents=(CODEX, OPENCODE), dispatch_mode="inline")
+        hub.activate(OPENCODE, writer_mode="local")
         with patch.object(type(hub.service.state), "active_lane_for_topic", return_value=object()):
             self.assertTrue(hub.send("/return"))
         self.assertIn("Local summary is unavailable for a worktree lane", hub.last_reply)

@@ -103,6 +103,16 @@ class IngressControlMigrationTests(unittest.TestCase):
                         columns(current)[definition[1]],
                         self.old_columns[definition[1]] + ("claude_material_notice",),
                     )
+                elif definition[:2] == ("table", "incoming_materials"):
+                    # Schema 66 changes only the accepted kind, preserving columns and checks.
+                    actual_sql = next(obj[2] for obj in current_objects if obj[1] == definition[1])
+                    self.assertEqual(
+                        actual_sql,
+                        definition[2].replace(
+                            "content_kind IN ('text', 'image')",
+                            "content_kind IN ('text', 'image', 'document')",
+                        ),
+                    )
                 elif definition[:2] == ("table", "telegram_outbox"):
                     self.assertEqual(
                         columns(current)[definition[1]],

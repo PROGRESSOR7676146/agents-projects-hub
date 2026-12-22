@@ -44,6 +44,7 @@ live acceptance.
 - [Routine upkeep sweep](operations/UPKEEP.md)
 - [Hub restart with independent outcome delivery](operations/HUB_RESTART.ru.md)
 - [One-command Hub deploy: fixture-tested source slice](operations/HUB_DEPLOY.md)
+- [Codex CLI qualification and host interface](operations/CODEX_CLI_STORE.md)
 - [Read-only nightly Hub admission](operations/NIGHTLY_HUB_ADMISSION.md)
 - [Queue and process recovery](operations/QUEUE_RECOVERY.md)
 - [Worker operations drain preparation](operations/WORKER_DRAIN_PREPARATION.md)

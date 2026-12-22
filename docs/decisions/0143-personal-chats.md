@@ -1,4 +1,4 @@
-# ADR 0142 — One persistent workspace per provider bot
+# ADR 0143 — One persistent workspace per provider bot
 
 Accepted. Opt-in, with separate installation acceptance.
 
