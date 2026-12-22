@@ -5,9 +5,19 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.76] - 2026-12-22
+
+- Diagnose queue write failures and qualify inactive Codex CLI versions locally.
+- Keep private provider workspaces across sessions when explicitly configured.
+  Personal chats remain off by default.
 - Antigravity project turns can report progress, read verified PNG, JPEG, PDF
   and XLSX files, run with separate slots and return from a local CLI without
   a summary call. Installation requires a schema-66 rollback reader.
+
+## [0.11.75] - 2026-12-22
+
+- Schema-66 rollback for Antigravity. Retain document records and files,
+  report unsupported input, and disable artifact cleanup and loss declarations.
 
 ## [0.11.74] - 2026-12-22
 
