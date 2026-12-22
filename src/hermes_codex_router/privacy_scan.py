@@ -195,7 +195,11 @@ def _candidate_paths(root: Path) -> list[Path]:
     return [root / item.decode() for item in result.stdout.split(b"\0") if item]
 
 
-def _scan_blob(path: Path, data: bytes) -> list[PrivacyFinding]:
+# Merge 733ff58 combined two in-limit edits. Only its size has been reviewed.
+_REVIEWED_PLAN_SHA256 = "171053a8c5ec1408d9c7a2b54460ff2163bf70ec76cbb38725b3a53456bdf204"
+
+
+def _scan_blob(path: Path, data: bytes, *, historical: bool = False) -> list[PrivacyFinding]:
     forbidden_files = {
         Path("config/environment"),
         Path("config/hub.json"),
@@ -214,7 +218,16 @@ def _scan_blob(path: Path, data: bytes) -> list[PrivacyFinding]:
         return [PrivacyFinding(path, 1, "local runtime or secret-bearing file is forbidden")]
     if len(data) > 2_000_000:
         return [PrivacyFinding(path, 1, "unexpected large tracked file requires review")]
-    if path.parts[:1] == ("docs",) and len(data) > 50_000:
+    if (
+        path.parts[:1] == ("docs",)
+        and len(data) > 50_000
+        and not (
+            historical
+            and path == Path("docs/operations/STABILIZATION_PLAN.md")
+            and len(data) == 50_001
+            and hashlib.sha256(data).hexdigest() == _REVIEWED_PLAN_SHA256
+        )
+    ):
         return [PrivacyFinding(path, 1, "oversized documentation requires review")]
     if b"\0" in data:
         return [PrivacyFinding(path, 1, "binary tracked file requires explicit review")]
@@ -441,7 +454,7 @@ def _scan_history_chunk(objects: Sequence[_HistoryObject]) -> list[PrivacyFindin
                 )
             )
             continue
-        historical = _scan_blob(Path(raw_path), data)
+        historical = _scan_blob(Path(raw_path), data, historical=True)
         findings.extend(
             PrivacyFinding(item.path, item.line, f"{item.rule} in historical blob {object_id[:12]}")
             for item in historical

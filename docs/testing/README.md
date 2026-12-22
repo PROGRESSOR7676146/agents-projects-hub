@@ -242,15 +242,16 @@ tree and every reachable Git blob plus commit/tag metadata. It rejects:
 - local configuration, database, key, socket, session, and log files;
 - private deployment fingerprints retained only as one-way hashes.
 
-False positives must be resolved by using conspicuously fictional fixtures, not
-by allowlisting real deployment data. Commit authorship (author, committer and
-tagger identities, `Name <email>` trailers such as `Co-Authored-By`, and the
-source owner of a hosted merge) is exempt from the email and fingerprint rules
-only (ADR 0085); the rest of the message and every file are scanned in full.
-Regression coverage creates a real temporary Git replacement mapping and proves
-that history reads keep the original object bytes; the scanner also recomputes
-each SHA-1 object ID before scanning metadata. A real temporary history proves
-that authorship passes and a leak in message prose fails.
+Use fictional fixtures. Never allowlist deployment data. ADR 0085 exempts only
+authorship from email and fingerprint checks (author, committer, tagger,
+`Name <email>` trailers and hosted merge source owner). All files and other
+message text stay covered. Real Git tests verify that replacement refs cannot
+hide original bytes, authorship passes and leaks in prose fail. The scanner
+recomputes object IDs before checking content.
+
+The 50,000-byte docs limit covers the proposed tree. Only the historical plan
+in merge `733ff58` has a size review pinned by path, length and SHA-256.
+All content checks still apply.
 
 ## Optional offline native Codex profile rehearsal
 
