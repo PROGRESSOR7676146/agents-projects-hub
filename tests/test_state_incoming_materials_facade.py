@@ -84,6 +84,101 @@ class IncomingMaterialsStateFacadeTests(unittest.TestCase):
             materials=(material,),
         )
 
+    def test_retained_document_is_not_decoded_consumed_or_unlinked(self) -> None:
+        from hermes_codex_router import artifact_capabilities as caps
+        from hermes_codex_router.incoming_materials import (
+            cleanup_consumed_raw_inputs,
+            prepare_incoming_materials,
+        )
+
+        self.assertFalse(caps.RECEIPT_BOUND_ARTIFACT_CLEANUP)
+        self.assertFalse(caps.EXPLICIT_ARTIFACT_LOSS_DECLARATION)
+        draft, raw = self.stored_draft(226)
+        job, _ = self.enqueue(226, draft)
+        # Simulate the candidate's stored document without enabling document intake.
+        self.state._connection.execute(
+            "UPDATE incoming_materials SET content_kind='document', display_name='book.xlsx' "
+            "WHERE job_id=?",
+            (job.job_id,),
+        )
+        self.state._connection.commit()
+        self.state.close()
+        self.state = HubState.open(self.state_path, codex_permission_profile=None)
+        records = self.state.incoming_materials_for_job(job.job_id)
+        for runtime in ("antigravity", "codex", "claude"):
+            prepared = prepare_incoming_materials(
+                records,
+                state_path=self.state_path,
+                execution_root=self.state_path.parent,
+                job_id=job.job_id,
+                runtime=runtime,
+            )
+            self.assertIn("UNAVAILABLE", prepared.prompt_suffix)
+            self.assertNotIn("fictional-226", prepared.prompt_suffix)
+            self.assertIn("book.xlsx", prepared.notices[0])
+            self.assertEqual(prepared.raw_paths, ())
+            self.assertEqual(prepared.local_image_paths, ())
+            cleanup_consumed_raw_inputs(prepared)
+        leased = self.state.lease_provider_job("codex", "example-worker")
+        assert leased and leased.lease_token
+        executing = self.state.mark_provider_job_executing(job.job_id, leased.lease_token)
+        assert executing.lease_token
+        self.state.commit_provider_result(
+            job.job_id,
+            executing.lease_token,
+            visible_response="fictional notice",
+            sender_agent_id="codex",
+            telegram_html="fictional notice",
+        )
+        self.assertEqual(records, self.state.incoming_materials_for_job(job.job_id))
+        self.assertEqual(raw.read_bytes(), b"fictional-226")
+
+    def test_schema_66_preserves_pending_material_and_restores_schema_on_failure(self) -> None:
+        import sqlite3
+        from contextlib import closing
+        from unittest.mock import patch
+
+        from hermes_codex_router import migrations
+        from tests.schema_fixtures import project_historical_database
+
+        draft, _ = self.stored_draft(225)
+        self.enqueue(225, draft)
+        old = self.state_path.with_name("previous.db")
+        project_historical_database(self.state_path, old, 65)
+
+        def snapshot():
+            with closing(sqlite3.connect(old)) as db:
+                return (
+                    db.execute("PRAGMA user_version").fetchone()[0],
+                    db.execute("SELECT * FROM incoming_materials").fetchall(),
+                    db.execute("PRAGMA foreign_key_check").fetchall(),
+                )
+
+        def dependents():
+            with closing(sqlite3.connect(old)) as db:
+                self.assertIsNone(
+                    db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE instr(sql, 'incoming_materials_v65')"
+                    ).fetchone()
+                )
+                return db.execute(
+                    "SELECT type,name,sql FROM sqlite_master WHERE tbl_name='incoming_materials' "
+                    "AND type IN ('trigger','index') ORDER BY type,name"
+                ).fetchall()
+
+        previous_dependents = dependents()
+        before = snapshot()
+        self.assertEqual(len(before[1]), 1)
+        with (
+            patch.object(migrations, "MIGRATION_66", migrations.MIGRATION_66 + "\nINVALID;"),
+            self.assertRaises(sqlite3.Error),
+        ):
+            migrations.migrate_database(old, create_backup=False)
+        self.assertEqual(before, snapshot())
+        self.assertIsNotNone(migrations.migrate_database(old).backup_path)
+        self.assertEqual(snapshot(), (migrations.LATEST_SCHEMA_VERSION, before[1], []))
+        self.assertEqual(dependents(), previous_dependents)
+
     def test_facade_uses_hub_state_connection_and_public_forward_contract(self) -> None:
         self.assertIs(
             self.state._incoming_material_state._connection,

@@ -1,10 +1,10 @@
 {
   "format": 1,
-  "storage": 7,
+  "storage": 8,
   "claude_store": 2,
   "configuration_semantics": 5,
   "credentials": 1,
-  "feature_defaults": 9,
+  "feature_defaults": 11,
   "service_commands": 4,
-  "source_sha256": "51cc1b9e4c6466de702cba4a6f743a4fc514d0f2495e5dd1727661c7fbae77a3"
+  "source_sha256": "e9dff5c4488a93ff80ae6a0bb4452a1a3068f51fce631a020a809896e8b2f85f"
 }

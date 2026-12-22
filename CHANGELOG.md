@@ -5,6 +5,11 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.75] - 2026-12-22
+
+- Schema-66 rollback for Antigravity. Retain document records and files,
+  report unsupported input, and disable artifact cleanup and loss declarations.
+
 ## [0.11.74] - 2026-12-22
 
 - Guide Codex to ask for clarification in Telegram on new and resumed
