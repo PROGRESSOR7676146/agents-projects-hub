@@ -166,3 +166,4 @@ introduces a durable trade-off whose rationale must outlive its implementation.
 - [0139: Provider transcripts are the project history](0139-provider-transcripts-as-history.md) — keep provider session transcripts, stop Claude age-based cleanup in Hub session directories, back them up encrypted, keep the handoff short; no Hub-owned archive.
 - [0140. Unavailable forum topic](0140-unavailable-topic.md) — preserve a saved result and offer the author a private copy.
 - [0141. Supervised nightly recovery](0141-supervised-nightly-recovery.md) — recover an interrupted same-schema window and verify the archive and Telegram polling before completion.
+- [0142. Persistent personal chats](0142-personal-chats.md) — scope private work by receiving bot and owner.

@@ -73,7 +73,10 @@ def handle_session_handoff(
     if callback.data == HANDOFF_DONE_CALLBACK:
         _answer(service, callback.callback_id, USED)
         return True
-    if hub_bot is None or callback.message_sender_id != hub_bot.telegram_user_id:
+    personal = getattr(service, "personal", None)
+    if hub_bot is None or callback.message_sender_id != (
+        personal.bot_user_id if personal else hub_bot.telegram_user_id
+    ):
         _answer(service, callback.callback_id, STALE)
         return True
     record = f"handoff:{callback.chat_id}:{callback.message_id}"

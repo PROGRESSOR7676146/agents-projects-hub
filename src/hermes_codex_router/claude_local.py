@@ -265,6 +265,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from .claude_host_profile import validate_host_route_settings
     from .hub_config import HubConfigError, load_hub_config
+    from .personal_chats import PERSONAL_BASE
+    from .project_resolution import ProjectResolutionError, resolve_project_context
     from .registry import ExecutionRootError, load_registry
     from .state import HubState, StateError
     from .topic_execution import resolve_topic_execution_root
@@ -297,7 +299,14 @@ def main(argv: list[str] | None = None) -> int:
             if not session.provider_session_id:
                 raise ValueError("this Hub session has no Claude conversation yet")
             topic = state.get_topic(session.topic_id)
-            root = resolve_topic_execution_root(state, load_registry(config.registry_path), topic)
+            registry = (
+                resolve_project_context(
+                    config, state, chat_id=topic.chat_id, expected_project_id=topic.project_id
+                ).registry
+                if topic.chat_id >= PERSONAL_BASE
+                else load_registry(config.registry_path)
+            )
+            root = resolve_topic_execution_root(state, registry, topic)
             arguments = model_effort_arguments(session.model, session.effort)
             return session.provider_session_id, root, arguments
         finally:
@@ -318,7 +327,14 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("the Hub session changed; send /local again")
     except ClaudeSessionBusy:
         return _fail("the session is busy: a Hub turn or another local CLI is running")
-    except (StateError, ExecutionRootError, KeyError, OSError, ValueError) as error:
+    except (
+        StateError,
+        ProjectResolutionError,
+        ExecutionRootError,
+        KeyError,
+        OSError,
+        ValueError,
+    ) as error:
         if lock is not None:
             os.close(lock)
         detail = str(error) if type(error) is ValueError else type(error).__name__

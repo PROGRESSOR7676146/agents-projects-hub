@@ -1,0 +1,403 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, cast
+from unittest.mock import patch
+
+from hermes_codex_router.hub_config import HubConfigError, load_provider_service_config
+from hermes_codex_router.outbox_sender import TelegramOutboxSender
+from hermes_codex_router.project_resolution import ProjectResolutionError
+from hermes_codex_router.service import ProjectHubService
+from hermes_codex_router.worker_execution import resolve_external_worker_target
+from tests.git_fixtures import init_git_root
+from tests.test_controller_identity import FakeTelegram
+
+BOTS = {"codex": 123456, "claude": 654321}
+
+
+class PersonalChatTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.path = self.base / "hub.json"
+        project = self.base / "project"
+        init_git_root(project)
+        registry = self.base / "registry.json"
+        registry.write_text(
+            json.dumps(
+                dict(
+                    schema_version=1,
+                    allowed_roots=[str(project)],
+                    projects=[
+                        dict(
+                            project_id="example",
+                            root=str(project),
+                            display_name="Example",
+                            topic_name="Example",
+                        )
+                    ],
+                )
+            )
+        )
+        self.doc: dict[str, Any] = dict(
+            schema_version=1,
+            owner_user_ids=[42, 43],
+            registry_path=str(registry),
+            state_path=str(self.base / "state.db"),
+            projects=[dict(project_id="example", telegram_chat_id=-1001234567890)],
+            direct_message_project_id="example",
+            agents=[],
+            dispatch_mode="queue",
+            queue_runtime="external",
+            outbox_runtime="external",
+            external_worker_agent_ids=list(BOTS),
+            personal_chats=[],
+            hub_bot=dict(
+                telegram_username="example_hub_bot", token_file=str(self.base / "hub-token")
+            ),
+        )
+        for agent, bot in BOTS.items():
+            token = self.base / f"{agent}-token"
+            token.write_text(f"{bot}:example-secret")
+            token.chmod(0o600)
+            self.doc["agents"].append(
+                dict(
+                    agent_id=agent,
+                    display_name=agent.title(),
+                    runtime=agent,
+                    telegram_username=f"example_{agent}_bot",
+                    token_file=str(token),
+                    default_model="sonnet" if agent == "claude" else "model",
+                )
+            )
+            root = self.base / agent
+            init_git_root(root)
+            root.chmod(0o700)
+            self.doc["personal_chats"].append(
+                dict(
+                    agent_id=agent,
+                    owner_user_id=42,
+                    bot_user_id=bot,
+                    root=str(root),
+                    device=root.stat().st_dev,
+                    inode=root.stat().st_ino,
+                )
+            )
+        self.save()
+
+    def save(self) -> None:
+        self.path.write_text(json.dumps(self.doc))
+
+    def open_bot(self, agent: str) -> ProjectHubService:
+        config = load_provider_service_config(self.path, agent)
+        with patch("hermes_codex_router.service.TelegramBotApi", FakeTelegram):
+            service = ProjectHubService(config, ingress_identity=agent, direct_messages_only=True)
+        self.addCleanup(service.close)
+        return service
+
+    @staticmethod
+    def message(number: int, text: str, owner: int = 42) -> dict[str, Any]:
+        return dict(
+            update_id=number,
+            message=dict(
+                message_id=number,
+                text=text,
+                chat=dict(id=owner, type="private"),
+                **{"from": dict(id=owner, is_bot=False)},
+            ),
+        )
+
+    @staticmethod
+    def press(data: str, bot: int = 654321, query: str = "q") -> dict[str, Any]:
+        return {
+            "update_id": 31,
+            "callback_query": {
+                "id": query,
+                "from": {"id": 42, "is_bot": False},
+                "data": data,
+                "message": {
+                    "message_id": 30,
+                    "from": {"id": bot, "is_bot": True},
+                    "chat": {"id": 42, "type": "private"},
+                },
+            },
+        }
+
+    def test_two_bots_same_message_restart_worker_delivery(self) -> None:
+        services = {agent: self.open_bot(agent) for agent in BOTS}
+        for agent, service in services.items():
+            self.assertTrue(service.handle_update(self.message(11, agent)))
+            self.assertFalse(service.handle_update(self.message(11, agent)))
+            self.assertFalse(self.open_bot(agent).handle_update(self.message(11, agent)))
+        bots = {name: FakeTelegram() for name in (*BOTS, "hub")}
+        sender = TelegramOutboxSender(services["codex"].config, telegram_bots=cast(Any, bots))
+        self.addCleanup(sender.close)
+        for agent in BOTS:
+            state = sender.state
+            job = state.lease_provider_job(agent, "worker")
+            assert job and job.lease_token
+            self.assertEqual(job.payload_text, agent)
+            target = resolve_external_worker_target(sender.config, state, job)
+            self.assertEqual(target.project.root, self.base / agent)
+            state.mark_provider_job_executing(job.job_id, job.lease_token)
+            state.commit_provider_result(
+                job.job_id,
+                job.lease_token,
+                visible_response=agent,
+                sender_agent_id=agent,
+                telegram_html=agent,
+            )
+            self.assertTrue(sender._deliver_one(agent))
+            self.assertEqual(bots[agent].sent[-1][:3], (42, 1, agent))
+        self.assertEqual(bots["hub"].sent, [])
+
+    def test_new_keeps_files_and_rejects_foreign_and_stale_buttons(self) -> None:
+        service = self.open_bot("claude")
+        self.assertFalse(service.handle_update(self.message(9, "private", 43)))
+        service.handle_update(self.message(10, "/start"))
+        telegram = cast(Any, service.telegram)
+        self.assertIn("Claude", telegram.sent[-1][2])
+        service.handle_update(self.message(11, "/new"))
+        self.assertIn("файлы", telegram.sent[-1][2])
+        markup = telegram.sent[-1][3]
+        data = markup["inline_keyboard"][0][0]["callback_data"]
+        draft = self.base / "claude" / "draft"
+        draft.write_text("yesterday")
+        self.assertFalse(service.handle_update(self.press(data, 123456)))
+        self.assertTrue(service.handle_update(self.press(data)))
+        service.handle_update(self.press(data, query="stale"))
+        service.handle_update(self.message(12, "today"))
+        job = service.state.lease_provider_job("claude", "worker")
+        assert job
+        self.assertEqual(job.session_generation, 2)
+        self.assertEqual(job.payload_text, "today")
+        self.assertEqual(draft.read_text(), "yesterday")
+
+    def test_swapped_directory_fails_at_ingress_and_lease(self) -> None:
+        service = self.open_bot("claude")
+        self.assertTrue(service.handle_update(self.message(10, "before")))
+        root = self.base / "claude"
+        root.rename(self.base / "old")
+        init_git_root(root)
+        root.chmod(0o700)
+        service.handle_update(self.message(11, "after"))
+        self.assertIn("папк", cast(Any, service.telegram).sent[-1][2].lower())
+        job = service.state.lease_provider_job("claude", "worker")
+        assert job
+        with self.assertRaises(ProjectResolutionError):
+            resolve_external_worker_target(service.config, service.state, job)
+        self.assertEqual(len(service.state.provider_jobs_for_topic(job.topic_id)), 1)
+
+    def test_ambiguous_mapping_is_rejected(self) -> None:
+        self.doc["personal_chats"].append(self.doc["personal_chats"][0])
+        self.save()
+        with self.assertRaises(HubConfigError):
+            load_provider_service_config(self.path, "codex")
+
+    def test_private_worker_and_model_buttons(self) -> None:
+        from hermes_codex_router.external_worker import ExternalQueueWorker
+        from tests.test_external_worker import Adapter
+
+        service = self.open_bot("claude")
+        telegram = cast(Any, service.telegram)
+        service.handle_update(self.message(9, "/model"))
+        first = telegram.sent[-1][3]["inline_keyboard"][0][0]["callback_data"]
+        self.assertTrue(first.startswith("choose:claude:"))
+        self.assertTrue(service.handle_update(self.press(first)))
+        use = telegram.sent[-1][3]["inline_keyboard"][0][0]["callback_data"]
+        self.assertTrue(use.startswith("use:claude:"))
+        self.assertTrue(service.handle_update(self.press(use, query="use")))
+        self.assertFalse(service.handle_update(self.press("agent:codex", query="switch")))
+        self.assertTrue(service.handle_update(self.message(11, "one")))
+        adapter = Adapter("claude")
+        worker = ExternalQueueWorker(service.config, "claude", adapter=cast(Any, adapter))
+        self.addCleanup(worker.close)
+        self.assertTrue(worker.run_cycle())
+        self.assertEqual(adapter.last_cwd, self.base / "claude")
+        self.assertIn("CURRENT USER TURN:\none", adapter.last_prompt)
+        self.assertFalse(worker.run_cycle())
+        self.assertEqual(adapter.calls, 1)
+
+    def test_attachment_and_stop_stay_in_their_chat(self) -> None:
+        from tests.test_inbound_materials import InboundRecordingBot
+
+        services = {agent: self.open_bot(agent) for agent in BOTS}
+        for name, service in services.items():
+            bot = InboundRecordingBot({"file": name.encode()})
+            with patch.object(service.telegram, "download_file", bot.download_file, create=True):
+                msg = self.message(21, "read")
+                msg["message"]["document"] = dict(
+                    file_id="file",
+                    file_unique_id="same",
+                    file_name="note.txt",
+                    mime_type="text/plain",
+                    file_size=len(name),
+                )
+                self.assertTrue(service.handle_update(msg))
+                self.assertEqual(bot.downloads, ["file"])
+        (self.base / "claude").rename(self.base / "removed")
+        self.assertTrue(services["claude"].handle_update(self.message(22, "стоп")))
+        state = services["codex"].state
+        self.assertIsNone(state.lease_provider_job("claude", "worker"))
+        job = state.lease_provider_job("codex", "worker")
+        assert job
+        materials = state.incoming_materials_for_job(job.job_id)
+        self.assertEqual(len(materials), 1)
+        assert materials[0].storage_path
+        self.assertEqual(Path(materials[0].storage_path).read_text(), "codex")
+
+    def test_wrong_bot_token_not_used(self) -> None:
+        (self.base / "claude-token").write_text("123456:example-secret")
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            self.open_bot("claude")
+
+    def test_local_preparation_creates_only_new_private_roots(self) -> None:
+        from hermes_codex_router.prepare_personal_chat import prepare
+
+        self.doc.pop("personal_chats")
+        self.save()
+        config = load_provider_service_config(self.path, "claude")
+        with patch.object(Path, "home", return_value=self.base):
+            chat = prepare(config, "claude", 42)
+            self.assertEqual(chat.root, self.base / "Chats" / "Claude")
+            self.assertTrue((chat.root / ".git").is_dir())
+            self.assertEqual(chat.root.stat().st_mode & 0o077, 0)
+            with self.assertRaises(FileExistsError):
+                prepare(config, "claude", 42)
+        self.assertNotIn("personal_chats", json.loads(self.path.read_text()))
+
+    def test_external_bots_keep_legacy_offset_and_use_distinct_roots(self) -> None:
+        from hermes_codex_router.controller_input import initial_offset
+        from hermes_codex_router.state import HubState
+
+        for number, name in enumerate(("opencode", "antigravity"), start=1):
+            root = self.base / name
+            init_git_root(root)
+            root.chmod(0o700)
+            token = self.base / f"{name}-token"
+            token.write_text(f"{555000 + number}:example-secret")
+            token.chmod(0o600)
+            self.doc["agents"].append(
+                dict(
+                    agent_id=name,
+                    runtime=name,
+                    display_name=name,
+                    telegram_username=f"example_{name}_bot",
+                    token_file=str(token),
+                )
+            )
+            self.doc["external_worker_agent_ids"].append(name)
+            self.doc["personal_chats"].append(
+                dict(
+                    agent_id=name,
+                    owner_user_id=42,
+                    bot_user_id=555000 + number,
+                    root=str(root),
+                    device=root.stat().st_dev,
+                    inode=root.stat().st_ino,
+                )
+            )
+            self.save()
+            path = self.base / f"state-{name}-dm.db"
+            old = HubState.open(path)
+            old.set_bot_offset(name, 400)
+            old.close()
+            service = self.open_bot(name)
+            self.assertEqual(initial_offset(service, name), 400)
+            service.state.set_bot_offset(name, 500)
+            self.assertEqual(initial_offset(service, name), 500)
+            old = HubState.open_read_only(path)
+            self.assertEqual(old.get_bot_offset(name), 400)
+            old.close()
+            self.assertTrue(service.handle_update(self.message(10, "first")))
+            job = service.state.lease_provider_job(name, "worker")
+            assert job
+            self.assertEqual(
+                resolve_external_worker_target(service.config, service.state, job).project.root,
+                root,
+            )
+            assert job.lease_token
+            service.state.mark_provider_job_executing(job.job_id, job.lease_token)
+            service.state.commit_provider_result(
+                job.job_id,
+                job.lease_token,
+                visible_response="ok",
+                sender_agent_id=name,
+                telegram_html="ok",
+            )
+
+    def test_choice_and_handoff_are_delivered_and_spent_by_the_original_bot(self) -> None:
+        from hermes_codex_router.metadata import format_agent_response
+
+        self.doc["session_handoff"] = True
+        self.doc["hub_bot"]["telegram_user_id"] = 987654
+        self.save()
+
+        class ReplyBot(FakeTelegram):
+            def send_html(self, *args: Any, **kwargs: Any) -> int:
+                super().send_html(*args, **kwargs)
+                return 28 + len(self.sent)
+
+        bots = {name: ReplyBot() for name in (*BOTS, "hub")}
+        services = {agent: self.open_bot(agent) for agent in BOTS}
+        sender = TelegramOutboxSender(services["codex"].config, telegram_bots=cast(Any, bots))
+        self.addCleanup(sender.close)
+        for agent, service in services.items():
+            self.assertTrue(service.handle_update(self.message(10, "question")))
+            state = sender.state
+            job = state.lease_provider_job(agent, "worker")
+            assert job and job.lease_token
+            state.mark_provider_job_executing(job.job_id, job.lease_token)
+            answer = (
+                "question\n[[choices: Yes | No]]"
+                if agent == "codex"
+                else "saved\n[[handoff: Next]]"
+            )
+            html = format_agent_response(answer, {"Agent": agent})
+            state.commit_provider_result(
+                job.job_id,
+                job.lease_token,
+                visible_response=answer,
+                sender_agent_id=agent,
+                telegram_html=html,
+            )
+            self.assertTrue(sender._deliver_one(agent))
+            self.assertTrue(sender._deliver_one(agent))
+            markup = cast(Any, bots[agent].sent[-1][3])
+            self.assertEqual(bots[agent].sent[-1][:2], (42, 1))
+            self.assertNotIn("ho:topic-agents:", str(markup))
+            data = markup["inline_keyboard"][0][0]["callback_data"]
+            press = self.press(data, BOTS[agent])
+            press["callback_query"]["message"]["reply_markup"] = markup
+            with patch.object(service.telegram, "call", return_value=True):
+                self.assertTrue(service.handle_update(press))
+                service.handle_update(press)
+            jobs = state.provider_jobs_for_topic(job.topic_id)
+            self.assertEqual(len(jobs), 2)
+            self.assertEqual(jobs[-1].agent_id, agent)
+            self.assertEqual(jobs[-1].session_generation, 2 if agent == "claude" else 1)
+            self.assertIn("saved" if agent == "claude" else "Yes", jobs[-1].payload_text)
+        self.assertFalse(bots["hub"].sent)
+
+    def test_fail_closed_when_sender_loses_or_mismatches_a_binding(self) -> None:
+        from dataclasses import replace
+
+        from hermes_codex_router.personal_transport import ChatTransport
+        from hermes_codex_router.telegram import TelegramError
+
+        config = load_provider_service_config(self.path, "claude")
+        scoped = config.personal_chats[1].chat_id
+        bots = {name: FakeTelegram() for name in (*BOTS, "hub")}
+        for transport in (
+            ChatTransport(config, "codex", bots),
+            ChatTransport(replace(config, personal_chats=()), "hub", bots),
+        ):
+            with self.assertRaises(TelegramError):
+                transport.send_html(scoped, 1, "private")
+        self.assertFalse(any(bot.sent for bot in bots.values()))
+        ChatTransport(config, "hub", bots).send_html(scoped, 1, "notice")
+        self.assertEqual(bots["claude"].sent[-1][:3], (42, 1, "notice"))

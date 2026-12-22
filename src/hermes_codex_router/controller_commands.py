@@ -10,6 +10,7 @@ from .codex_appserver import LimitWindow, RateLimits
 from .hub_config import HubConfig
 from .model_evidence import menu_mark, rank_models, refused_note
 from .model_selection import ModelSelectionError
+from .personal_chats import for_chat
 from .provider_catalog_cache import CatalogSnapshot
 from .provider_limits import ProviderLimit, decode_provider_limit
 from .provider_telemetry import load_antigravity_telemetry
@@ -264,7 +265,8 @@ class ControllerCommandOrchestrator:
         if agent:
             heading += f" · {html.escape(agent.display_name)}"
             values.append((f"{agent.display_name} models", f"provider:{agent.agent_id}"))
-        values.extend([("Choose provider", "menu:model"), ("Accounts", "menu:accounts")])
+        if not for_chat(self.config, topic.chat_id):
+            values.extend([("Choose provider", "menu:model"), ("Accounts", "menu:accounts")])
         if active and agent:
             if active.writer_mode == "telegram":
                 values.append(("New session", "menu:new"))
@@ -316,6 +318,19 @@ class ControllerCommandOrchestrator:
         if notice:
             return TextCommandDecision(notice)
         agent = self.config.require_agent(active.agent_id)
+        if personal := for_chat(self.config, topic.chat_id):
+            return HtmlCommandDecision(
+                html.escape(
+                    f"Начать новый разговор с {agent.display_name}? "
+                    f"История останется в архиве, файлы — в папке {personal.root.name}."
+                ),
+                self._inline_grid(
+                    [
+                        ("Начать", f"new:confirm:{active.session_id}"),
+                        ("Отмена", f"new:cancel:{active.session_id}"),
+                    ]
+                ),
+            )
         return HtmlCommandDecision(
             html.escape(
                 f"Start a new {agent.display_name} session? The current provider "

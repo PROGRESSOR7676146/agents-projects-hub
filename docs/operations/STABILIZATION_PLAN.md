@@ -217,6 +217,10 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 
 ## Live-acceptance backlog
 
+- [Personal chats](PERSONAL_CHATS.md) — installation acceptance pending. After local
+  activation authority and verified file backup, run the two-bot scenario, including
+  restart and rollback with no queued private work. Keep old histories on their roots.
+
 Assigned agent sessions run the technical items through the owner's test
 accounts; the owner accepts what depends on intent, such as the widget's look
 ([ADR 0121](../decisions/0121-agents-run-technical-live-checks.md)).

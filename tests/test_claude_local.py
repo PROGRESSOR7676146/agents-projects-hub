@@ -298,7 +298,9 @@ class ClaudeLocalTests(unittest.TestCase):
             return session
 
         state = SimpleNamespace(
-            get_session=get_session, get_topic=lambda _: object(), close=lambda: None
+            get_session=get_session,
+            get_topic=lambda _: SimpleNamespace(chat_id=-1001234567890),
+            close=lambda: None,
         )
         prefix = self.base / "release" / "venv"
         (self.base / "release" / "bin").mkdir(parents=True, exist_ok=True)

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .hub_config import HubConfig
 from .models import Project, ProjectRegistry
+from .personal_chats import PERSONAL_BASE, for_chat
 from .project_onboarding import ProjectGroupBinding, ProjectOnboardingStore
 from .registry import RegistryError, load_registry
 from .state import HubState
@@ -66,6 +67,17 @@ def resolve_project_context(
     """Resolve an exact group receipt against the current local registry and Git root."""
     try:
         registry = load_registry(config.registry_path)
+        if chat_id >= PERSONAL_BASE:
+            personal = for_chat(config, chat_id)
+            if personal is None or expected_project_id != personal.project_id:
+                raise ProjectResolutionError("project_binding_mismatch")
+            registry = personal.registry(
+                registry, config.require_agent(personal.agent_id).display_name
+            )
+            project = registry.require_project(personal.project_id)
+            if expected_root is not None and expected_root != project.root:
+                raise ProjectResolutionError("project_binding_mismatch")
+            return ResolvedProject(project, registry, chat_id, "personal", None)
         static = tuple(item for item in config.projects if item.telegram_chat_id == chat_id)
         receipt = None if state is None else ProjectOnboardingStore(state).binding_for_chat(chat_id)
         if len(static) > 1:

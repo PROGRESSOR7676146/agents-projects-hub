@@ -32,6 +32,7 @@ Operational truth is split by purpose:
   owner: [`UPKEEP.md`](UPKEEP.md), [ADR 0087](../decisions/0087-autonomous-project-upkeep.md).
 - Saved Codex session connection and deployment-local acceptance:
   [`SESSION_CONNECT.md`](SESSION_CONNECT.md).
+- [Private provider workspaces](PERSONAL_CHATS.md) — prepare, verify, activate and roll back one bot.
 - Project/group onboarding, private setup and live acceptance:
   [`PROJECT_GROUP_ONBOARDING_PLAN.md`](PROJECT_GROUP_ONBOARDING_PLAN.md).
 - Artifact provenance: `agents-projects-hub release-info` succeeds only for a

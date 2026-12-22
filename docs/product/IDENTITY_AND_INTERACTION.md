@@ -21,6 +21,14 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#identity-and-interaction).
   until local confirmation; Telegram MUST NOT rebind roots.
 - **REQ-ID-007 (Accepted):** Saved sessions MAY be resumed on explicit switching; Hub MUST NOT merge
   native histories or allow direct input to a dormant session.
+- **REQ-ID-008 (Implemented behind local configuration, ADR 0142):** An opted-in personal
+  provider chat MUST use a private persistent Git directory per receiving bot and owner.
+  New conversations and model changes MUST keep its files. Replace conversation context
+  only on an explicit reset or handoff. Never migrate old sessions or fall back to a
+  project if a directory is unavailable or replaced. The bot MUST remain the executor.
+  - Scope topics, receipts, controls, materials, stops and replies by bot and owner
+    across restarts. Reject foreign senders and stale session controls. Use the external
+    queue and sender, keeping legacy DMs, Hub management and group identities separate.
 
 Real deployment names, roots and numeric identities MUST stay outside this repository.
 Published examples MUST be fictional.

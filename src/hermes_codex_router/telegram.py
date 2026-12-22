@@ -840,7 +840,10 @@ def parse_direct_callback(update: dict[str, Any]) -> TopicCallback | None:
         and message_author["id"] > 0
         else None
     )
+    choices = _choice_buttons(message) if message_sender_id is not None else ((), ())
     return TopicCallback(
+        choice_labels=choices[0],
+        choice_data=choices[1],
         callback_id=callback_id,
         message_id=int(message["message_id"]),
         chat_id=int(chat["id"]),

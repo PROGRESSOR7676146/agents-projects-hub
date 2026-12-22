@@ -1,0 +1,54 @@
+# Private provider workspaces
+
+[ADR 0142](../decisions/0142-personal-chats.md) covers identity and queue ownership.
+The optional `personal_chats` array defaults to empty. Each entry selects one
+owner and one locally managed bot with an external worker. The central Hub bot,
+Hermes, project groups and unselected provider bots retain their existing roles.
+
+## Prepare one bot
+
+1. Use a qualified release with the same registrations for ingress, workers,
+   local hand-off and sender. Check the provider identity and its existing
+   permission profile. Keep the previous configuration and release. Back up
+   the state and check that the original poller, queue and delivery are idle.
+2. After local registration is authorized, run the following as the service
+   owner with the installed Python. The example uses fictional inputs.
+
+   ```sh
+   python -m hermes_codex_router.prepare_personal_chat /home/example/hub.json --agent claude --owner 42
+   ```
+
+   The helper initializes one new private Git root under `~/Chats` named
+   `Claude`, `Codex`, `Antigravity` or `OpenCode`. It refuses existing folders.
+   It creates no remote, commit, group, service or active route. Keep the
+   returned registration private. It contains the local agent, owner and bot
+   IDs, exact root, device and inode. It contains no token. A partially
+   prepared directory must be inspected before reuse.
+3. Have the file archive cover this directory, including untracked files
+   and Git metadata. Verify a representative draft by restoring it into
+   disposable storage. The Hub SQLite backup alone does not cover drafts.
+   Keep the home directory and private roots out of group onboarding.
+4. Add the returned object to `personal_chats` in the candidate configuration.
+   Validate the candidate with `validate-hub`. Follow the installation's
+   [configuration and archive procedure](HUB_DEPLOY.md). Recheck the service
+   inventory when adding a poller. Keep exactly one poller per bot. Start
+   `serve` with the matching `--agent`. The new route supersedes the legacy
+   DM project only on this bot. Earlier conversations stay on their old roots.
+   Preserve legacy DM databases. OpenCode and Antigravity consult the old
+   read-only offset on startup and keep the higher cursor.
+
+## Verify and roll back
+
+Use two bots with one owner. Confirm the start card, save a separate draft
+in each, switch models, press /new and reopen each draft. Verify a group and
+the Hub management chat are unchanged. Exercise attachments, stops, delivery,
+callbacks and restart on an isolated installation first. A missing or replaced
+root must block execution. A stop must remain available for a running job.
+
+For rollback, stop intake and settle outstanding work and receipts first.
+Confirm Telegram has acknowledged the final offset before switching pollers.
+Reinstate the previous service inventory and configuration through the same
+controlled procedure. Keep private directories and state. Never redirect
+saved sessions to another folder or resume an older sender with private work
+pending. If a restore changes a directory's identity, keep the route closed
+until the local binding is reconciled.

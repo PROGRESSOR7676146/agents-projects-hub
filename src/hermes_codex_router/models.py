@@ -13,6 +13,7 @@ class Project:
     sandbox: str = "workspace-write"
     approval_policy: str = "on-request"
     enabled: bool = True
+    directory_identity: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

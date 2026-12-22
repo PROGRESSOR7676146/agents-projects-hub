@@ -38,8 +38,9 @@ from .incoming_materials import (
 )
 from .metadata import format_agent_response, format_telegram_response
 from .models import Project, ProjectRegistry
+from .personal_chats import for_chat
 from .preexecution_retry_state import PreexecutionRetryState, PreparationRetryRefused
-from .project_resolution import resolve_project_context
+from .project_resolution import ProjectResolutionError, resolve_project_context
 from .registry import ExecutionRootError
 from .schema_claude_material_notice import MAX_CLAUDE_MATERIAL_NOTICE_CHARACTERS
 from .session_handoff import add_answer_notices
@@ -217,6 +218,9 @@ def resolve_external_worker_target(
 ) -> WorkerExecutionTarget:
     """Refresh an external worker's project binding while its job is only leased."""
     topic = state.get_topic(job.topic_id)
+    personal = for_chat(config, topic.chat_id)
+    if personal and (job.agent_id != personal.agent_id or job.chat_id != topic.chat_id):
+        raise ProjectResolutionError("project_binding_mismatch")
     resolved = resolve_project_context(
         config,
         state,
