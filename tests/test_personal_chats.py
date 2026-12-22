@@ -336,6 +336,68 @@ class PersonalChatTests(unittest.TestCase):
         self.assertEqual(service.state.get_session(session.session_id).writer_mode, "telegram")
         self.assertEqual(service.state.provider_jobs_for_topic(topic.topic_id), ())
 
+    def test_claude_local_refuses_changed_or_foreign_personal_bindings(self) -> None:
+        from dataclasses import replace
+
+        from hermes_codex_router import claude_local
+        from hermes_codex_router.state import HubState
+
+        hub_token = self.base / "hub-token"
+        hub_token.write_text("987654:example-secret")
+        hub_token.chmod(0o600)
+        self.doc["claude_file_permissions"] = dict(
+            profile="host",
+            provider_home=str(self.base / "sessions"),
+            route_environment=str(self.base / "route.environment"),
+        )
+        self.save()
+        service = self.open_bot("claude")
+        other = self.open_bot("codex")
+        for bot in (service, other):
+            self.assertTrue(bot.handle_update(self.message(10, "/start")))
+        assert service.personal and other.personal
+        topic = service.state.find_topic(service.personal.chat_id, 1)
+        foreign = service.state.find_topic(other.personal.chat_id, 1)
+        assert topic and foreign
+        session = service.state.active_session(topic.topic_id)
+        assert session
+        service.state.bind_provider_session(session.session_id, "example-conversation", None)
+        local = service.state.set_writer_mode(session.session_id, "local")
+        args = ["--config", str(self.path), session.session_id]
+        with (
+            patch.object(claude_local.os, "execve") as execute,
+            patch.object(claude_local, "_fail", return_value=1) as refused,
+            patch.object(
+                claude_local, "host_session_home", side_effect=ValueError("past root check")
+            ) as home,
+        ):
+            # A valid registration reaches the next stage. Refusals must stop earlier.
+            self.assertEqual(claude_local.main(args), 1)
+            home.assert_called_once()
+            home.reset_mock()
+
+            def check_refusal() -> None:
+                refused.reset_mock()
+                self.assertEqual(claude_local.main(args), 1)
+                self.assertIn("ProjectResolutionError", refused.call_args.args[0])
+                home.assert_not_called()
+                execute.assert_not_called()
+
+            with patch.object(
+                HubState, "get_session", return_value=replace(local, topic_id=foreign.topic_id)
+            ):
+                check_refusal()
+            registrations = self.doc.pop("personal_chats")
+            self.save()
+            check_refusal()
+            self.doc["personal_chats"] = registrations
+            self.save()
+            root = service.personal.root
+            root.rename(self.base / "old")
+            init_git_root(root)
+            root.chmod(0o700)
+            check_refusal()
+
     def test_old_offset_store_must_be_upgraded_before_switching_the_poller(self) -> None:
         from hermes_codex_router import migrations
         from hermes_codex_router.controller_input import initial_offset

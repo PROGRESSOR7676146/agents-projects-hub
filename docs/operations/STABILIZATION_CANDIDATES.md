@@ -290,7 +290,8 @@ accumulated without live acceptance, contrary to product principle 10.
 
 - The Claude CPA worker scaffold is fixed, reviewed and merged as a scaffold.
   The owner later withdrew the provider-expansion gate (ADR 0045): Claude work
-  continues as editor-first under ADR 0067; the backlog below is tracked debt.
+  continues as editor-first under ADR 0067. The [stabilization plan](STABILIZATION_PLAN.md)
+  tracks the remaining backlog.
 - Large or lifecycle/security pull requests receive an independent review by
   an agent that did not write them, recorded in the pull request. Merge authority
   now follows [AGENTS.md](../../AGENTS.md#review-merge-and-scope).
