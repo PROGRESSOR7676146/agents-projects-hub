@@ -175,27 +175,7 @@ status. Still open there, with their next triggers:
 - [Delivery control storage and preview prerequisite](STABILIZATION_CANDIDATES.md#delivery-control-storage-and-preview-prerequisite)
 - [Coordinated delivery control authority](STABILIZATION_CANDIDATES.md#coordinated-delivery-control-authority)
 
-## Why
-
-A read-only audit on 2026-09-27 found strong design and safety invariants but
-weak enforcement: a branch carried three commits on a red suite; the last
-fifteen pull requests merged without any review; `service.py` and
-`state.py` kept growing after the refactoring plan closed, with no bounded
-exception recorded; 31 production handlers swallowed exceptions silently and
-the package had no logging; CI validated freshly resolved dependencies instead
-of the lock; README still announced v0.5; and repository-complete features
-accumulated without live acceptance, contrary to product principle 10.
-
-## Owner decisions (2026-09-27)
-
-- The Claude CPA worker scaffold is fixed, reviewed and merged as a scaffold.
-  The owner later withdrew the provider-expansion gate (ADR 0045): Claude work
-  continues as editor-first under ADR 0067; the backlog below is tracked debt.
-- Large or lifecycle/security pull requests receive an independent review by
-  an agent that did not write them, recorded in the pull request. Merge authority
-  now follows [AGENTS.md](../../AGENTS.md#review-merge-and-scope).
-- Hotspot growth is enforced by an automated ratchet, not a report.
-- Diagnostics record exception class and a static site, never exception text.
+The [original audit](STABILIZATION_CANDIDATES.md#why) and [owner decisions](STABILIZATION_CANDIDATES.md#owner-decisions-2026-09-27) accompany the source checkpoints.
 
 ## Stages
 
@@ -217,14 +197,11 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 
 ## Live-acceptance backlog
 
-- [Personal chats](PERSONAL_CHATS.md) — installation acceptance pending. After local
-  activation authority and verified file backup, run the two-bot scenario, including
-  restart and rollback with no queued private work. Keep old histories on their roots.
-
 Assigned agent sessions run the technical items through the owner's test
 accounts; the owner accepts what depends on intent, such as the widget's look
 ([ADR 0121](../decisions/0121-agents-run-technical-live-checks.md)).
 
+- [Personal chats](PERSONAL_CHATS.md) — verify file backup before activation, then test two bots, restart and drained rollback.
 - Personal current-turn widget (REQ-UX-011), an owner intent check: the agent first verifies the
   API side in a designated test destination. On an explicitly authorized installation, select a
   registered project in the owner's private Hub chat, scroll away from its pinned card, then
