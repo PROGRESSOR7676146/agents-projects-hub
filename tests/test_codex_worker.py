@@ -454,6 +454,7 @@ class CodexQueueWorkerTests(unittest.TestCase):
             self.assertIn("TELEGRAM INTERACTION CONTRACT v3", instructions)
             self.assertNotIn("TELEGRAM INTERACTION CONTRACT", turn_prompts[0])
             self.assertNotIn("TELEGRAM TRANSPORT REMINDER", turn_prompts[0])
+            self.assertIn("Questions reach Telegram in your final reply", turn_prompts[0])
             self.assertIn("CURRENT USER TURN:\nCurrent question", turn_prompts[0])
             job = worker.state.get_provider_job(job_id)
             self.assertEqual(worker.state.telegram_contract_version(job.session_id), 3)

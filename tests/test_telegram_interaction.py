@@ -177,6 +177,16 @@ class TelegramInteractionPromptTests(unittest.TestCase):
         self.assertNotIn("TELEGRAM INTERACTION CONTRACT", prompt)
         self.assertNotIn("TELEGRAM TRANSPORT REMINDER", prompt)
 
+    def test_codex_question_channel_survives_a_cached_thread_contract(self) -> None:
+        prompt = telegram_user_turn_prompt("A question", runtime="codex")
+        self.assertTrue(prompt.startswith(f"{TLIVE_APPROVAL_ONLY_MARKER}\n\n"))
+        self.assertIn("Questions reach Telegram in your final reply", prompt)
+        self.assertIn("request_user_input", prompt)
+        self.assertTrue(prompt.endswith("CURRENT USER TURN:\nA question"))
+        for runtime in ("claude", "opencode"):
+            other = telegram_turn_prompt("A question", runtime=runtime, new_session=False)
+            self.assertNotIn("request_user_input", other)
+
     def test_codex_user_turn_marks_tlive_as_approval_only(self) -> None:
         prompt = telegram_user_turn_prompt("Do the work.")
 

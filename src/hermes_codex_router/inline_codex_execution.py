@@ -83,7 +83,7 @@ def run_inline_codex_turn(
         turn_id = client.start_turn(
             thread_id=thread.thread_id,
             cwd=project.root,
-            text=telegram_user_turn_prompt(text, staging_dir=staging_dir),
+            text=telegram_user_turn_prompt(text, staging_dir=staging_dir, runtime="codex"),
             model=session.model,
             effort=session.effort,
         )

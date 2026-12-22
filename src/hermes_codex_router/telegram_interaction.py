@@ -172,7 +172,11 @@ def claude_system_prompt() -> str:
 
 
 def telegram_user_turn_prompt(
-    user_turn: str, *, staging_dir: object | None = None, contacts: str = ""
+    user_turn: str,
+    *,
+    staging_dir: object | None = None,
+    contacts: str = "",
+    runtime: str | None = None,
 ) -> str:
     """Add only per-turn transport metadata to the user's productive text."""
 
@@ -180,6 +184,15 @@ def telegram_user_turn_prompt(
     if not clean:
         raise ValueError("Telegram user turn is empty")
     sections: list[str] = [TLIVE_APPROVAL_ONLY_MARKER]
+    if runtime == "codex":
+        # A loaded app-server thread can keep its original developer instructions
+        # on resume. State the transport available to this turn independently.
+        sections.append(
+            "Questions reach Telegram in your final reply (optional [[choices: A | B]]). "
+            "If blocked on clarification, ask there and end the turn. "
+            "Native request_user_input tools do not guarantee Telegram delivery. "
+            "An empty result is no answer. Keep permissions in native controls."
+        )
     if staging_dir is not None:
         sections.append(
             "ARTIFACT DELIVERY DIRECTORY FOR THIS TURN:\n"
