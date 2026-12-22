@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .claude_correction_state import ClaudeCorrectionState
 from .codex_failure import MAX_PARTIAL_TEXT
+from .diagnostic_log import survived
+from .hub_config import AgentDefinition
 from .progress_delivery import ProgressDeliveryQueue
 from .schema_claude_material_notice import MAX_CLAUDE_MATERIAL_NOTICE_CHARACTERS
+from .sqlite_contention import is_sqlite_contention
 from .state import HubState, ProviderJobRecord, SessionRecord, StateError
 
 CLAUDE_PRE_INVOCATION_ERROR_CODES = frozenset(
@@ -269,8 +273,35 @@ class ExecutionJournal:
             if self.progress is not None and phase == "commentary" and item_sequence is not None:
                 self.progress.enqueue_in_transaction(job_id, token, item_sequence, text)
 
-    def antigravity_progress(
-        self, job_id: str, token: str, conversation: str, index: int, text: str, cwd: Path
+    def antigravity_reporter(
+        self, agent: AgentDefinition, job_id: str, token: str, cwd: Path
+    ) -> Callable[[str, int, str], None] | None:
+        if agent.runtime != "antigravity" or self.progress is None:
+            return None
+
+        def report(conversation: str, index: int, text: str) -> None:
+            try:
+                self._antigravity_progress(
+                    agent.agent_id, job_id, token, conversation, index, text, cwd
+                )
+            except sqlite3.OperationalError as error:
+                # Skip only rolled-back advisory work. Ownership failures must stop the CLI.
+                if self.connection.in_transaction or not is_sqlite_contention(error):
+                    raise
+                self.progress = None
+                survived("external_worker.antigravity_progress_contention", error)
+
+        return report
+
+    def _antigravity_progress(
+        self,
+        agent_id: str,
+        job_id: str,
+        token: str,
+        conversation: str,
+        index: int,
+        text: str,
+        cwd: Path,
     ) -> None:
         """Advisory only. A step is never a recovery or replay checkpoint."""
         if self.progress is None:
@@ -278,7 +309,7 @@ class ExecutionJournal:
         root = _bounded(str(cwd.resolve(strict=True)), 4096)
         with self.state._immediate_transaction():
             job = self._lease(job_id, token)
-            if job["agent_id"] != "antigravity" or job["provider_session_id"] not in (
+            if job["agent_id"] != agent_id or job["provider_session_id"] not in (
                 None,
                 conversation,
             ):

@@ -1378,11 +1378,11 @@ class ExternalQueueWorker:
                     staging_dir=staging_dir,
                     claude_session_binding=claude_session_binding,
                     antigravity_seconds=self.config.antigravity_turn_seconds,
-                    antigravity_progress=lambda conversation, index, text: ExecutionJournal(
+                    antigravity_progress=ExecutionJournal(
                         self.state, progress_enabled=self.config.outbox_runtime == "external"
-                    ).antigravity_progress(
-                        job.job_id, token, conversation, index, text, Path(project.root)
-                    ),
+                    ).antigravity_reporter(self.agent, job.job_id, token, Path(project.root))
+                    if self.agent.runtime == "antigravity"
+                    else None,
                     on_visible_assistant=on_visible_assistant,
                     on_quota_observation=on_quota_observation,
                     on_claude_process_started=on_claude_process_started,

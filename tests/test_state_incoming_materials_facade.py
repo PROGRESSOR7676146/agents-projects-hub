@@ -105,6 +105,19 @@ class IncomingMaterialsStateFacadeTests(unittest.TestCase):
                     db.execute("PRAGMA foreign_key_check").fetchall(),
                 )
 
+        def dependents():
+            with closing(sqlite3.connect(old)) as db:
+                self.assertIsNone(
+                    db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE instr(sql, 'incoming_materials_v65')"
+                    ).fetchone()
+                )
+                return db.execute(
+                    "SELECT type,name,sql FROM sqlite_master WHERE tbl_name='incoming_materials' "
+                    "AND type IN ('trigger','index') ORDER BY type,name"
+                ).fetchall()
+
+        previous_dependents = dependents()
         before = snapshot()
         self.assertEqual(len(before[1]), 1)
         with (
@@ -115,6 +128,7 @@ class IncomingMaterialsStateFacadeTests(unittest.TestCase):
         self.assertEqual(before, snapshot())
         self.assertIsNotNone(migrations.migrate_database(old).backup_path)
         self.assertEqual(snapshot(), (migrations.LATEST_SCHEMA_VERSION, before[1], []))
+        self.assertEqual(dependents(), previous_dependents)
 
     def test_facade_uses_hub_state_connection_and_public_forward_contract(self) -> None:
         self.assertIs(
