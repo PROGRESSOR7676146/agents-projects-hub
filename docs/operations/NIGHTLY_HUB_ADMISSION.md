@@ -267,3 +267,9 @@ Retain catalogs, source checkouts and plans referenced by any selection, backup 
 recoverable window. The external consumer owns the release of archive pins.
 Unused and superseded preparation artifacts are covered by the
 [upkeep sweep](UPKEEP.md#3-own-leftovers); the timer never deletes recovery evidence.
+
+Schema 65 introduces private recipients and notice claims (storage epoch 7).
+Version 0.11.73 uses feature-defaults epoch 9. Its distinct rollback
+0.11.72 reserves epoch 10 for disabled private recovery, cleanup and loss
+declarations. The first transition requires attendance and a qualified
+archive reader. Never use the rollback as an install target.

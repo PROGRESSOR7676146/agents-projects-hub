@@ -1,12 +1,18 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.71
+Release: v0.11.72
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries
 are historical. The PR/tag own combined source gates; live acceptance is separate.
 
 Repository capabilities only; deployment inventory and live evidence stay private.
+
+## Maintenance release
+
+This line is the separately maintained schema-65 rollback for 0.11.73.
+Do not select it for forward installation. It keeps the original rejection,
+private notice claims and local decisions. It cannot offer or issue a copy.
 
 ## Capability summary
 

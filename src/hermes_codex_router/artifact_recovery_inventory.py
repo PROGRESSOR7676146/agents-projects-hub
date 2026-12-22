@@ -32,7 +32,9 @@ _MIN_RECEIPT_SCHEMA = 54
 # spool (ADR 0112). Schema 62 adds only private widget UI state and schema 63 only a per-topic
 # delivery policy setting. Schema 64 recovery records reference the same required
 # spool. They never retire a document or count as original receipts (ADR 0136).
-_MAX_SCHEMA = 64
+# Schema 65 adds request recipients and private text offers only. A parked
+# document still requires the original spool file (ADR 0140).
+_MAX_SCHEMA = 65
 
 Availability = Literal[
     "present_required",

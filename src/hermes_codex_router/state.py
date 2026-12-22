@@ -2630,31 +2630,13 @@ class HubState(HubStateFacade):
                      )"""
             ).fetchone()[0]
         )
-        pending_delivery = int(
-            self._connection.execute(
-                "SELECT COUNT(*) FROM telegram_outbox WHERE status IN ('pending', 'sending')"
-            ).fetchone()[0]
-        )
-        pending_progress_delivery = int(
-            self._connection.execute(
-                "SELECT COUNT(*) FROM provider_progress_deliveries "
-                "WHERE status IN ('pending', 'sending')"
-            ).fetchone()[0]
-        )
+        pending = self._delivery_state.pending_summary()
         queued_statuses = ("queued", "leased", "executing", "retry_wait")
         queued_work = sum(counts.get(status, 0) for status in queued_statuses)
         stalled_provider_work = self._provider_job_state.stalled_work_count(now=current)
         oldest_queue = self._connection.execute(
             """SELECT MIN(created_at) FROM provider_jobs
                WHERE status IN ('queued', 'leased', 'executing', 'retry_wait')"""
-        ).fetchone()[0]
-        oldest_delivery = self._connection.execute(
-            """SELECT MIN(created_at) FROM telegram_outbox
-               WHERE status IN ('pending', 'sending')"""
-        ).fetchone()[0]
-        oldest_progress_delivery = self._connection.execute(
-            "SELECT MIN(created_at) FROM provider_progress_deliveries "
-            "WHERE status IN ('pending', 'sending')"
         ).fetchone()[0]
         latest_delivery = self._connection.execute(
             """SELECT created_at, delivered_at FROM telegram_outbox
@@ -2689,12 +2671,13 @@ class HubState(HubStateFacade):
             "recovered_results": recovered_results,
             "queued_work": queued_work,
             "stalled_provider_work": stalled_provider_work,
-            "pending_delivery": pending_delivery,
-            "pending_progress_delivery": pending_progress_delivery,
+            "pending_delivery": pending["finals"],
+            "unavailable_topic_results": pending["parked"],
+            "pending_progress_delivery": pending["progress"],
             **self._delivery_state.uncertain_counts(),
             "oldest_queue_age_seconds": age_seconds(oldest_queue),
-            "oldest_delivery_age_seconds": age_seconds(oldest_delivery),
-            "oldest_progress_delivery_age_seconds": age_seconds(oldest_progress_delivery),
+            "oldest_delivery_age_seconds": age_seconds(pending["oldest_final"]),
+            "oldest_progress_delivery_age_seconds": age_seconds(pending["oldest_progress"]),
             "last_delivery_delay_seconds": delivery_delay,
         }
 

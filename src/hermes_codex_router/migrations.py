@@ -51,6 +51,7 @@ from .schema_telegram_turn_provenance import TELEGRAM_TURN_PROVENANCE_SCHEMA as 
 from .schema_topic_delivery_policies import TOPIC_DELIVERY_POLICY_SCHEMA as MIGRATION_63
 from .schema_topic_panels import TOPIC_PANEL_SCHEMA as MIGRATION_60
 from .schema_topic_recovery import TOPIC_RECOVERY_SCHEMA as MIGRATION_64
+from .schema_topic_rescue import TOPIC_RESCUE_SCHEMA as MIGRATION_65
 from .schema_uncertain_decisions import UNCERTAIN_DECISION_SCHEMA as MIGRATION_57
 
 LATEST_SCHEMA_VERSION = TARGET_SCHEMA_VERSION
@@ -1498,6 +1499,7 @@ def migrate_connection(connection: sqlite3.Connection) -> tuple[int, int]:
         MIGRATION_62,
         MIGRATION_63,
         MIGRATION_64,
+        MIGRATION_65,
     )
     if previous < LATEST_SCHEMA_VERSION:
         try:

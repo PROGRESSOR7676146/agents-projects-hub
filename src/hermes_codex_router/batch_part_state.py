@@ -55,6 +55,8 @@ class BatchPartState:
                  AND j.codex_permission_profile IS ?
                  AND (SELECT ingress_identity FROM provider_job_telegram_ingress
                       WHERE job_id=j.job_id) IS ?
+                 AND NOT EXISTS (SELECT 1 FROM telegram_request_owners r
+                                 WHERE r.job_id=j.job_id)
                  AND j.input_group_key IS ? AND j.handoff_id IS ?
                  AND j.status='queued' AND j.attempt_count=0 AND j.next_attempt_at IS NOT NULL
                  AND j.next_attempt_at != j.updated_at
