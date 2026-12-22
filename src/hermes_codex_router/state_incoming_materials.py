@@ -365,6 +365,6 @@ class IncomingMaterialsStateFacade:
         self._connection.execute(
             """UPDATE incoming_materials
                SET status = 'consumed', consumed_at = ?
-               WHERE job_id = ? AND status = 'stored'""",
+               WHERE job_id = ? AND status = 'stored' AND content_kind != 'document'""",
             (timestamp, job_id),
         )

@@ -571,6 +571,12 @@ def prepare_incoming_materials(
             continue
         if record.status != "stored":
             continue
+        if record.content_kind == "document":
+            # Schema-66 rollback can report this file but cannot process or retire it.
+            detail = "document input is unavailable on the rollback release"
+            notices.append(f"{record.display_name}: {detail}")
+            blocks.append(f"MATERIAL {position} UNAVAILABLE ({record.display_name}): {detail}")
+            continue
         if record.content_kind == "image" and claude_image_input:
             snapshot = _claude_image_snapshot(
                 record, state_path=state_path, position=position, aggregate=claude_image_bytes

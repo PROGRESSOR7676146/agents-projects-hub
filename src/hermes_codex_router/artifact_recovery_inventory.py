@@ -34,7 +34,8 @@ _MIN_RECEIPT_SCHEMA = 54
 # spool. They never retire a document or count as original receipts (ADR 0136).
 # Schema 65 adds request recipients and private text offers only. A parked
 # document still requires the original spool file (ADR 0140).
-_MAX_SCHEMA = 65
+# Schema 66 widens the incoming material kind only. Outbound receipts are unchanged.
+_MAX_SCHEMA = 66
 
 Availability = Literal[
     "present_required",

@@ -1303,6 +1303,18 @@ ON incoming_materials(session_id, session_generation, status);
 """
 
 
+# Reuse the frozen v33 column order and indexes. Only the content CHECK is widened.
+MIGRATION_66 = (
+    "ALTER TABLE incoming_materials RENAME TO incoming_materials_v65;\n"
+    "DROP INDEX incoming_materials_job;\nDROP INDEX incoming_materials_session;\n"
+    + MIGRATION_33.replace(
+        "content_kind IN ('text', 'image')", "content_kind IN ('text', 'image', 'document')"
+    )
+    + "INSERT INTO incoming_materials SELECT * FROM incoming_materials_v65;\n"
+    "DROP TABLE incoming_materials_v65;\n"
+)
+
+
 MIGRATION_34 = """
 CREATE TABLE IF NOT EXISTS provider_turn_terminal_evidence (
     job_id TEXT PRIMARY KEY REFERENCES provider_jobs(job_id),
@@ -1500,6 +1512,7 @@ def migrate_connection(connection: sqlite3.Connection) -> tuple[int, int]:
         MIGRATION_63,
         MIGRATION_64,
         MIGRATION_65,
+        MIGRATION_66,
     )
     if previous < LATEST_SCHEMA_VERSION:
         try:
