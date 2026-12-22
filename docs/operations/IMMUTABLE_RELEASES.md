@@ -158,6 +158,16 @@ The report states `temporary_state_only: true`, `service_actions: false`, and
 gate is synthetic fault/release evidence, not permission or evidence for a live
 rollout.
 
+## Schema 66 rollback qualification
+
+Use 0.11.75 only for rollback after migration. Its 0.11.74 reader includes the
+exact widened incoming file check. It keeps stored documents out of prompts
+and cleanup and reports them as unavailable. Existing consumed rows stay
+consumed. A job may finish with a notice. Returning to the install build must
+not replay it. Check the retained rows and spool, topic and queue bindings,
+database integrity and foreign keys before and after return. Keep one slot,
+the original timeout and a compatible launcher throughout the rehearsal.
+
 ## Schema 65 rollback qualification
 
 The first install pair was 0.11.73 with the separately reviewed 0.11.72
