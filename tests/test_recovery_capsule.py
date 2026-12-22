@@ -36,14 +36,8 @@ class RecoveryCapsuleTests(unittest.TestCase):
             package_version = str(tomllib.load(stream)["project"]["version"])
         self.assertEqual(manifest["maintained_release"], package_version)
         self.assertIn(f"Hub `{package_version}`", runbook)
-        # ADR 0140: until the separately qualified release pair, the published
-        # capsule must still work with the actual 0.11.71 installation.
         schema = TARGET_SCHEMA_VERSION
-        if package_version == "0.11.71":
-            self.assertEqual(TARGET_SCHEMA_VERSION, 65)
-            schema = 64
-            self.assertNotIn("65/65", runbook)
-            self.assertIn("schema 64 with an older executable", runbook)
+        self.assertIn(f"schema {schema} with an older executable", runbook)
         self.assertEqual(manifest["state_schema"], schema)
         self.assertIn(f"state schema `{schema}`", runbook)
         self.assertIn(f"schema `{schema}/{schema}`", runbook)

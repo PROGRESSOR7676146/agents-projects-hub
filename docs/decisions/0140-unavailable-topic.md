@@ -42,7 +42,6 @@ preserve private notice fences and never infer a recipient. A schema-64
 reader cannot open upgraded state. No runtime cutover is part of this change.
 See [queue recovery](../operations/QUEUE_RECOVERY.md#unavailable-forum-topic).
 
-The public recovery capsule continues to describe the released 0.11.71 on
-schema 64. Update the capsule only in the separately qualified release pair.
-The private test fixture models an already sealed future base for rollback
-generator tests. It cannot change release artifacts.
+Each release capsule follows its own executable. The 0.11.71 capsule
+remains on schema 64. The separately maintained [schema-65 rollback](../operations/IMMUTABLE_RELEASES.md#schema-65-rollback-qualification)
+retains notice claims and local delivery decisions.

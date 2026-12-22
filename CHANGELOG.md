@@ -5,11 +5,20 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.73] - 2026-12-21
+
 - Keep a Codex worker available after a verified owner stop. Allow a fresh
   installation offer after a reconciled refusal before any changes, preserving
   the original fences. Reject bot-authored requests before preparation.
+- Add optional independent recovery for interrupted same-schema upgrades.
+  Enabling it requires a separately qualified installer and archive runner.
 - Keep a saved reply when Telegram rejects its forum topic and offer the
   requesting owner a private text copy. Reopening the topic resumes delivery.
+
+## [0.11.72] - 2026-12-21
+
+- Separate schema-65 rollback for unavailable topics. Preserves parked
+  deliveries and private claims without sending copies or deleting artifacts.
 
 ## [0.11.71] - 2026-12-21
 
