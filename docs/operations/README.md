@@ -153,6 +153,23 @@ Operational truth is split by purpose:
   execution is never repeated for that reason. Never manually reset ambiguous
   work to `queued` merely because shutdown occurred.
 
+## Queue write failures
+
+For a worker cycle error, check the same process's local journal for
+`queue_write_error`. This diagnostic needs no database write. The operation
+describes why the scheduler entered the write path after its initial read.
+`scheduler_refresh` means an idle declaration was missing, stale or changed,
+`job_lease` means the normal claim path, and `stale_recovery` means a scan for
+expired leases. Work may arrive between the initial read and the transaction.
+
+`phase=begin` means the writer transaction could not start. `phase=transaction`
+covers work after entry, including commit or rollback. `elapsed_ms` measures the
+whole attempt up to the error, capped at 60,000 ms. `code` distinguishes
+`SQLITE_BUSY`, `SQLITE_LOCKED`, other codes and missing codes. `sqlite_code`
+retains the numeric extended result when available. The journal groups repeats
+by operation, phase and code class for one minute. A record cannot identify
+the competing writer or prove how long it held a lock. It authorizes no retry.
+
 ## Hermes Telegram drift and liveness
 
 `agents-projects-hub doctor HUB_CONFIG` reports whether all registered project

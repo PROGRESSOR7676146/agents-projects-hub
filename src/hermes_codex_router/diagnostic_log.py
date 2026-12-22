@@ -1,7 +1,7 @@
 """Bounded process diagnostics for failures a component deliberately survives.
 
-A record carries only a registered site label and the name of the nearest
-exception class from a closed registry. Exception text, arguments and
+Survived exceptions use registered site and class labels. SQLite diagnostics
+use fixed operations, bounded codes and timing. Exception text, arguments and
 tracebacks are never written because
 provider and Telegram errors can embed tokens, URLs, prompts or local paths
 (REQ-OPS-009, REQ-SEC-004, AC-NF-001). The diagnostic path itself is
@@ -374,6 +374,39 @@ def _record(site: str, error: BaseException) -> None:
     label = _site_label(site)
     kind = _error_kind(error)
     _record_message(f"{label}:{kind}", f"survived {kind} at {label}")
+
+
+QueueWrite = Literal["scheduler_refresh", "job_lease", "stale_recovery"]
+
+
+def queue_write_error(
+    operation: QueueWrite, error: sqlite3.Error, *, began: bool, elapsed: float
+) -> None:
+    """Log outside SQLite, even when the queue could not acquire its writer."""
+    try:
+        if type(operation) is not str or operation not in (
+            "scheduler_refresh",
+            "job_lease",
+            "stale_recovery",
+        ):
+            return
+        phase = "transaction" if began else "begin"
+        raw = getattr(error, "sqlite_errorcode", None)
+        if type(raw) is int and 0 < raw <= 65535:
+            code = {sqlite3.SQLITE_BUSY: "SQLITE_BUSY", sqlite3.SQLITE_LOCKED: "SQLITE_LOCKED"}.get(
+                raw & 0xFF, "OTHER"
+            )
+            number = str(raw)
+        else:
+            code, number = "UNKNOWN", "unknown"
+        elapsed_ms = min(60000, max(0, int(elapsed * 1000)))
+        _record_message(
+            f"queue_write:{operation}:{phase}:{code}",
+            f"queue_write_error operation={operation} phase={phase} code={code} "
+            f"sqlite_code={number} elapsed_ms={elapsed_ms}",
+        )
+    except Exception:  # noqa: BLE001 - preserve the original queue failure
+        _count_dropped()
 
 
 def receipt_contention(
