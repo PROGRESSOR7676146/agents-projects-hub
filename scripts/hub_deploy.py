@@ -2794,6 +2794,7 @@ def _codex_rollback(window, plan_dir, plan, runner, amended):
     path = Path(entry["path"])
     need(str(path) == plan["installation"]["codex_manifest"], "foreign server manifest")
     installed = _private_bytes(plan_dir / entry["after"]["copy"])
+    need(entry.get(label), "missing Codex rollback snapshot")
     rollback = _private_bytes(plan_dir / entry[label]["copy"])
     current = _private_bytes(path)
     need(max(map(len, (installed, rollback, current))) <= 16384, "oversized Codex manifest")

@@ -91,7 +91,8 @@ via `HUB_CODEX_LAUNCH_CONFIG`. It names the manifest and store used by the
 terminal launcher. Without that binding existing installations keep their
 start and fallback paths. A bound worker acquires a shared lock before a
 job or connection lease. A busy or interrupted switch leaves the queue
-alone. The stdio fallback uses the same launcher under the release Python.
+alone. Bound workers require a working socket at startup. If that socket
+later fails, the stdio fallback uses the same launcher under the release Python.
 The ordinary boot path holds the exclusive lock through exec and refuses
 an unresolved switch. A switch start consumes a single-use permit bound
 to the pending bytes, manifest, boot, process start time and live lock.
@@ -103,7 +104,11 @@ listener inode, socket handshake version and paginated model list.
 A socket-only initialization in each worker records a private proof tied
 to the worker process, boot, start marker, binary digest and listener.
 Confirmation also requires its fresh healthy heartbeat at the exact release.
-A timeout or uncertain stop retains the fence for inspection.
+The adapter checks for unexpected consumers before stopping any unit.
+A remaining cgroup process, timeout or uncertain stop prevents a switch.
+An interrupted attempt can retain the original server after re-verification.
+Before activation, measure lock contention under idle polling, verify the
+slot and main PID mapping, and confirm the socket link disappears after stop.
 
 The service adapter is tested with simulated systemd operations. A durable
 window amendment commits the manifest change. Before that point recovery

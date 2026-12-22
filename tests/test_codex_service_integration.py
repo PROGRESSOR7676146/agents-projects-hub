@@ -91,13 +91,35 @@ class ServiceTests(fixtures.StoreFixture):
 
     def test_failed_start_is_recoverable_but_uncertain_stop_is_not(self):
         result = Mock(
-            stdout="LoadState=loaded\nActiveState=failed\nSubState=failed\nMainPID=0\nResult=exit-code"
+            stdout="LoadState=loaded\nActiveState=failed\nSubState=failed\nMainPID=0\nControlGroup=\nResult=exit-code"
         )
         with patch.object(subprocess, "run", return_value=result):
             self.assertEqual(services.unit_state(services.SERVER), ("inactive", 0))
             result.stdout = result.stdout.replace("exit-code", "timeout")
             with self.assertRaises(ValueError):
                 services.unit_state(services.SERVER)
+
+    def test_failed_unit_with_remaining_processes_is_not_stopped(self):
+        output = "LoadState=loaded\nActiveState=failed\nSubState=failed\nMainPID=0\nResult=exit-code\nControlGroup=/example.service"
+        with (
+            patch.object(services, "control", return_value=output),
+            patch.object(Path, "read_text", return_value="populated 1\nfrozen 0\n"),
+        ):
+            with self.assertRaisesRegex(ValueError, "populated_unit"):
+                services.unit_state(services.SERVER)
+
+    def test_socket_left_behind_blocks_snapshot_before_any_change(self):
+        path = Path(self.manifest["socket_path"])
+        path.symlink_to("missing")
+        with (
+            patch.object(self.svc, "_pending", return_value=self.manifest),
+            patch.object(services, "unit_state", return_value=("inactive", 0)),
+            patch.object(services.codex_snapshot, "rollback_check") as snap,
+        ):
+            with self.assertRaisesRegex(ValueError, "socket_remains"):
+                self.svc.check_state(self.old, self.new)
+            snap.assert_not_called()
+        self.assertTrue(path.is_symlink())
 
     def test_systemd_argv_deadline_and_stop_requires_process_exit(self):
         with patch.object(subprocess, "run", return_value=SimpleNamespace(stdout="")) as run:
@@ -123,11 +145,19 @@ class ServiceTests(fixtures.StoreFixture):
             patch.object(services, "control") as effect,
             patch.object(self.svc, "verify_server"),
             patch.object(services, "_server", return_value=42),
+            patch.object(
+                services,
+                "unit_state",
+                side_effect=lambda u: ("active", list(self.svc.workers).index(u) + 100),
+            ),
             patch.object(self.svc, "worker_ready", return_value=True),
-            patch.object(guard, "inventory", side_effect=ValueError),
+            patch.object(guard, "inventory", side_effect=ValueError) as seen,
             patch.object(guard, "idle"),
         ):
             self.assertFalse(self.svc.preflight(self.old))
+            seen.assert_called_once_with(
+                self.store, self.manifest, server=42, workers={100, 101}, stopped=True
+            )
             self.config.tlive_enabled = True
             with self.assertRaises(ValueError):
                 self.svc.stop_workers(list(guard.units(2)))
@@ -252,7 +282,10 @@ class ServiceTests(fixtures.StoreFixture):
         window.mkdir(mode=0o700)
         gate.evidence(self.store, switches.SHA, self.new, self.old, gate=lambda *_: "passed")
         tx = switch.Transaction(self.store, self.path, window, switches.SHA, self.svc)
-        states = {unit: ("active", 1000000000) for unit in (services.SERVER, *self.svc.workers)}
+        states = {
+            unit: ("active", 1000000000 + i)
+            for i, unit in enumerate((services.SERVER, *self.svc.workers))
+        }
         events = []
 
         def action(command, unit):
@@ -372,7 +405,7 @@ class ServiceTests(fixtures.StoreFixture):
             server,
             "_same_uid_processes",
             return_value=[
-                ("42", [[b"hcr", b"controller", os.fsencode(manifest["hub_config"])]], b"")
+                ("42", [[b"hcr", b"controller", os.fsencode(self.manifest["hub_config"])]], b"")
             ],
         ):
             guard.inventory(self.store, manifest, stopped=True)

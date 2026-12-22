@@ -201,15 +201,19 @@ class Transaction:
         require(
             self._predecessor(core.decode(before)["codex_binary"], pending["old"]), "rollback_pin"
         )
-        self.services.stop_workers(pending["workers"])
-        self.services.stop_server()
-        require(core.sha(self.manifest) == current, "foreign_manifest")
-        if current != change["old"]:
-            core.replace(self.manifest, before)
+        retained = current == change["old"] and self.services.retained_server()
+        if not retained:
+            self.services.stop_workers(pending["workers"])
+            self.services.stop_server()
+            require(core.sha(self.manifest) == current, "foreign_manifest")
+            if current != change["old"]:
+                core.replace(self.manifest, before)
         previous = core.read(self.manifest)
         require(core.sha(self.manifest) == change["old"], "changed_manifest")
-        self.services.ensure_server(previous, lock_fd=lock_fd)
+        if not retained:
+            self.services.ensure_server(previous, lock_fd=lock_fd)
         self.services.verify_server(previous)
+        require(core.sha(self.manifest) == change["old"], "changed_manifest")
         self._service(
             pending,
             pending.get("restoration", terminal("interrupted", "restored", 1)),

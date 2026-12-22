@@ -95,7 +95,7 @@ def _consumer(args, manifest):
     return True
 
 
-def inventory(store, manifest, *, server=None, stopped=False, owner=None):
+def inventory(store, manifest, *, server=None, stopped=False, owner=None, workers=()):
     """Do not exempt clients by name. Match the native inode even through aliases."""
     from .codex_server_service import _same_uid_processes
 
@@ -126,7 +126,7 @@ def inventory(store, manifest, *, server=None, stopped=False, owner=None):
             except (FileNotFoundError, ProcessLookupError):
                 continue
             require((st.st_dev, st.st_ino) not in artifacts, "native_client")
-        if stopped and int(pid) != owner:
+        if stopped and int(pid) != owner and int(pid) not in workers:
             require(not any(_consumer(args, manifest) for args in variants), "worker_present")
 
 

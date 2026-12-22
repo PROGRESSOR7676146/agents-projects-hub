@@ -45,6 +45,9 @@ class Services:
         self.running.clear()
         self.event("stop_workers")
 
+    def retained_server(self):
+        return not self.stopped
+
     def stop_server(self):
         self.stopped = True
         self.event("stop_server")
@@ -118,6 +121,16 @@ class SwitchTests(fixtures.StoreFixture):
         back = self.tx.change("back", self.new, self.old, allowed=lambda: True, rollback=True)
         self.assertEqual(back["outcome"], "rolled_back")
         self.assertEqual(core.read(self.manifest), self.original)
+
+    def test_interruption_before_server_stop_keeps_verified_old_server(self):
+        self.services.crash_at = "stop_workers"
+        with self.assertRaises(Crash):
+            self.run_switch()
+        self.assertEqual(self.run_switch()["outcome"], "restored")
+        self.assertEqual(self.services.running, {"a", "b"})
+        self.assertNotIn("stop_server", self.services.calls)
+        self.assertNotIn("server", self.services.calls)
+        self.assertIn("verify", self.services.calls)
 
     def test_precommit_loss_restores_exact_old_manifest(self):
         self.services.crash_at = "verify"

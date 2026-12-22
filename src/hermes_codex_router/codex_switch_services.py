@@ -15,11 +15,12 @@ from . import codex_package as npm
 from . import codex_snapshot
 from . import codex_switch_guard as guard
 from .cli_store import require
+from .codex_rpc import RpcError
 from .codex_server_service import verify_manifest
 from .codex_switch_guard import SERVER
 from .state_connection import connect_existing
 from .state_errors import StateError
-from .supervisor import CodexAppServerSupervisor
+from .supervisor import AppServerError, CodexAppServerSupervisor
 
 
 def control(action, unit):
@@ -27,7 +28,9 @@ def control(action, unit):
         unit in (SERVER, *guard.units(16)) and action in ("show", "start", "stop"), "foreign_unit"
     )
     options = (
-        ["--property=ActiveState,MainPID,SubState,Result,LoadState"] if action == "show" else []
+        ["--property=ActiveState,MainPID,SubState,Result,LoadState,ControlGroup"]
+        if action == "show"
+        else []
     )
     return subprocess.run(
         ["/usr/bin/systemctl", "--user", action, unit, *options],
@@ -40,10 +43,31 @@ def control(action, unit):
     ).stdout
 
 
+def _empty_group(group):
+    # A released group has no path. Otherwise the v2 recursive populated
+    # bit also covers descendants which remain after the main PID died.
+    if not group:
+        return
+    require(group.startswith("/") and ".." not in Path(group).parts, "invalid_cgroup")
+    root = Path("/sys/fs/cgroup")
+    require((root / "cgroup.controllers").is_file(), "missing_cgroup_v2")
+    path = root / group.lstrip("/")
+    try:
+        events = (path / "cgroup.events").read_text()
+    except FileNotFoundError:
+        require(not path.exists(), "unknown_cgroup")
+        return
+    require(
+        dict(row.split() for row in events.splitlines()).get("populated") == "0", "populated_unit"
+    )
+
+
 def unit_state(unit):
     props = dict(row.split("=", 1) for row in control("show", unit).splitlines())
     pid = int(props["MainPID"])
     state = props["ActiveState"]
+    if pid == 0:
+        _empty_group(props["ControlGroup"])
     if (
         props["LoadState"] == "loaded"
         and state == props["SubState"] == "failed"
@@ -96,6 +120,7 @@ class Services:
 
     def __init__(self, store: Path, path: Path, release: str, *, deploy_fd: int):
         self.deploy_fd = deploy_fd
+        self.stop_requested = False
         self.store, self.path, self.release = store, path, release
         self.workers = guard.scope(self._manifest())
 
@@ -176,12 +201,30 @@ class Services:
             require(manifest["codex_binary"]["sha256"] == old["entry_sha256"], "wrong_seed")
             guard.idle(manifest, queued=False)
             self.verify_server(manifest)
-            if not all(self.worker_ready(unit, idle=True) for unit in self.workers):
-                return []
-            guard.inventory(self.store, manifest, server=_server(manifest))
+            workers = set()
+            for unit in self.workers:
+                state, pid = unit_state(unit)
+                if (
+                    state != "active"
+                    or pid in workers
+                    or not self.worker_ready(unit, idle=True)
+                    or unit_state(unit) != (state, pid)
+                ):
+                    return []
+                workers.add(pid)
+            guard.inventory(
+                self.store, manifest, server=_server(manifest), workers=workers, stopped=True
+            )
             guard.idle(manifest, queued=False)
             return list(self.workers)
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            AppServerError,
+            RpcError,
+            subprocess.SubprocessError,
+        ):
             return []
 
     def stop_workers(self, workers):
@@ -192,6 +235,10 @@ class Services:
             stop(unit)
         guard.idle(manifest, queued=True)
 
+    def retained_server(self):
+        # Never reinterpret an uncertain stop as a successful return to service.
+        return not self.stop_requested and unit_state(SERVER)[0] == "active"
+
     def stop_server(self):
         manifest = self._pending()
         guard.idle(manifest, queued=True)
@@ -199,12 +246,14 @@ class Services:
         if unit_state(SERVER)[0] == "active":
             verify_manifest(manifest)
             guard.inventory(self.store, manifest, server=_server(manifest), stopped=True)
+            self.stop_requested = True
             stop(SERVER)
         guard.inventory(self.store, manifest, stopped=True)
 
     def check_state(self, old, new):
         manifest = self._pending()
         require(unit_state(SERVER) == ("inactive", 0), "server_present")
+        require(not os.path.lexists(manifest["socket_path"]), "socket_remains")
         guard.inventory(self.store, manifest, stopped=True)
         return codex_snapshot.rollback_check(
             Path(manifest["codex_home"]),
