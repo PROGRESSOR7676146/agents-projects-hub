@@ -14,7 +14,7 @@ from . import codex_gate as gate
 from . import codex_package as npm
 from .cli_store import require
 from .codex_launcher import selected
-from .codex_switch import Transaction
+from .codex_switch import Transaction, pin, rollback_manifest
 from .release_identity import CURRENT_RELEASE
 
 
@@ -41,7 +41,9 @@ def status(store: Path, manifest: Path, release: str, *, run_id=None, window=Non
         if window is None:
             raise ValueError("missing_window")
         return Transaction(store, manifest, window, release, None).status(run_id)
-    if os.path.lexists(store / "pending.json"):
+    if os.path.lexists(store / "pending.json") or (
+        os.path.lexists(store / "service.json") and not os.path.lexists(store / "active.json")
+    ):
         return dict(result, outcome="service_pending")
     if os.path.lexists(store / "active.json"):
         active = core.read(store / "active.json")
@@ -124,6 +126,29 @@ def qualify(
     )
 
 
+def project_rollback(request):
+    """Read-only projection for the locked host. Never write the installation."""
+    store = Path(request["store"])
+    installed = bytes.fromhex(request["installed"])
+    rollback = bytes.fromhex(request["rollback"])
+    require(core.decode(installed)["hub_git_sha"] == request["release"], "wrong_release")
+    active = core.read(store / "active.json")["active"]
+    # Reconstruct the exact last switch output even when an earlier recovery
+    # already wrote the projection. The chain must still end at these bytes.
+    expected = dict(core.decode(installed), codex_binary=pin(store, active))
+    head = json.dumps(expected, sort_keys=True).encode() + b"\n"
+    projected = rollback_manifest(Path(request["window"]), installed, head, rollback, store)
+    current = Path(request["manifest"]).read_bytes()
+    require(current in (head, projected), "foreign_manifest")
+    return dict(
+        schema=1,
+        outcome="projected",
+        release=request["release"],
+        manifest=projected.hex(),
+        current=current.hex(),
+    )
+
+
 def _deadline(*_):
     raise TimeoutError("qualification_timeout")
 
@@ -131,7 +156,7 @@ def _deadline(*_):
 def main():
     result: dict
     try:
-        request = core.decode(sys.stdin.buffer.read(32768))
+        request = core.decode(sys.stdin.buffer.read(98304))
         require(
             CURRENT_RELEASE.verified and request["release"] == CURRENT_RELEASE.git_sha,
             "wrong_release",
@@ -141,6 +166,8 @@ def main():
         release = request["release"]
         if request["action"] == "cli-status":
             result = status(store, manifest, release)
+        elif request["action"] == "project-rollback":
+            result = project_rollback(request)
         elif request["action"] == "cli-qualify":
             require("CODEX_THREAD_ID" not in os.environ, "not_an_independent_operator")
             signal.signal(signal.SIGALRM, _deadline)

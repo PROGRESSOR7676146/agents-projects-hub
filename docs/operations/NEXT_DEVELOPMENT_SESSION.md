@@ -186,8 +186,8 @@ Owner requests of 2026-11-18, taken up after the 0.11.24 deployment, in order:
    source. Joint cold restore remains. [ADR 0129](../decisions/0129-provider-cli-stores-and-nightly-promotion.md)
    extends the proposal to all four providers. On 2026-12-22 the owner chose
    the common core and [Codex](CODEX_CLI_STORE.md) before OpenCode, then
-   Antigravity once characterized. Next integrate service operations and the
-   [activation checks](STABILIZATION_PLAN.md#live-acceptance-backlog). Enable
+   Antigravity once characterized. Next exercise the inactive service adapter on isolated user
+   units and complete the [activation checks](STABILIZATION_PLAN.md#live-acceptance-backlog). Enable
    each store separately on request after verified backup and nightly kit
    qualification. Monitor drift reporting follows later.
 

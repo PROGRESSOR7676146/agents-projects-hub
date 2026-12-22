@@ -549,16 +549,20 @@ def main(argv: list[str] | None = None) -> int:
         runtime = os.environ.get("XDG_RUNTIME_DIR")
         if not runtime:
             raise ValueError("per-user runtime directory unavailable")
-        authorize_start(manifest, args.receipt, Path(runtime), hub_config_path(manifest))
-        os.environ["CODEX_HOME"] = manifest["codex_home"]
-        binary = manifest["codex_binary"]["path"]
-        try:
-            os.nice(10)
-        except OSError as error:
-            with suppress(Exception):
-                configure_process_logging()
-            survived("codex_server_service.priority", error)
-        os.execv(binary, [binary, "app-server", "--listen", "unix://"])
+        from .codex_switch_guard import server_start
+
+        with server_start(args.manifest, manifest) as switching:
+            if not switching:
+                authorize_start(manifest, args.receipt, Path(runtime), hub_config_path(manifest))
+            os.environ["CODEX_HOME"] = manifest["codex_home"]
+            binary = manifest["codex_binary"]["path"]
+            try:
+                os.nice(10)
+            except OSError as error:
+                with suppress(Exception):
+                    configure_process_logging()
+                survived("codex_server_service.priority", error)
+            os.execv(binary, [binary, "app-server", "--listen", "unix://"])
     except (OSError, ValueError, KeyError, TypeError, StateError) as exc:
         # The journal is the only record of a refused boot start: name the gate.
         outcome = "readiness failed" if args.action == "ready" else "start refused"

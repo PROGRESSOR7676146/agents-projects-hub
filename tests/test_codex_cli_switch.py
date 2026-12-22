@@ -3,7 +3,7 @@
 import sqlite3
 from contextlib import closing, nullcontext
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 from hermes_codex_router import cli_store as core
 from hermes_codex_router import codex_gate as gate
@@ -45,6 +45,9 @@ class Services:
         self.running.clear()
         self.event("stop_workers")
 
+    def retained_server(self):
+        return not self.stopped
+
     def stop_server(self):
         self.stopped = True
         self.event("stop_server")
@@ -53,7 +56,7 @@ class Services:
         self.event("snapshot")
         return True
 
-    def ensure_server(self, manifest):
+    def ensure_server(self, manifest, *, lock_fd):
         self.stopped = False
         self.event("server")
 
@@ -118,6 +121,16 @@ class SwitchTests(fixtures.StoreFixture):
         back = self.tx.change("back", self.new, self.old, allowed=lambda: True, rollback=True)
         self.assertEqual(back["outcome"], "rolled_back")
         self.assertEqual(core.read(self.manifest), self.original)
+
+    def test_interruption_before_server_stop_keeps_verified_old_server(self):
+        self.services.crash_at = "stop_workers"
+        with self.assertRaises(Crash):
+            self.run_switch()
+        self.assertEqual(self.run_switch()["outcome"], "restored")
+        self.assertEqual(self.services.running, {"a", "b"})
+        self.assertNotIn("stop_server", self.services.calls)
+        self.assertNotIn("server", self.services.calls)
+        self.assertIn("verify", self.services.calls)
 
     def test_precommit_loss_restores_exact_old_manifest(self):
         self.services.crash_at = "verify"
@@ -313,7 +326,7 @@ class SwitchTests(fixtures.StoreFixture):
             result = self.run_switch()
         self.assertEqual(result["reason"], "snapshot_inconclusive")
         launch.assert_not_called()
-        server.assert_called_once_with(self.original)
+        server.assert_called_once_with(self.original, lock_fd=ANY)
         self.assertEqual(before, self.manifest.read_bytes())
         self.assertFalse((self.store / "active.json").exists())
         self.assertFalse(list(self.window.glob("codex-*.json")))

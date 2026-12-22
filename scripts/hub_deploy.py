@@ -2161,7 +2161,13 @@ def _atomic_file(path: Path, data: bytes | None, mode: int) -> None:
 
 
 @contextmanager
-def _lock(installation: dict[str, Any], *, name: str = "deploy.lock", wait: float = 0.0):
+def _lock(
+    installation: dict[str, Any],
+    *,
+    name: str = "deploy.lock",
+    wait: float = 0.0,
+    codex_status: bool = False,
+):
     """Exclusive; a busy lock raises BlockingIOError after at most ``wait`` seconds."""
     path = Path(installation["ops_dir"]) / name
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -2177,6 +2183,12 @@ def _lock(installation: dict[str, Any], *, name: str = "deploy.lock", wait: floa
                     time.sleep(min(0.05, remaining))
                 if time.monotonic() >= deadline:  # no attempt after the wait has expired
                     raise BlockingIOError(name.removesuffix(".lock") + " lock is busy") from None
+        if name == "deploy.lock" and not codex_status:
+            store = path.parent / "codex-cli-store"
+            need(
+                not any(os.path.lexists(store / item) for item in ("pending.json", "service.json")),
+                "Codex switch or service recovery unfinished",
+            )
         yield
     finally:
         os.close(fd)
@@ -2486,6 +2498,7 @@ def _install_files(
     role: str,
     fault: Callable[[str], None] | None,
     amended: dict[str, set[str]] | None = None,
+    projection: tuple[str, bytes, bytes] | None = None,
 ) -> None:
     """Install the plan's ``role`` snapshots.
 
@@ -2515,6 +2528,13 @@ def _install_files(
             if role == "rollback"
             else entry["after_mode"]
         )
+        if entry["kind"] == "manifest" and projection is not None:
+            label, observed, projected = projection
+            need(label == role and current == observed, "changed Codex manifest")
+            _effect(
+                window, role + ":" + str(path), lambda: _atomic_file(path, projected, mode), fault
+            )
+            continue
         dropped = entry["path"] in amended and digest != (snapshot["sha256"] if snapshot else None)
         if not entry["changed"] and "rollback" not in entry and not dropped:
             continue
@@ -2761,6 +2781,64 @@ def _rollback_target(plan: dict[str, Any], live: int) -> tuple[str, str, str]:
     raise Refused("unexpected database schema; owner decision required; no backup restored")
 
 
+def _codex_rollback(window, plan_dir, plan, runner, amended):
+    """Project through the verified installed adapter, never through the development tree."""
+    store = window.parent / "codex-cli-store"
+    if not any(window.glob("codex-*.json")):
+        need(not os.path.lexists(store / "active.json"), "missing Codex window amendment")
+        return None
+    role, label, _ = _rollback_target(plan, _live_schema(plan["installation"]))
+    runtime = plan["new_runtime"]
+    _check_runtime(runner, runtime, "Codex projection runtime changed")
+    (entry,) = (item for item in plan["files"] if item["kind"] == "manifest")
+    path = Path(entry["path"])
+    need(str(path) == plan["installation"]["codex_manifest"], "foreign server manifest")
+    installed = _private_bytes(plan_dir / entry["after"]["copy"])
+    need(entry.get(label), "missing Codex rollback snapshot")
+    rollback = _private_bytes(plan_dir / entry[label]["copy"])
+    current = _private_bytes(path)
+    need(max(map(len, (installed, rollback, current))) <= 16384, "oversized Codex manifest")
+    request = dict(
+        action="project-rollback",
+        release=runtime["git_sha"],
+        manifest=str(path),
+        store=str(store),
+        window=str(window),
+        installed=installed.hex(),
+        rollback=rollback.hex(),
+    )
+    result = runner(
+        [
+            str(Path(runtime["root"]) / "venv/bin/python"),
+            "-I",
+            "-B",
+            "-m",
+            "hermes_codex_router.codex_store_command",
+        ],
+        input=json.dumps(request),
+        timeout=90,
+    )
+    report = claude_store.strict_json(result.stdout)
+    need(
+        report.get("schema") == 1
+        and report.get("release") == runtime["git_sha"]
+        and report.get("outcome") == "projected"
+        and report.get("current") == current.hex(),
+        "unverified Codex rollback",
+    )
+    projected = bytes.fromhex(report["manifest"])
+    target = _config_object(rollback)
+    live = _config_object(current)
+    need(
+        len(projected) <= 16384
+        and target["hub_git_sha"] == plan[role]["git_sha"]
+        and _same(_config_object(projected), dict(target, codex_binary=live["codex_binary"])),
+        "invalid Codex rollback projection",
+    )
+    amended[str(path)] = {hashlib.sha256(current).hexdigest()}
+    return (label, current, projected)
+
+
 def _recover(
     window: Path,
     metadata: dict[str, Any],
@@ -2780,6 +2858,8 @@ def _recover(
             json.loads(_private_bytes(plan_dir / "plan.json"))["sha256"] == metadata["plan_sha256"],
             "window plan changed",
         )
+        amended = dict(amended or {})
+        projection = _codex_rollback(window, plan_dir, plan, runner, amended)
         _check_recovery_inventory(plan, amended)
         _check_window_dependencies(plan, manager)
         _guard_rollback(plan, runner)
@@ -2803,7 +2883,12 @@ def _recover(
             handoff.require_readable(Path(plan["installation"]["state_db"]), handoff.mode(info))
         # The quiesced schema is authoritative, even if it changed since preflight.
         _check_store_pairs(plan["installation"], plan_dir, plan, (role,))
-        _install_files(window, plan_dir, plan, file_role, fault, amended)
+        if projection is not None:
+            need(
+                projection == _codex_rollback(window, plan_dir, plan, runner, amended),
+                "Codex rollback changed during stop",
+            )
+        _install_files(window, plan_dir, plan, file_role, fault, amended, projection)
         baseline = metadata["untouched"]
         if untouched is not None:
             # Observe the socket with the runtime that recovery starts and the config
@@ -2947,6 +3032,10 @@ def apply_window(
             if prior is not None:
                 return prior
         _unfinished(installation, input_path)
+        need(
+            not os.path.lexists(Path(installation["ops_dir"]) / "codex-cli-store" / "active.json"),
+            "active Codex store requires a qualified release gate",
+        )
         need(
             plan_dir.is_absolute()
             and plan_dir.parent == Path(installation["ops_dir"])
@@ -3219,6 +3308,13 @@ def rollback_window(
             + "; pass --drop-amendments",
         )
         need(not drop_amendments or dropped, "no Hub config amendments to drop")
+        amended = dict(amended or {})
+        plan_dir = Path(metadata["plan_dir"])
+        need(
+            json.loads(_private_bytes(plan_dir / "plan.json"))["sha256"] == metadata["plan_sha256"],
+            "window plan changed",
+        )
+        _codex_rollback(window, plan_dir, plan, runner, amended)
         _check_recovery_inventory(plan, amended)
         if store_mode(installation):
             plan_dir = Path(metadata["plan_dir"])
@@ -4093,10 +4189,11 @@ def claude_restore_main(
 
 def codex_store_main(args, runner, runtime_owner):
     """Run only the verified installed adapter, holding the same lock as Hub releases."""
+    report: dict[str, Any]
     release = None
     try:
         installation = load_installation(Path(args.installation))
-        with _lock(installation):
+        with _lock(installation, codex_status=args.action == "cli-status"):
             if args.action == "cli-qualify":
                 _unfinished(installation, args.installation)
             active = configured_release(installation, runner, runtime_owner)
