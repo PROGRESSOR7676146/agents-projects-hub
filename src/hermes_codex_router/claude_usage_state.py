@@ -13,7 +13,10 @@ class ClaudeUsageStatus:
         self.connection = state._connection
 
     def last_context(self, session_id: str) -> int | None:
-        """Return the last request context of the latest finished turn, else unknown.
+        return last_context_tokens(self.last_usage(session_id))
+
+    def last_usage(self, session_id: str) -> dict[str, object] | None:
+        """Read the latest finished turn, including a jointly settled correction.
 
         A failed, stopped or uncertain latest turn may have changed the context
         without reporting it, so an older successful snapshot is not reused.
@@ -21,7 +24,13 @@ class ClaudeUsageStatus:
         row = self.connection.execute(
             f"""SELECT jobs.status, results.safe_metadata_json
                 FROM provider_jobs jobs
-                LEFT JOIN provider_job_results results ON results.job_id = jobs.job_id
+                LEFT JOIN claude_input_children child ON child.child_job_id = jobs.job_id
+                LEFT JOIN provider_jobs turn
+                  ON turn.job_id = COALESCE(child.parent_job_id, jobs.job_id)
+                 AND turn.session_id = jobs.session_id AND turn.topic_id = jobs.topic_id
+                 AND turn.session_generation = jobs.session_generation
+                 AND turn.agent_id = jobs.agent_id AND turn.status IN ('result_ready','completed')
+                LEFT JOIN provider_job_results results ON results.job_id = turn.job_id
                 WHERE jobs.topic_id = (
                         SELECT topic_id FROM agent_sessions WHERE session_id = ?
                       )
@@ -32,7 +41,7 @@ class ClaudeUsageStatus:
         ).fetchone()
         if row is None or row["status"] not in {"result_ready", "completed"}:
             return None
-        return last_context_tokens(usage_from_metadata(row["safe_metadata_json"]))
+        return usage_from_metadata(row["safe_metadata_json"])
 
 
 __all__ = ["ClaudeUsageStatus"]

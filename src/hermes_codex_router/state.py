@@ -1652,9 +1652,11 @@ class HubState(HubStateFacade):
         )
 
     def recover_stale_provider_jobs(
-        self, *, agent_id: str | None = None, now: datetime | None = None
+        self, *, agent_id: str | None = None, now: datetime | None = None, leased_only: bool = False
     ) -> ProviderJobRecovery:
-        return self._provider_job_state.recover_stale(agent_id=agent_id, now=now)
+        return self._provider_job_state.recover_stale(
+            agent_id=agent_id, now=now, leased_only=leased_only
+        )
 
     def commit_provider_result(
         self,

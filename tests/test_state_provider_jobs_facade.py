@@ -95,6 +95,22 @@ class ProviderJobsStateFacadeTests(unittest.TestCase):
         self.assertIsInstance(self.state.get_provider_job(job.job_id), ProviderJobRecord)
         self.assertEqual(self.state.provider_jobs_for_topic(topic.topic_id), (job,))
 
+    def test_leased_only_recovery_requeues_unstarted_work_without_an_attempt(self) -> None:
+        topic, session = self.topic_session(
+            project_id="example-project", thread_id=7, agent_id="claude"
+        )
+        job = self.enqueue(topic, session, 1)
+        now = datetime.now(timezone.utc)
+        self.assertIsNotNone(
+            self.state.lease_provider_job("claude", "example-worker", lease_seconds=1, now=now)
+        )
+        recovered = self.state.recover_stale_provider_jobs(
+            agent_id="claude", now=now + timedelta(seconds=2), leased_only=True
+        )
+        self.assertEqual(recovered, ProviderJobRecovery((job.job_id,), ()))
+        current = self.state.get_provider_job(job.job_id)
+        self.assertEqual((current.status, current.attempt_count), ("queued", 0))
+
     def test_lease_fault_rolls_back_through_hub_transaction_owner(self) -> None:
         topic, session = self.topic_session(
             project_id="example-project", thread_id=72, agent_id="codex"

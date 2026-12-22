@@ -6,6 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import patch
 
 from hermes_codex_router.codex_failure import MAX_PARTIAL_TEXT
 from hermes_codex_router.execution_journal import ExecutionJournal
@@ -175,6 +176,43 @@ class ClaudeRecoveryTests(unittest.TestCase):
         notice = worker.state.get_telegram_outbox_for_job(job_id)
         self.assertEqual(notice.sender_agent_id, "claude")
         return notice.telegram_html
+
+    def test_expiry_after_journal_scan_defers_to_next_cycle_without_losing_the_answer(self) -> None:
+        for completion in (SAVED_TEXT, None):
+            with self.subTest(completion=bool(completion)):
+                worker, adapter, job_id, *_ = self.seed(
+                    completion=completion, partial=PARTIAL_TEXT, expired=False
+                )
+                original = ExecutionJournal.claim_stale
+
+                def expire_after_scan(journal, agent_id, worker_id):
+                    self.assertIsNone(original(journal, agent_id, worker_id))
+                    current = worker.state.get_provider_job(job_id)
+                    assert current.lease_token is not None
+                    worker.state.heartbeat_provider_job(
+                        job_id,
+                        current.lease_token,
+                        lease_seconds=1,
+                        now=datetime.now(timezone.utc) - timedelta(seconds=10),
+                    )
+
+                with patch.object(ExecutionJournal, "claim_stale", expire_after_scan):
+                    self.assertFalse(worker.run_cycle())
+                self.assertEqual(worker.state.get_provider_job(job_id).status, "executing")
+                self.assertTrue(worker.run_cycle())
+                if completion:
+                    self.assertEqual(
+                        worker.state.get_provider_result(job_id).visible_response, completion
+                    )
+                else:
+                    self.assertIn(PARTIAL_TEXT, self.assert_unknown(worker, job_id))
+                self.assert_no_replay(worker, adapter, job_id)
+                self.assertEqual(
+                    worker.state._connection.execute(
+                        "SELECT COUNT(*) FROM telegram_outbox WHERE job_id=?", (job_id,)
+                    ).fetchone()[0],
+                    1,
+                )
 
     def test_durable_completion_recovers_result_artifact_and_context_without_replay(self) -> None:
         worker, adapter, job_id, native, root, watermark = self.seed(context=True)

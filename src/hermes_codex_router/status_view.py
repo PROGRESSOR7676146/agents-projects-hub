@@ -70,6 +70,7 @@ def format_session_status(
     provider_state: str | None = None,
     provider_error_code: str | None = None,
     context_tokens: int | None = None,
+    context_estimate: str | None = None,
 ) -> str:
     headline = f"{agent} · {_name(model)} · {effort.title()}"
     if writer != "telegram":
@@ -79,6 +80,8 @@ def format_session_status(
         detail.append(f"Context {context_remaining:.1f}%")
     elif context_tokens is not None:
         detail.append(f"Context {format_tokens(context_tokens)} (last request)")
+        if context_estimate:
+            detail.append(f"Context remaining {context_estimate}")
     if account_hint:
         detail.append(f"Account {account_hint}")
     lines = [headline]

@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from hermes_codex_router.claude_stream import ClaudeStreamError, ClaudeTerminalFailure
 from hermes_codex_router.claude_usage import usage_from_metadata
+from hermes_codex_router.controller_commands import ControllerCommandOrchestrator
 from hermes_codex_router.execution_journal import ExecutionJournal
 from hermes_codex_router.external_runtime import (
     ExternalCliAdapter,
@@ -303,6 +304,20 @@ class ClaudeNativeWorkerTests(unittest.TestCase):
             self.assertEqual(marker.read_text(), native)
             self.assertEqual(worker.state.get_provider_job(first).status, "failed")
             self.assertEqual(worker.state.get_provider_job(second).status, "result_ready")
+
+    def test_status_and_footer_use_the_same_observed_window_and_output(self) -> None:
+        job_id = self.enqueue(1)
+        adapter = ObservingClaudeAdapter(self.path)
+        adapter.usage = {"last_context": 25_000, "context_window": 200_000, "last_output": 600}
+        worker = self.worker(adapter)
+        self.assertTrue(worker.run_cycle())
+        state = worker.state
+        topic = state.get_topic(state.get_provider_job(job_id).topic_id)
+        status = ControllerCommandOrchestrator(worker.config, state).status(topic, None).text
+        footer = state.get_telegram_outbox_for_job(job_id).telegram_html
+        for text in (status, footer):
+            self.assertIn("25k (last request)", text)
+            self.assertIn("87.2% (≈174,400 tokens)", text)
 
     def test_success_saves_usage_summary_and_shows_it_in_the_footer(self) -> None:
         job_id = self.enqueue(1)

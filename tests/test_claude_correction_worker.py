@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from hermes_codex_router.claude_correction_state import ClaudeCorrectionState
 from hermes_codex_router.claude_corrections import ClaudeCorrectionInput, ClaudeInputFrame
+from hermes_codex_router.controller_commands import ControllerCommandOrchestrator
 from hermes_codex_router.external_runtime import ExternalCliAdapter
 from hermes_codex_router.root_blockers import persistent_root_blocker
 from tests import test_claude_native_worker as fixtures
@@ -214,6 +215,56 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
                     3,
                 )
                 self.assertFalse(worker.run_cycle())
+
+    def test_status_uses_the_joint_turn_even_when_the_latest_input_is_a_correction(self) -> None:
+        parent, child, tail = [self.fixture.enqueue(i) for i in (1, 2, 3)]
+        worker = self.worker(
+            self.script_adapter("""
+first=json.loads(sys.stdin.readline());emit(dict(first,isReplay=True))
+child=json.loads(sys.stdin.readline());emit(dict(child,isReplay=True))
+usage=dict(input_tokens=100,cache_read_input_tokens=24000,cache_creation_input_tokens=900,output_tokens=600)
+msg=dict(id='msg_a',model='example-model',content=[dict(type='text',text='Done')],usage=usage)
+emit(dict(type='assistant',session_id=native,uuid=str(uuid.uuid4()),parent_tool_use_id=None,message=msg))
+emit(dict(type='result',subtype='success',is_error=False,session_id=native,result='Done',
+          modelUsage={'example-model':dict(contextWindow=200000)}))
+assert sys.stdin.read()==''
+""")
+        )
+        self.assertTrue(worker.run_cycle())
+        state = worker.state
+        self.assertEqual(state.get_provider_job(child).status, "completed")
+        self.assertEqual(state.get_provider_job(tail).status, "queued")
+        topic = state.get_topic(state.get_provider_job(parent).topic_id)
+        status = ControllerCommandOrchestrator(worker.config, state).status(topic, None).text
+        self.assertIn(
+            "87.2% (≈174,400 tokens)", state.get_telegram_outbox_for_job(parent).telegram_html
+        )
+        self.assertIn("25k (last request)", status)
+        self.assertIn("87.2% (≈174,400 tokens)", status)
+
+    def test_consecutive_corrections_keep_fifo_across_delivery_and_restart(self) -> None:
+        jobs = [self.fixture.enqueue(i) for i in (1, 2, 3, 4)]
+        for index in (0, 2):
+            worker = self.worker(self.adapter(late=True))
+            state = worker.state
+            self.assertTrue(worker.run_cycle())
+            parent, child = jobs[index : index + 2]
+            binding = ClaudeCorrectionState(state._connection).child(parent)
+            assert binding is not None
+            self.assertEqual(binding["child_job_id"], child)
+            self.assertEqual(state.get_provider_job(child).status, "completed")
+            self.assertFalse(worker.run_cycle())
+            outbox = state.lease_telegram_outbox("claude", "example-sender")
+            assert outbox and outbox.lease_token
+            self.assertEqual(outbox.job_id, parent)
+            complete_final_delivery(
+                state, outbox.outbox_id, outbox.lease_token, telegram_message_id=301 + index
+            )
+        self.assertFalse(worker.run_cycle())
+        self.assertEqual([state.get_provider_job(job).attempt_count for job in jobs], [1] * 4)
+        self.assertEqual(
+            state._connection.execute("SELECT count(*) FROM telegram_outbox").fetchone()[0], 2
+        )
 
     def test_missing_processed_receipt_retains_both_inputs_without_replay(self) -> None:
         parent, child = [self.fixture.enqueue(i) for i in (1, 2)]

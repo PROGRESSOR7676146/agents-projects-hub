@@ -3,9 +3,8 @@
 Status: active runbook  
 Last updated: 2026-09-13
 
-This runbook covers the durable Controller, provider-worker, and Telegram-outbox
-topology. It contains reusable procedures only; deployment identities, paths,
-chat IDs, account hints, and live evidence stay in private operator records.
+Keep deployment identities, paths, chat IDs, account hints and live evidence
+in private operator records.
 
 ## Safety rules
 
@@ -53,6 +52,8 @@ Interpret the components independently:
 - Capacity is cache-only in `status.execution_capacity`: `occupied` names only
   bounded worker/agent/phase owners, while `blocked_uncertain_scopes` is an
   aggregate and never reveals roots or topics.
+- Claude requeues only unstarted work. After execution starts, its journal
+  recovers expired leases without replay (ADR 0050).
 - Sender down: completed provider results remain `result_ready`; workers MUST
   NOT repeat provider execution to compensate for missing Telegram delivery.
 - Hermes or tlive down: the other channels remain independent; no timeout is an

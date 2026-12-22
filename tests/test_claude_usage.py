@@ -81,6 +81,18 @@ class ClaudeUsageObserverTests(unittest.TestCase):
         ):
             self.assertNotIn("Context remaining", usage_footer_details(summarize(*events)))
 
+    def test_late_correction_cannot_reuse_the_first_results_window(self) -> None:
+        first = assistant("msg-1", request_usage(read=1000))
+        terminal = {"type": "result", "modelUsage": {MODEL: {"contextWindow": 200_000}}}
+        late = assistant("msg-2", request_usage(read=2000))
+        missing = {"type": "result"}
+        self.assertNotIn(
+            "Context remaining", usage_footer_details(summarize(first, terminal, late, missing))
+        )
+        for value in (True, -1, 10**30):
+            malformed = {"last_context": value, "last_output": 100, "context_window": 200_000}
+            self.assertNotIn("Context remaining", usage_footer_details(malformed))
+
     def test_repeated_blocks_of_one_request_are_counted_once_with_latest_usage(self) -> None:
         summary = summarize(
             assistant("msg-1", request_usage(read=1000, write=200_000, w1h=200_000, out=1)),

@@ -102,6 +102,9 @@ class ClaudeUsageObserver:
         self._main.pop(message_id, None)
         self._main[message_id] = snapshot
         model = message.get("model")
+        # A late correction may produce another request and terminal event.
+        # Its window must be reported again, even for the same model.
+        self._context_window = None
         self._last_main_model = model if isinstance(model, str) else None
         self._context_after_last_request = True
 
@@ -165,8 +168,20 @@ def format_tokens(value: int) -> str:
 
 
 def last_context_tokens(summary: dict[str, object] | None) -> int | None:
-    value = summary.get("last_context") if summary else None
-    return value if type(value) is int else None
+    return _tokens(summary, "last_context") if summary else None
+
+
+def remaining_context_estimate(summary: dict[str, object] | None) -> str | None:
+    """Use only the final request's observed window, input and output."""
+    context = last_context_tokens(summary)
+    if summary is None or context is None:
+        return None
+    window = _tokens(summary, "context_window")
+    output = _tokens(summary, "last_output")
+    if not window or output is None:
+        return None
+    remaining = max(0, window - context - output)
+    return f"{remaining * 100 / window:.1f}% (≈{remaining:,} tokens)"
 
 
 def usage_footer_details(summary: dict[str, object] | None) -> dict[str, str]:
@@ -177,14 +192,8 @@ def usage_footer_details(summary: dict[str, object] | None) -> dict[str, str]:
             f"{format_tokens(context)} (last request)" if context is not None else "unavailable"
         )
     }
-    if summary is not None and context is not None:
-        window = _tokens(summary, "context_window")
-        output = _tokens(summary, "last_output")
-        if window and output is not None:
-            remaining = max(0, window - context - output)
-            details["Context remaining"] = (
-                f"{remaining * 100 / window:.1f}% (≈{remaining:,} tokens)"
-            )
+    if estimate := remaining_context_estimate(summary):
+        details["Context remaining"] = estimate
     large_writes = summary.get("large_cache_writes") if summary else None
     if type(large_writes) is int and large_writes > 0:
         details["Large cache writes"] = str(large_writes)
@@ -202,6 +211,7 @@ __all__ = [
     "UsageSummaryCallback",
     "format_tokens",
     "last_context_tokens",
+    "remaining_context_estimate",
     "usage_footer_details",
     "usage_from_metadata",
     "usage_metadata_json",
