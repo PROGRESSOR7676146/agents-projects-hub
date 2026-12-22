@@ -179,26 +179,17 @@ Owner requests of 2026-11-18, taken up after the 0.11.24 deployment, in order:
    are exempt; a separate later turn, a foreign parent or session, an unconfirmed
    or ambiguous follow-up and any other turn's steer still close the card.
    Released as 0.11.47; installation waits for the owner's request.
-5. One verified update path for provider CLIs (owner, 2026-11-20), after the
-   reliability work: store each native CLI build once per digest outside the
-   sealed Hub release, keep a small atomic "active selection" record with the
-   previous choice, promote a candidate only after digest and model-free
-   protocol checks (plan/promote/rollback/status with receipts and exit codes),
-   declare CLI compatibility per Hub release, keep deployment independent of
-   caches, and let the owner's host update tool call this command as one step.
-   Supersedes the update part of ADR 0048 through a new ADR; the backup and
-   monitor read the selection record. Code may be written early; installation
-   waits for a verified host backup. Claude part implemented in source
-   ([ADR 0113](../decisions/0113-claude-cli-store-and-nightly-promotion.md),
-   owner's standing authorization for nightly promotion). All four CLIs
-   proposed in [ADR 0129](../decisions/0129-provider-cli-stores-and-nightly-promotion.md)
-   (owner's authorizations of 2026-12-13). Order: Claude's open store items
-   (the gate baseline, reverse resume, capture and bounded restore are in
-   source; the [joint cold restore](STABILIZATION_PLAN.md) remains), the core, OpenCode, Codex, then Antigravity once
-   characterized; each store
-   is activated separately on the owner's request, after nightly store support
-   with a new kit and the release → Codex switch → rollback chain. Hub
-   monitor drift reporting is a later step.
+5. Verified CLI updates (owner, 2026-11-20). After reliability work, use
+   one digest store per provider outside sealed releases, with release-bound
+   compatibility, confirmed rollback and host receipts. [ADR 0113](../decisions/0113-claude-cli-store-and-nightly-promotion.md)
+   covers Claude. Its baseline, reverse resume and bounded restore are in
+   source. Joint cold restore remains. [ADR 0129](../decisions/0129-provider-cli-stores-and-nightly-promotion.md)
+   extends the proposal to all four providers. On 2026-12-22 the owner chose
+   the common core and [Codex](CODEX_CLI_STORE.md) before OpenCode, then
+   Antigravity once characterized. Next integrate service operations and the
+   [activation checks](STABILIZATION_PLAN.md#live-acceptance-backlog). Enable
+   each store separately on request after verified backup and nightly kit
+   qualification. Monitor drift reporting follows later.
 
 ### Fixed progress checkpoints for this goal
 
