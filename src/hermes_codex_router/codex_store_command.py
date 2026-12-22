@@ -1,0 +1,155 @@
+"""Release-bound qualification and passive reporting. No service or activation authority."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from . import cli_store as core
+from . import codex_gate as gate
+from . import codex_package as npm
+from .cli_store import require
+from .codex_launcher import selected
+from .codex_switch import Transaction
+from .release_identity import CURRENT_RELEASE
+
+
+def _brief(record):
+    return {field: record[field] for field in ("version", "sha256", "entry_sha256", "admitted_at")}
+
+
+def status(store: Path, manifest: Path, release: str, *, run_id=None, window=None) -> dict:
+    result: dict = dict(
+        schema=1,
+        cli="codex",
+        release=release,
+        active=None,
+        previous=None,
+        activated=False,
+        candidates=[],
+        outcome="inactive",
+        service_confirmed=False,
+    )
+    if not os.path.lexists(store):
+        return result
+    core.check(store, "codex")
+    if run_id:
+        if window is None:
+            raise ValueError("missing_window")
+        return Transaction(store, manifest, window, release, None).status(run_id)
+    if os.path.lexists(store / "pending.json"):
+        return dict(result, outcome="service_pending")
+    if os.path.lexists(store / "active.json"):
+        active = core.read(store / "active.json")
+        obj, _ = selected(store, core.read(manifest))
+        require(active["active"] == obj, "uncommitted_manifest")
+        result.update(
+            active=_brief(obj),
+            previous=_brief(active["previous"]),
+            activated=True,
+            outcome="current",
+        )
+        if os.path.lexists(store / "service.json"):
+            result.update(outcome="service_pending")
+        else:
+            run = core.read(store / "runs" / ("switch-" + active["run_id"] + ".json"))
+            result.update(
+                service_confirmed=run["phase"] == "finished"
+                and run["release"] == release
+                and run["outcome"] in ("promoted", "rolled_back")
+            )
+    for path in sorted((store / "candidates").glob("*.json")):
+        obj = npm.record(store, path.stem)
+        result["candidates"].append(
+            dict(_brief(obj), aged=obj["admitted_at"] + core.DAY <= time.time())
+        )
+    return result
+
+
+def qualify(
+    store: Path,
+    manifest: Path,
+    release: str,
+    seed: str,
+    candidate: str,
+    *,
+    fetch=npm.fetch,
+    probe=gate.run,
+):
+    """Prove this exact native pin can be reproduced before testing a newer build."""
+    require(core.stable(seed) <= core.stable(candidate), "downgrade")
+    pin = core.read(manifest)
+    require(pin["hub_git_sha"] == release, "foreign_release")
+    original = Path(pin["codex_binary"]["path"])
+    require(
+        original.is_absolute()
+        and original.resolve() == original
+        and original.is_file()
+        and not original.stat().st_mode & 0o222
+        and os.access(original, os.X_OK)
+        and core.sha(original) == pin["codex_binary"]["sha256"],
+        "invalid_pin",
+    )
+    core.initialize(store, "codex")
+    require(
+        not any(
+            os.path.lexists(store / name)
+            for name in ("pending.json", "service.json", "active.json")
+        ),
+        "not_inactive",
+    )
+    old = fetch(store, seed)
+    require(old["entry_sha256"] == pin["codex_binary"]["sha256"], "seed_mismatch")
+    result = gate.evidence(store, release, old, old, gate=probe)
+    obj = old
+    if result["outcome"] == "passed" and candidate != seed:
+        obj = fetch(store, candidate)
+        result = gate.evidence(store, release, obj, old, gate=probe)
+    require(core.read(manifest) == pin, "manifest_changed")
+    return dict(
+        schema=1,
+        cli="codex",
+        release=release,
+        activated=False,
+        seed=_brief(old),
+        tested=_brief(obj),
+        outcome=result["outcome"],
+        checks=result.get("checks", []),
+        reason=result.get("reason"),
+        service_confirmed=False,
+    )
+
+
+def main():
+    try:
+        request = core.decode(sys.stdin.buffer.read(32768))
+        require(
+            CURRENT_RELEASE.verified and request["release"] == CURRENT_RELEASE.git_sha,
+            "wrong_release",
+        )
+        store = Path(request["store"])
+        manifest = Path(request["manifest"])
+        release = request["release"]
+        if request["action"] == "cli-status":
+            result = status(store, manifest, release)
+        elif request["action"] == "cli-qualify":
+            require("CODEX_THREAD_ID" not in os.environ, "not_an_independent_operator")
+            result = qualify(store, manifest, release, request["seed"], request["candidate"])
+        else:
+            raise ValueError("unknown_action")
+    except Exception:
+        result = dict(
+            schema=1,
+            cli="codex",
+            outcome="refused",
+            reason="qualification_precondition",
+            service_confirmed=False,
+        )
+    print(json.dumps(result, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

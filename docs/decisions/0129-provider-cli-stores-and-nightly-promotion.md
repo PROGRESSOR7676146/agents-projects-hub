@@ -5,8 +5,11 @@ CLI, not only Codex. The standing authorizations below are owner decisions of
 2026-12-13. The design was revised after two GPT Astra consultations. For the
 Claude store, the baseline rule and the reverse resume of the
 [gate](#gate-without-a-model-call) are implemented in source, and so is the
-capture barrier and restore of [ADR 0130](0130-claude-store-archive-capture.md); everything
-else is not yet implemented, released or installed.
+capture barrier and restore of [ADR 0130](0130-claude-store-archive-capture.md).
+On 2026-12-22 the owner chose Codex first after the common core. The
+[inactive-store qualification](../operations/CODEX_CLI_STORE.md) and
+offline switch transaction are source candidates. Live switching and
+activation remain separate.
 Date: 2026-12-13.
 Supersedes: the update part of [ADR 0048](0048-out-of-band-update-and-incident-plane.md)
 for the Codex CLI of Hub's app-server and stdio fallback, and for the
@@ -542,6 +545,10 @@ Claude, which keeps no versioned shared state, keeps ADR 0113's order: the
 host first, Hub after the soak.
 
 ### Rollout, migration and retention
+
+Implementation order changed on 2026-12-22. Codex comes directly after the
+common core because its server, fallback and terminal share versioned state.
+OpenCode follows. This changes development priority only.
 
 Each CLI is enabled separately, in this order: Claude's open store items
 first (the refused seed gate, the quarantine rule above, the capture
