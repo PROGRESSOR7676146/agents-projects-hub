@@ -58,6 +58,8 @@ Interpret the components independently:
 - Hermes or tlive down: the other channels remain independent; no timeout is an
   approval.
 
+For worker cycle errors, check the [queue write diagnostics](README.md#queue-write-failures)
+in the affected process journal.
 
 ## Unavailable forum topic
 

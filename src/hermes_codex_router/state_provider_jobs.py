@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 import uuid
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Iterator, Mapping, Sequence
 
 from .claude_correction_state import ClaudeCorrectionState
 from .codex_control_predicates import (
@@ -15,6 +16,7 @@ from .codex_control_predicates import (
 )
 from .delivery_control_predicates import result_ready_control_reconciled
 from .delivery_hold_predicates import job_blocks_topic_fifo
+from .diagnostic_log import QueueWrite, queue_write_error
 from .provider_eligibility import ELIGIBLE_PROVIDER_JOB_SQL
 from .provider_queue_capacity import (
     PROVIDER_WORKER_FAIRNESS_FRESHNESS,
@@ -644,6 +646,19 @@ class ProviderJobsStateFacade:
                 self._sync_visibility(str(row["job_id"]), timestamp)
         return cursor.rowcount
 
+    @contextmanager
+    def _scheduler_write(self, operation: QueueWrite) -> Iterator[None]:
+        """Observe the existing transaction without extending its lock or retrying."""
+        started = time.monotonic()
+        began = False
+        try:
+            with self._transaction():
+                began = True
+                yield
+        except sqlite3.Error as error:
+            queue_write_error(operation, error, began=began, elapsed=time.monotonic() - started)
+            raise
+
     def lease(
         self,
         agent_id: str,
@@ -681,6 +696,7 @@ class ProviderJobsStateFacade:
         current = now or datetime.now(timezone.utc)
         timestamp = self._timestamp(current)
         expires_at = self._timestamp(current + timedelta(seconds=lease_seconds))
+        operation: QueueWrite = "job_lease"
         if not self._connection.in_transaction:
             pending = self._connection.execute(
                 "SELECT 1 FROM provider_jobs WHERE agent_id = ? "
@@ -700,7 +716,8 @@ class ProviderJobsStateFacade:
                 ).fetchone()
                 if declaration is not None:
                     return None
-        with self._transaction():
+                operation = "scheduler_refresh"
+        with self._scheduler_write(operation):
             freshness = self._timestamp(current - PROVIDER_WORKER_FAIRNESS_FRESHNESS)
             placeholders = ", ".join("?" for _ in scheduled_agents)
             if scheduled_agents:
@@ -1308,7 +1325,7 @@ class ProviderJobsStateFacade:
             is None
         ):
             return ProviderJobRecovery((), ())
-        with self._transaction():
+        with self._scheduler_write("stale_recovery"):
             leased = self._connection.execute(
                 "SELECT job_id FROM provider_jobs "
                 "WHERE status = 'leased' AND lease_expires_at <= ? " + scope + " ORDER BY job_id",
