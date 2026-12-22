@@ -75,7 +75,13 @@ Reply for a Telegram conversation: concise, conversational, and outcome-first. A
 _RUNTIME_NOTES = {
     "codex": (
         "CODEX NOTE: Use visible commentary updates for meaningful progress on long work; "
-        "do not turn hidden reasoning into progress narration. At the end of every turn, "
+        "do not turn hidden reasoning into progress narration. "
+        "When you need the user's answer to proceed, finish any independent work, "
+        "then ask in your final reply and end the turn. Use the choices line above for "
+        "a closed question. The user's reply continues this session on the next turn. "
+        "Do not rely on request_user_input or its async variant for Telegram delivery. "
+        "An empty tool result gives you no answer. Never turn permission requests into chat choices. "
+        "At the end of every turn, "
         "you must estimate the free context from available evidence. Treat estimates as "
         "approximate. If less than 60% remains or the next queued task needs substantial context, "
         "offer a fresh session at the nearest safe stopping point. Before that handoff, "

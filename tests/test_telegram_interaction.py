@@ -37,6 +37,19 @@ class TelegramInteractionPromptTests(unittest.TestCase):
                     self.assertIn("«Свой вариант»", prompt)
                     self.assertIn("2–5", prompt)
 
+    def test_codex_asks_for_missing_information_in_a_delivered_turn(self) -> None:
+        for new_session in (True, False):
+            with self.subTest(new_session=new_session):
+                prompt = telegram_developer_instructions(runtime="codex", new_session=new_session)
+                self.assertIn("ask in your final reply", prompt)
+                self.assertIn("request_user_input", prompt)
+                self.assertIn("next turn", prompt)
+                self.assertIn("An empty tool result", prompt)
+                self.assertIn("Never turn permission requests into chat choices", prompt)
+                self.assertIn("[[choices:", prompt)
+                claude = telegram_developer_instructions(runtime="claude", new_session=new_session)
+                self.assertNotIn("request_user_input", claude)
+
     def test_new_session_receives_full_contract_and_provider_note(self) -> None:
         prompt = telegram_developer_instructions(runtime="codex", new_session=True)
 

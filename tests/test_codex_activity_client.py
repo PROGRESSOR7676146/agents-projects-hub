@@ -417,6 +417,38 @@ class CodexActivityClientTests(unittest.TestCase):
         self.assertEqual(saved, [result])
         self.assertEqual([message["method"] for message in transport.sent], ["turn/start"])
 
+    def test_blocking_question_never_invents_an_answer_or_a_declined_wait(self) -> None:
+        question = {
+            "id": 71,
+            "method": "item/tool/requestUserInput",
+            "params": {
+                "threadId": "thread-example",
+                "turnId": "turn-example",
+                "itemId": "example-question",
+                "isBlocking": True,
+                "questions": [{"id": "q", "header": "Example", "question": "Private question?"}],
+            },
+        }
+        for policy in ("never", "on-request"):
+            with self.subTest(policy=policy):
+                client, transport, events = self.client(
+                    [started_response(), question, resolved(), completed()], policy=policy
+                )
+                client.wait_for_turn(self.start(client))
+                self.assertNotIn("Private question", repr((events, transport.sent)))
+                if policy == "never":
+                    self.assertEqual(events, [])
+                    self.assertEqual(len(transport.sent), 2)
+                    self.assertEqual(transport.sent[1]["id"], 71)
+                    self.assertEqual(transport.sent[1]["error"]["code"], -32601)
+                    self.assertNotIn("result", transport.sent[1])
+                else:
+                    self.assertEqual(len(transport.sent), 1)
+                    self.assertEqual(
+                        [(e.kind, e.category) for e in events],
+                        [("approval_requested", "user_input"), ("approval_resolved", "user_input")],
+                    )
+
     def test_stdio_declines_before_activity_callback_and_never_allows(self) -> None:
         client, transport, events = self.client(
             [approval(), started_response(), completed()], policy="never"

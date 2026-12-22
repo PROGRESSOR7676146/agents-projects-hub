@@ -210,10 +210,13 @@ def _owner_state(
         created_at=row["created_at"],
         timestamp=snapshot.observed_at.isoformat(),
     )
+    status = "Агент ждёт разрешения"
+    if "user_input" in snapshot.owner_reasons:
+        status = "Агент ждёт вашего ответа в Codex"
+        if "approval" in snapshot.owner_reasons:
+            status += " и разрешения"
     return (
-        "Агент ждёт вашего ответа в Codex"
-        if "user_input" in snapshot.owner_reasons
-        else "Агент ждёт разрешения",
+        status,
         "Нужно решение владельца",
         _activity_time(snapshot),
         row["telegram_message_id"] if row is not None and current_notice else None,
