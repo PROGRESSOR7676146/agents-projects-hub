@@ -108,8 +108,8 @@ def command(candidate: Path, previous: Path, version: str, home: Path) -> list[s
 
 def run(candidate: Path, previous: Path, version: str) -> str:
     with tempfile.TemporaryDirectory() as tmp:
-        args = command(candidate, previous, version, Path(tmp))
         try:
+            args = command(candidate, previous, version, Path(tmp))
             result = subprocess.run(
                 args,
                 timeout=180,
@@ -118,7 +118,7 @@ def run(candidate: Path, previous: Path, version: str) -> str:
                 stderr=subprocess.DEVNULL,
                 env={},
             )
-        except subprocess.TimeoutExpired:
+        except (OSError, ValueError, subprocess.TimeoutExpired):
             return "inconclusive"
         names = tuple(result.stdout.decode("ascii", errors="replace").splitlines())
         if not names or names != STEPS[: len(names)]:

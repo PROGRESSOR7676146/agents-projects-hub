@@ -200,12 +200,24 @@ class StoreTests(StoreFixture):
     def test_unavailable_gate_is_inconclusive(self):
         from hermes_codex_router import codex_gate
 
-        with patch.object(
-            codex_gate.subprocess, "run", side_effect=subprocess.TimeoutExpired("gate", 1)
+        with (
+            patch.object(codex_gate, "command", side_effect=FileNotFoundError),
+            patch.object(codex_gate.subprocess, "run") as launch,
+        ):
+            self.assertEqual(
+                codex_gate.run(self.root / "first", self.root / "old", "1.2.3"), "inconclusive"
+            )
+            launch.assert_not_called()
+        with (
+            patch.object(codex_gate, "command", return_value=["example"]),
+            patch.object(
+                codex_gate.subprocess, "run", side_effect=subprocess.TimeoutExpired("gate", 1)
+            ) as launch,
         ):
             answer = codex_gate.run(
                 self.root / "first/bin/codex", self.root / "old/bin/codex", "1.2.3"
             )
+        launch.assert_called_once()
         self.assertEqual(answer, "inconclusive")
 
     def test_host_dispatch_binds_exact_installed_runtime_and_rejects_unknown_result(self):
