@@ -217,6 +217,8 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 
 ## Live-acceptance backlog
 
+- Antigravity workers with schema 66 await the [scoped turn and attachment checks](../decisions/0142-antigravity-turns.md#acceptance).
+
 Assigned agent sessions run the technical items through the owner's test
 accounts; the owner accepts what depends on intent, such as the widget's look
 ([ADR 0121](../decisions/0121-agents-run-technical-live-checks.md)).

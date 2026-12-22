@@ -12,8 +12,7 @@ Hermes local transfer needs verification, and Antigravity rotation awaits suppor
 Recovery covers existing-machine service failure; application restore is planned
 and host recovery externally owned. In-flight turns are not recoverable.
 
-Extra Codex/Claude workers require explicit rollout; OpenCode/Antigravity have one
-slot each. Claude tools/routes retain separate installed/live gates; hostile
+Extra Codex, Claude and Antigravity workers require explicit rollout. OpenCode retains one slot. Claude tools/routes retain separate installed/live gates; hostile
 same-UID isolation is not claimed, and unsupported managed local/steering stays
 unsupported. Topic creation requires Telegram Manage Topics permission.
 

@@ -664,7 +664,7 @@ class EmbeddedQueueServiceTests(unittest.TestCase):
         self.assertEqual(len(client.turn_threads), 1)
         service.close()
 
-    def test_summary_free_return_is_scoped_to_codex(self) -> None:
+    def test_antigravity_return_retains_conversation_without_inference(self) -> None:
         service, _ = self.service(QueueClient())
         antigravity = AgentDefinition(
             "antigravity",
@@ -693,9 +693,10 @@ class EmbeddedQueueServiceTests(unittest.TestCase):
 
         self.assertTrue(service.handle_update(update(2, "/return")))
         jobs = service.state.provider_jobs_for_topic(topic.topic_id)
-        self.assertEqual(len(jobs), 1)
-        self.assertEqual(jobs[0].agent_id, "antigravity")
-        self.assertIn("Summarize only", jobs[0].payload_text)
+        self.assertEqual(jobs, ())
+        self.assertEqual(
+            service.state.get_session(session.session_id).provider_session_id, "conversation-1"
+        )
         returned = service.state.active_session(topic.topic_id)
         assert returned is not None
         self.assertEqual(returned.writer_mode, "telegram")

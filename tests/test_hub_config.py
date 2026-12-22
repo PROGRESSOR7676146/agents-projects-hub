@@ -291,6 +291,43 @@ class HubConfigTests(unittest.TestCase):
         self.assertIsNone(config.hub_bot)
         self.assertEqual(config.require_agent("codex").token_file, self.token.resolve())
 
+    def test_antigravity_bounded_slots_and_turn_budget(self) -> None:
+        config = load_hub_config(self.write_config())
+        self.assertEqual(config.worker_count_for_agent("antigravity"), 1)
+        self.assertEqual(config.antigravity_turn_seconds, 900)
+        for key, bad in (
+            ("antigravity_worker_count", [0, 17, True, 1.5, "2", 2]),
+            ("antigravity_turn_seconds", [0, True, 1.5, 21601]),
+        ):
+            for value in bad:
+                with (
+                    self.subTest(key=key, value=value),
+                    self.assertRaisesRegex(HubConfigError, key),
+                ):
+                    load_hub_config(self.write_config(**{key: value}))
+        config = load_hub_config(
+            self.write_config(
+                dispatch_mode="queue",
+                queue_runtime="external",
+                external_worker_agent_ids=["antigravity"],
+                antigravity_worker_count=2,
+                antigravity_turn_seconds=3600,
+                agents=[
+                    dict(
+                        agent_id="antigravity",
+                        runtime="antigravity",
+                        display_name="Antigravity",
+                        telegram_username="project_agy_bot",
+                        token_file=str(self.token),
+                        terminal_enabled=False,
+                    )
+                ],
+            )
+        )
+        self.assertEqual(config.worker_count_for_agent("antigravity"), 2)
+        self.assertEqual(config.antigravity_turn_seconds, 3600)
+        self.assertEqual(config.worker_count_for_agent("opencode"), 1)
+
     def test_external_worker_agent_ids_default_to_codex_and_validate_local_runtimes(self) -> None:
         config = load_hub_config(self.write_config(dispatch_mode="queue", queue_runtime="external"))
         self.assertEqual(config.external_worker_agent_ids, ("codex",))

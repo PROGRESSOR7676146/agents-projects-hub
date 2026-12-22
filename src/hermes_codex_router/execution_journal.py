@@ -269,6 +269,40 @@ class ExecutionJournal:
             if self.progress is not None and phase == "commentary" and item_sequence is not None:
                 self.progress.enqueue_in_transaction(job_id, token, item_sequence, text)
 
+    def antigravity_progress(
+        self, job_id: str, token: str, conversation: str, index: int, text: str, cwd: Path
+    ) -> None:
+        """Advisory only. A step is never a recovery or replay checkpoint."""
+        if self.progress is None:
+            return
+        root = _bounded(str(cwd.resolve(strict=True)), 4096)
+        with self.state._immediate_transaction():
+            job = self._lease(job_id, token)
+            if job["agent_id"] != "antigravity" or job["provider_session_id"] not in (
+                None,
+                conversation,
+            ):
+                raise StateError("unexpected Antigravity progress owner")
+            prior = self.read(job_id)
+            if prior is None:
+                self.connection.execute(
+                    "INSERT INTO provider_execution_checkpoints "
+                    "(job_id,provider_thread_id,project_root,updated_at) VALUES (?,?,?,?)",
+                    (
+                        job_id,
+                        _bounded(conversation, 256),
+                        root,
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
+                )
+            elif prior["provider_thread_id"] != conversation or prior["project_root"] != root:
+                raise StateError("Antigravity progress binding changed")
+            seq = self._insert_visible_item(
+                job_id, f"agy-{index}", _bounded(text, 200000), "commentary"
+            )
+            if seq is not None:
+                self.progress.enqueue_in_transaction(job_id, token, seq, text)
+
     def _insert_visible_item(self, job_id: str, item_id: str, text: str, phase: str) -> int | None:
         """Insert under the caller's transaction; exact duplicates have no new sequence."""
         prior = self.connection.execute(

@@ -119,6 +119,18 @@ def session_resume_command(
     """Resume command for one Hub session's native conversation."""
     if not session.provider_session_id:
         raise LocalTransferError("provider session id is empty")
+    if agent.runtime == "antigravity" and config.source_path is not None:
+        return LocalResumeCommand(
+            (
+                sys.executable,
+                "-I",
+                "-m",
+                "hermes_codex_router.antigravity_local",
+                "--config",
+                str(config.source_path),
+                session.session_id,
+            )
+        )
     return local_resume_command(
         agent.runtime,
         agent.executable,

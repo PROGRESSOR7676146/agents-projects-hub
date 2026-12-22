@@ -22,11 +22,14 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#durable-queue-and-co
   adapter behind `queue_runtime: "external"`):** Explicit external workers MUST own only their
   provider execution and database connection, never Telegram credentials/transport; one slot MUST
   run at most one turn.
-  - Root capacity and Codex/Claude slots MUST default to one; extra slots require explicit external
+  - Root capacity and Codex/Claude/Antigravity slots MUST default to one; extra slots require explicit external
     rollout, with independent identity/health and bounded 1–16 counts. Multiple Codex workers MUST
     NOT manage the shared server themselves.
   - Admission MUST enforce slots, canonical-root exclusion, fairness and FIFO together; reduced
     capacity MUST drain without cancellation.
+  - Antigravity MUST keep sandboxed accept-edits, one embedded server per CLI turn and a
+    bounded local time budget (900 seconds by default, up to six hours). Managed systemd
+    workers MUST bind each invocation to a dedicated scope that stops with the worker.
   - Claude MUST use external execution and remain text-only unless separately enabled; Hermes and
     legacy direct chats remain outside this queue.
   - One worker's failure, exhaustion or restart MUST NOT block local commands or eligible work on
@@ -77,11 +80,12 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#durable-queue-and-co
     work; mismatch, unfinished or missing evidence retains uncertainty, partials and root exclusion.
   - Owner resolution MUST be immutable, exact and idempotent, preserving original
     job/error/delivery/replay history; it MAY release only the root for new work.
-  - A configured owner MAY decide an uncertain live Claude job by one Hub-bot button only after
+  - A configured owner MAY decide an uncertain live Claude or Antigravity job by one Hub-bot button only after
     the worker proved its process ended: close without retry, or one inspection-first job in the
     same session with the root's queued tail held. The press MUST recheck the delivered prompt,
     session snapshot, job and root in one transaction and append an immutable decision; repeats
-    return it without effects (ADR 0107, default-off artifact switch).
+    return it without effects (ADRs 0107 and 0142, default-off artifact switch).
+    Antigravity requires a reaped leader and a verified inactive scope for this invocation.
   - Later exact terminal proof MAY correct a notice without erasing its history; active/unknown work
     remains blocked, and failed/interrupted continuations require explicit inspection-first new work
     in the same session with queued tails held.

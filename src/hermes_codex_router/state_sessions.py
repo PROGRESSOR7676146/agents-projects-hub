@@ -291,7 +291,7 @@ class SessionsStateFacade:
             raise self._state_error(f"unknown session_id: {session_id}")
         return self.get_session(session_id)
 
-    def return_codex_local_writer(
+    def return_local_writer(
         self,
         *,
         chat_id: int,
@@ -299,6 +299,7 @@ class SessionsStateFacade:
         topic_id: int,
         session_id: str,
         observer_agent_id: str,
+        antigravity: WriterTransferSnapshot | None = None,
     ) -> tuple[SessionRecord, bool]:
         observer = self._bounded(observer_agent_id, name="observer agent id", maximum=64)
         if chat_id == 0 or message_id <= 0:
@@ -310,6 +311,14 @@ class SessionsStateFacade:
             ).fetchone()
             if existing is not None:
                 return self.get_session(session_id), False
+            if antigravity is not None:
+                self._require_writer_transfer_snapshot(antigravity)
+                if (
+                    antigravity.session.session_id != session_id
+                    or antigravity.session.agent_id != "antigravity"
+                    or not antigravity.session.provider_session_id
+                ):
+                    raise self._state_error("wrong Antigravity local writer")
             topic = self._connection.execute(
                 "SELECT chat_id FROM topics WHERE topic_id = ?", (topic_id,)
             ).fetchone()
@@ -323,7 +332,7 @@ class SessionsStateFacade:
             if (
                 session is None
                 or int(session["topic_id"]) != topic_id
-                or str(session["agent_id"]) != "codex"
+                or str(session["agent_id"]) != ("antigravity" if antigravity else "codex")
                 or str(session["status"]) != "active"
                 or str(session["writer_mode"]) != "local"
             ):
@@ -357,7 +366,8 @@ class SessionsStateFacade:
             )
             if cursor.rowcount != 1:
                 raise self._state_error("Codex local writer ownership changed during return")
-            self._activate_origin(session_id, message_id, topic_id)
+            if antigravity is None:
+                self._activate_origin(session_id, message_id, topic_id)
             self._notice_released_scope(
                 session_id=session_id, generation=int(session["generation"])
             )

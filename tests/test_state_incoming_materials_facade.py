@@ -84,6 +84,38 @@ class IncomingMaterialsStateFacadeTests(unittest.TestCase):
             materials=(material,),
         )
 
+    def test_schema_66_preserves_pending_material_and_restores_schema_on_failure(self) -> None:
+        import sqlite3
+        from contextlib import closing
+        from unittest.mock import patch
+
+        from hermes_codex_router import migrations
+        from tests.schema_fixtures import project_historical_database
+
+        draft, _ = self.stored_draft(225)
+        self.enqueue(225, draft)
+        old = self.state_path.with_name("previous.db")
+        project_historical_database(self.state_path, old, 65)
+
+        def snapshot():
+            with closing(sqlite3.connect(old)) as db:
+                return (
+                    db.execute("PRAGMA user_version").fetchone()[0],
+                    db.execute("SELECT * FROM incoming_materials").fetchall(),
+                    db.execute("PRAGMA foreign_key_check").fetchall(),
+                )
+
+        before = snapshot()
+        self.assertEqual(len(before[1]), 1)
+        with (
+            patch.object(migrations, "MIGRATION_66", migrations.MIGRATION_66 + "\nINVALID;"),
+            self.assertRaises(sqlite3.Error),
+        ):
+            migrations.migrate_database(old, create_backup=False)
+        self.assertEqual(before, snapshot())
+        self.assertIsNotNone(migrations.migrate_database(old).backup_path)
+        self.assertEqual(snapshot(), (migrations.LATEST_SCHEMA_VERSION, before[1], []))
+
     def test_facade_uses_hub_state_connection_and_public_forward_contract(self) -> None:
         self.assertIs(
             self.state._incoming_material_state._connection,

@@ -143,6 +143,9 @@ class DurableProviderAdmission:
                     message,
                     telegram=self.telegram,
                     state_path=self.state_path,
+                    antigravity=self.config is not None
+                    and self.config.require_agent(request.session.agent_id).runtime
+                    == "antigravity",
                 )
             except TelegramError as exc:
                 return DurableAdmissionFailure("material_download", exc)
@@ -400,7 +403,10 @@ def controller_provider_admission(
         queue_capacity=QueueCapacityConfig(
             config.max_parallel_roots,
             config.external_worker_agent_ids if external else (),
-            {"codex": config.codex_worker_count, "claude": config.claude_worker_count}
+            {
+                agent: config.worker_count_for_agent(agent)
+                for agent in config.external_worker_agent_ids
+            }
             if external
             else {},
         ),

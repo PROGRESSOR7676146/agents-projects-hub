@@ -199,6 +199,7 @@ class ExternalQueueWorker:
         self._quota_reset_at: datetime | None = None
         self.supervisor: CodexAppServerSupervisor | None = None
         self.adapter: ExternalCliAdapter | None = None
+        self._agy_proof_job: str | None = None
         self._codex_client: CodexAppServerClient | None = None
         self._codex_transport_mode: str | None = None
         self._owned_supervisor: CodexAppServerSupervisor | None = None
@@ -564,8 +565,8 @@ class ExternalQueueWorker:
             max_parallel_roots=self.config.max_parallel_roots,
             scheduler_agents=self.config.external_worker_agent_ids,
             agent_capacities={
-                "codex": self.config.codex_worker_count,
-                "claude": self.config.claude_worker_count,
+                agent: self.config.worker_count_for_agent(agent)
+                for agent in self.config.external_worker_agent_ids or ("codex",)
             },
         )
         if job is None:
@@ -689,6 +690,7 @@ class ExternalQueueWorker:
         )
 
     def _execute(self, job: ProviderJobRecord) -> None:
+        self._agy_proof_job = None
         lease_token = require_provider_job_lease(job, error_factory=ExternalQueueWorkerError)
         try:
             target = resolve_external_worker_target(self.config, self.state, job)
@@ -935,12 +937,16 @@ class ExternalQueueWorker:
 
     def _offers_decision(self, job: ProviderJobRecord) -> bool:
         """Offer the owner's Telegram decision only once the process provably ended."""
-        if self.agent.runtime != "claude" or not self.config.hub_uncertain_decision_enabled:
+        if (
+            self.agent.runtime not in {"claude", "antigravity"}
+            or not self.config.hub_uncertain_decision_enabled
+            or (self.agent.runtime == "antigravity" and self._agy_proof_job != job.job_id)
+        ):
             return False
         try:
             if UncertainDecisionState(self.state).correction_linked(job.job_id):
                 return False
-            confirm = getattr(self.adapter, "confirm_owned_claude_exit", None)
+            confirm = getattr(self.adapter, f"confirm_owned_{self.agent.runtime}_exit", None)
             return callable(confirm) and confirm() is True
         except Exception as error:
             survived("external_worker.uncertain_decision_proof", error)
@@ -1236,6 +1242,34 @@ class ExternalQueueWorker:
             warning=lambda code, detail: self._record_event("warning", code, detail),
         )
 
+    def _monitor_external_stop(
+        self,
+        adapter: ExternalCliAdapter,
+        job: ProviderJobRecord,
+        monitor_stop: threading.Event,
+        interrupted_request: list[str],
+    ) -> None:
+        monitor_state = HubState.open(
+            self.config.state_path,
+            codex_permission_profile=self.config.codex_permission_profile,
+        )
+        try:
+            while not monitor_stop.wait(0.2):
+                request_id = monitor_state.pending_emergency_stop_for_job(job.job_id)
+                if request_id is None:
+                    continue
+                try:
+                    adapter.interrupt()
+                except Exception as exc:
+                    self._record_event(
+                        "warning", "provider_interrupt_unconfirmed", type(exc).__name__
+                    )
+                else:
+                    interrupted_request.append(request_id)
+                return
+        finally:
+            monitor_state.close()
+
     def _execute_external(
         self,
         job: ProviderJobRecord,
@@ -1289,33 +1323,15 @@ class ExternalQueueWorker:
         interrupt_prepared = callable(prepare_interrupt)
         if interrupt_prepared:
             prepare_interrupt()
+            if self.agent.runtime == "antigravity":
+                self._agy_proof_job = job.job_id
         monitor_stop = threading.Event()
         interrupted_request: list[str] = []
 
-        def monitor_interrupt() -> None:
-            monitor_state = HubState.open(
-                self.config.state_path,
-                codex_permission_profile=self.config.codex_permission_profile,
-            )
-            try:
-                while not monitor_stop.wait(0.2):
-                    request_id = monitor_state.pending_emergency_stop_for_job(job.job_id)
-                    if request_id is None:
-                        continue
-                    try:
-                        adapter.interrupt()
-                    except Exception as exc:
-                        self._record_event(
-                            "warning", "provider_interrupt_unconfirmed", type(exc).__name__
-                        )
-                    else:
-                        interrupted_request.append(request_id)
-                    return
-            finally:
-                monitor_state.close()
-
         monitor = self.activity.thread(
-            target=monitor_interrupt,
+            target=lambda: self._monitor_external_stop(
+                adapter, job, monitor_stop, interrupted_request
+            ),
             name=f"{self.agent.agent_id}-emergency-stop",
             daemon=True,
         )
@@ -1361,6 +1377,12 @@ class ExternalQueueWorker:
                     interrupt_prepared=interrupt_prepared,
                     staging_dir=staging_dir,
                     claude_session_binding=claude_session_binding,
+                    antigravity_seconds=self.config.antigravity_turn_seconds,
+                    antigravity_progress=lambda conversation, index, text: ExecutionJournal(
+                        self.state, progress_enabled=self.config.outbox_runtime == "external"
+                    ).antigravity_progress(
+                        job.job_id, token, conversation, index, text, Path(project.root)
+                    ),
                     on_visible_assistant=on_visible_assistant,
                     on_quota_observation=on_quota_observation,
                     on_claude_process_started=on_claude_process_started,

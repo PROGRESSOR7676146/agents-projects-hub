@@ -158,6 +158,8 @@ class HubConfig:
     # Independent Codex queue processes, each with its own client and state connection.
     codex_worker_count: int = 1
     claude_worker_count: int = 1
+    antigravity_worker_count: int = 1
+    antigravity_turn_seconds: int = 900
     claude_file_permissions: ClaudeFilePermissionsConfig | None = None
     claude_image_input: bool = False
     claude_stream_input: bool = False
@@ -217,6 +219,8 @@ class HubConfig:
         raise KeyError(f"unknown agent_id: {agent_id}")
 
     def worker_count_for_agent(self, agent_id: str) -> int:
+        if agent_id == "antigravity":
+            return self.antigravity_worker_count
         if agent_id == "codex":
             return self.codex_worker_count
         if agent_id == "claude":
@@ -361,6 +365,8 @@ class _RuntimeTopology:
     max_parallel_roots: int
     codex_worker_count: int
     claude_worker_count: int
+    antigravity_worker_count: int
+    antigravity_turn_seconds: int
     message_batch_quiet_ms: int
     message_batch_max_ms: int
 
@@ -995,36 +1001,27 @@ def _parse_runtime_topology(
         raise HubConfigError("max_parallel_roots must be an integer from 1 to 16")
     if max_parallel_roots > 1 and queue_runtime != "external":
         raise HubConfigError("max_parallel_roots above 1 requires queue_runtime external")
-    codex_worker_count = root.get("codex_worker_count", 1)
-    if (
-        not isinstance(codex_worker_count, int)
-        or isinstance(codex_worker_count, bool)
-        or not 1 <= codex_worker_count <= MAX_PROVIDER_WORKER_SLOTS
-    ):
-        raise HubConfigError("codex_worker_count must be an integer from 1 to 16")
-    if codex_worker_count > 1:
-        if queue_runtime != "external" or dispatch_mode != "queue":
-            raise HubConfigError("codex_worker_count above 1 requires external queue runtime")
-        if "codex" not in external_worker_agent_ids:
-            raise HubConfigError("codex_worker_count above 1 requires a codex external worker")
-        if configured_agents["codex"].runtime != "codex":
-            raise HubConfigError("codex_worker_count requires codex agent runtime")
-        if manage_codex_server:
-            raise HubConfigError("codex_worker_count above 1 requires manage_codex_server false")
-    claude_worker_count = root.get("claude_worker_count", 1)
-    if (
-        not isinstance(claude_worker_count, int)
-        or isinstance(claude_worker_count, bool)
-        or not 1 <= claude_worker_count <= MAX_PROVIDER_WORKER_SLOTS
-    ):
-        raise HubConfigError("claude_worker_count must be an integer from 1 to 16")
-    if claude_worker_count > 1:
-        if queue_runtime != "external" or dispatch_mode != "queue":
-            raise HubConfigError("claude_worker_count above 1 requires external queue runtime")
-        if "claude" not in external_worker_agent_ids:
-            raise HubConfigError("claude_worker_count above 1 requires a claude external worker")
-        if configured_agents["claude"].runtime != "claude":
-            raise HubConfigError("claude_worker_count requires claude agent runtime")
+
+    def worker_count(agent: str) -> int:
+        key = f"{agent}_worker_count"
+        count = root.get(key, 1)
+        if type(count) is not int or not 1 <= count <= MAX_PROVIDER_WORKER_SLOTS:
+            raise HubConfigError(f"{key} must be an integer from 1 to 16")
+        if count > 1:
+            if queue_runtime != "external" or dispatch_mode != "queue":
+                raise HubConfigError(f"{key} above 1 requires external queue runtime")
+            if agent not in external_worker_agent_ids:
+                raise HubConfigError(f"{key} above 1 requires a {agent} external worker")
+            if configured_agents[agent].runtime != agent:
+                raise HubConfigError(f"{key} requires {agent} agent runtime")
+        return count
+
+    codex_worker_count = worker_count("codex")
+    if codex_worker_count > 1 and manage_codex_server:
+        raise HubConfigError("codex_worker_count above 1 requires manage_codex_server false")
+    turn_seconds = root.get("antigravity_turn_seconds", 900)
+    if type(turn_seconds) is not int or not 1 <= turn_seconds <= 21600:
+        raise HubConfigError("antigravity_turn_seconds must be an integer from 1 to 21600")
     message_batch_quiet_ms = root.get("message_batch_quiet_ms", 0)
     message_batch_max_ms = root.get("message_batch_max_ms", 8000)
     if (
@@ -1066,7 +1063,9 @@ def _parse_runtime_topology(
         external_worker_agent_ids=external_worker_agent_ids,
         max_parallel_roots=max_parallel_roots,
         codex_worker_count=codex_worker_count,
-        claude_worker_count=claude_worker_count,
+        claude_worker_count=worker_count("claude"),
+        antigravity_worker_count=worker_count("antigravity"),
+        antigravity_turn_seconds=turn_seconds,
         message_batch_quiet_ms=message_batch_quiet_ms,
         message_batch_max_ms=message_batch_max_ms,
     )
@@ -1368,6 +1367,8 @@ def load_hub_config(
         topic_worktree_projects=_topic_projects(root, topology.queue_runtime),
         codex_worker_count=topology.codex_worker_count,
         claude_worker_count=topology.claude_worker_count,
+        antigravity_worker_count=topology.antigravity_worker_count,
+        antigravity_turn_seconds=topology.antigravity_turn_seconds,
         claude_file_permissions=claude_file_permissions,
         claude_image_input=claude_image_input,
         claude_stream_input=claude_stream_input,
