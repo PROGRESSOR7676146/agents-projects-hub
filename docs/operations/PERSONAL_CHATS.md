@@ -45,10 +45,10 @@ the Hub management chat are unchanged. Exercise attachments, stops, delivery,
 callbacks and restart on an isolated installation first. A missing or replaced
 root must block execution. A stop must remain available for a running job.
 
-For rollback, stop intake and settle outstanding work and receipts first.
+Before renaming an agent, replacing a bot, changing a registration or rolling back, stop intake and settle outstanding work and receipts first.
 Confirm Telegram has acknowledged the final offset before switching pollers.
 Reinstate the previous service inventory and configuration through the same
 controlled procedure. Keep private directories and state. Never redirect
 saved sessions to another folder or resume an older sender with private work
 pending. If a restore changes a directory's identity, keep the route closed
-until the local binding is reconciled.
+for local recovery. There is no automatic rebind or supported in-place retargeting of old sessions.

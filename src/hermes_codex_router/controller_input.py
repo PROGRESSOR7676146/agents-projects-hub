@@ -36,7 +36,9 @@ def controller_input(service: Any, update: dict[str, Any]) -> TopicMessage | Top
             **update,
             "message": {**msg, "chat": {"type": "private", "id": personal.owner_user_id}},
         }
-    item = parse_direct_callback(update) or parse_direct_message(update)
+    item = parse_direct_callback(update, personal=personal is not None) or parse_direct_message(
+        update
+    )
     if item is None or item.chat_id >= PERSONAL_BASE:
         return False
     if personal is None:
@@ -45,6 +47,7 @@ def controller_input(service: Any, update: dict[str, Any]) -> TopicMessage | Top
     if (
         origin["from"].get("is_bot") is not False
         or item.sender_id != personal.owner_user_id
+        or not service.config.is_authorized(item.sender_id, item.chat_id, item.thread_id)
         or type(item.thread_id) is not int
         or item.thread_id <= 0
     ):
@@ -94,13 +97,14 @@ def controller_input(service: Any, update: dict[str, Any]) -> TopicMessage | Top
             return False
         return scoped
     topic = service._topic(scoped, personal.project_id)
-    agent = service.agent
-    if not service.state.active_session(topic.topic_id):
-        service.state._sessions_state.open_empty_topic(
-            topic.topic_id, agent.agent_id, agent.default_model, agent.default_effort
-        )
+    service._ensure_default_session(topic)
     command = None if scoped.is_forwarded else parse_command(scoped.text)
-    if command and command.name in {"start", "agent", "connect", "pilot", "terminal", "release"}:
+    if (
+        command
+        and not is_emergency_stop(scoped.text)
+        and command.name
+        not in {"menu", "model", "status", "accounts", "new", "local", "return", "goal"}
+    ):
         if not service.state.claim_message(
             scoped.chat_id, scoped.message_id, observer_agent_id=personal.agent_id
         ):
@@ -110,7 +114,7 @@ def controller_input(service: Any, update: dict[str, Any]) -> TopicMessage | Top
             "Отправьте задачу или файл. /model — модель, /status — состояние. "
             "/new начинает новый разговор. Файлы остаются в этой папке."
             if command.name == "start"
-            else "В личном чате исполнитель закреплён. Откройте /menu."
+            else "Команда недоступна в личном чате. Откройте /menu."
         )
         if scoped.attachments or scoped.unavailable_materials:
             text = "Вложение не принято. Отправьте файл отдельно от команды."

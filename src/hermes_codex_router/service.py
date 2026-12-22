@@ -1415,7 +1415,7 @@ class ProjectHubService:
             f"CURRENT USER COMMAND:\n{text}"
         )
 
-    def _ensure_codex_session(self, topic: TopicRecord) -> SessionRecord:
+    def _ensure_default_session(self, topic: TopicRecord) -> SessionRecord:
         session = self.state.active_session(topic.topic_id)
         if session is None:
             return self.state._sessions_state.open_empty_topic(
@@ -1425,7 +1425,7 @@ class ProjectHubService:
                 self.agent.default_effort,
             )
         if session.agent_id != self.agent.agent_id:
-            raise ServiceError("Codex is not the active agent in this topic")
+            raise ServiceError("The default provider is not active in this topic")
         return session
 
     def _ensure_provider_thread(
@@ -2969,7 +2969,7 @@ class ProjectHubService:
             ):
                 return False
         if command and command.name == "pilot":
-            session = self._ensure_codex_session(topic)
+            session = self._ensure_default_session(topic)
             status = "connected" if session.provider_session_id else "registered"
             self._send_text(message, f"Codex topic session is {status}.")
             return True
@@ -3053,7 +3053,7 @@ class ProjectHubService:
 
                 self._send_text(message, MANAGED_LOCAL_REFUSAL)
                 return True
-            session = self._ensure_codex_session(topic)
+            session = self._ensure_default_session(topic)
             if session.codex_permission_profile is not None:
                 from .codex_permissions import MANAGED_LOCAL_REFUSAL
 
@@ -3444,7 +3444,9 @@ class ProjectHubService:
         ):
             return False
         session = (
-            self._ensure_codex_session(topic) if target_agent_id == self.agent.agent_id else active
+            self._ensure_default_session(topic)
+            if target_agent_id == self.agent.agent_id
+            else active
         )
         if session is None or session.agent_id != target_agent_id:
             return self._refuse_claimed(message, "Исполнитель изменился. Проверьте /status.")

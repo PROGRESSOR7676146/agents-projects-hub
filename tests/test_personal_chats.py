@@ -401,3 +401,32 @@ class PersonalChatTests(unittest.TestCase):
         self.assertFalse(any(bot.sent for bot in bots.values()))
         ChatTransport(config, "hub", bots).send_html(scoped, 1, "notice")
         self.assertEqual(bots["claude"].sent[-1][:3], (42, 1, "notice"))
+
+    def test_legacy_private_choice_and_personal_retry_keep_their_meanings(self) -> None:
+        from hermes_codex_router.telegram import parse_direct_callback
+
+        data = "ch:0:0123456789ab"
+        press = self.press(data)
+        press["callback_query"]["message"]["reply_markup"] = {
+            "inline_keyboard": [
+                [{"text": "Yes", "callback_data": data}],
+                [{"text": "No", "callback_data": "ch:1:0123456789ab"}],
+            ]
+        }
+        legacy = parse_direct_callback(press)
+        assert legacy
+        self.assertEqual(legacy.choice_labels, ())
+        service = self.open_bot("claude")
+        service.handle_update(self.message(11, "/connect"))
+        service.handle_update(self.message(12, "/widget example"))
+        update = self.message(13, "retry")
+        update["message"]["reply_to_message"] = {
+            "message_id": 10,
+            "from": {"id": 654321, "is_bot": True},
+            "text": "not a notice",
+        }
+        self.assertTrue(service.handle_update(update))
+        job = service.state.lease_provider_job("claude", "worker")
+        assert job
+        self.assertEqual(job.payload_text, "retry")
+        self.assertEqual(len(service.state.provider_jobs_for_topic(job.topic_id)), 1)

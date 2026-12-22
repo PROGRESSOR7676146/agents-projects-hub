@@ -19,7 +19,10 @@ class ChatTransport:
 
     def __getattr__(self, name: str) -> Any:
         # Polling, callback acknowledgements and downloads have no chat argument.
-        return getattr(self.bots[self.identity], name)
+        value = getattr(self.bots[self.identity], name)
+        if callable(value) and name not in {"updates", "answer_callback", "download_file"}:
+            raise AttributeError(name)
+        return value
 
     def _target(self, chat_id: int) -> tuple[Any, int]:
         if chat_id < PERSONAL_BASE:
@@ -31,6 +34,8 @@ class ChatTransport:
 
     def call(self, method: str, **params: Any) -> Any:
         bot = self.bots[self.identity]
+        if isinstance(source := params.get("from_chat_id"), int) and source >= PERSONAL_BASE:
+            raise TelegramError("invalid personal source", failure_class="local_validation")
         if "chat_id" in params:
             bot, params["chat_id"] = self._target(params["chat_id"])
         return bot.call(method, **params)
@@ -42,6 +47,10 @@ class ChatTransport:
     def send_document(self, chat_id: int, *args: Any, **kwargs: Any) -> int:
         bot, owner = self._target(chat_id)
         return bot.send_document(owner, *args, **kwargs)
+
+    def send_document_bytes(self, chat_id: int, *args: Any, **kwargs: Any) -> Any:
+        bot, owner = self._target(chat_id)
+        return bot.send_document_bytes(owner, *args, **kwargs)
 
     def send_chat_action(self, chat_id: int, *args: Any, **kwargs: Any) -> None:
         bot, owner = self._target(chat_id)

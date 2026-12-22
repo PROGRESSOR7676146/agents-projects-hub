@@ -188,7 +188,7 @@ class ManagedCodexLaunchTests(unittest.TestCase):
         legacy = replace(managed, codex_permission_profile=None)
         with (
             patch.object(self.service.state, "active_session", return_value=legacy),
-            patch.object(self.service, "_ensure_codex_session", return_value=managed) as selected,
+            patch.object(self.service, "_ensure_default_session", return_value=managed) as selected,
             patch.object(self.service, "_queue_enabled", return_value=False),
             patch.object(self.service.state, "set_writer_mode") as transfer,
             patch.object(self.service, "_ensure_provider_thread") as preparation,
