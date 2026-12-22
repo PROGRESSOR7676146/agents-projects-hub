@@ -312,7 +312,9 @@ def codex_turn_text(
 
 
 def codex_provider_prompt(turn_text: str, *, staging_dir: Path, contacts: str = "") -> str:
-    return telegram_user_turn_prompt(turn_text, staging_dir=staging_dir, contacts=contacts)
+    return telegram_user_turn_prompt(
+        turn_text, staging_dir=staging_dir, contacts=contacts, runtime="codex"
+    )
 
 
 def external_provider_prompt(

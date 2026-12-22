@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from hermes_codex_router.execution_journal import ExecutionJournal
+from hermes_codex_router.private_turn_widget_view import private_widget_caption, private_widget_data
 from hermes_codex_router.state import HubState, ProviderJobRecord
 from hermes_codex_router.topic_panel_snapshot import read_panel_snapshot
 from hermes_codex_router.topic_panel_view import render_panel_body
@@ -296,11 +297,40 @@ class TopicPanelSnapshotTests(unittest.TestCase):
                 "INSERT INTO task_activity_entries VALUES(?, 'approval', ?, 'user_input', NULL, 'pending')",
                 (job.job_id, "a" * 64),
             )
-        from hermes_codex_router.topic_panel_view import render_panel_body
 
-        panel = render_panel_body(self.read())
-        self.assertIn("ждёт вашего ответа", panel)
-        self.assertNotIn("разрешения", panel)
+        def widget_caption() -> str:
+            return private_widget_caption(
+                private_widget_data(
+                    self.db,
+                    project_id=self.topic.project_id,
+                    chat_id=self.topic.chat_id,
+                    agent_names=NAMES,
+                    now=self.now,
+                )
+            )
+
+        for view in (render_panel_body(self.read()), widget_caption()):
+            self.assertIn("ждёт вашего ответа", view)
+            self.assertNotIn("разрешени", view)
+
+        with self.db:
+            self.db.execute(
+                "INSERT INTO task_activity_entries VALUES(?, 'approval', ?, 'command', NULL, 'pending')",
+                (job.job_id, "b" * 64),
+            )
+        for view in (render_panel_body(self.read()), widget_caption()):
+            self.assertIn("ждёт вашего ответа", view)
+            self.assertIn("разрешени", view)
+
+        with self.db:
+            self.db.execute(
+                "UPDATE task_activity_entries SET state='resolved' "
+                "WHERE job_id=? AND category='user_input'",
+                (job.job_id,),
+            )
+        caption = widget_caption()
+        self.assertIn("ждёт разрешения", caption)
+        self.assertNotIn("ответа", caption)
 
         with self.db:
             self.db.execute(

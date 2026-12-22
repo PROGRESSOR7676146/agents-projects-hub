@@ -243,7 +243,9 @@ class WorkerExecutionPhaseTests(unittest.TestCase):
                 codex_provider_prompt(current, staging_dir=staging),
                 "codex-prompt",
             )
-        codex_builder.assert_called_once_with(current, staging_dir=staging, contacts="")
+        codex_builder.assert_called_once_with(
+            current, staging_dir=staging, contacts="", runtime="codex"
+        )
 
         with patch(
             "hermes_codex_router.worker_execution.telegram_turn_prompt",

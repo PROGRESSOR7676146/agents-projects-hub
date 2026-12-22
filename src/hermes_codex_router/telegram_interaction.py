@@ -75,7 +75,13 @@ Reply for a Telegram conversation: concise, conversational, and outcome-first. A
 _RUNTIME_NOTES = {
     "codex": (
         "CODEX NOTE: Use visible commentary updates for meaningful progress on long work; "
-        "do not turn hidden reasoning into progress narration. At the end of every turn, "
+        "do not turn hidden reasoning into progress narration. "
+        "When you need the user's answer to proceed, finish any independent work, "
+        "then ask in your final reply and end the turn. Use the choices line above for "
+        "a closed question. The user's reply continues this session on the next turn. "
+        "Do not rely on request_user_input or its async variant for Telegram delivery. "
+        "An empty tool result gives you no answer. Never turn permission requests into chat choices. "
+        "At the end of every turn, "
         "you must estimate the free context from available evidence. Treat estimates as "
         "approximate. If less than 60% remains or the next queued task needs substantial context, "
         "offer a fresh session at the nearest safe stopping point. Before that handoff, "
@@ -166,7 +172,11 @@ def claude_system_prompt() -> str:
 
 
 def telegram_user_turn_prompt(
-    user_turn: str, *, staging_dir: object | None = None, contacts: str = ""
+    user_turn: str,
+    *,
+    staging_dir: object | None = None,
+    contacts: str = "",
+    runtime: str | None = None,
 ) -> str:
     """Add only per-turn transport metadata to the user's productive text."""
 
@@ -174,6 +184,15 @@ def telegram_user_turn_prompt(
     if not clean:
         raise ValueError("Telegram user turn is empty")
     sections: list[str] = [TLIVE_APPROVAL_ONLY_MARKER]
+    if runtime == "codex":
+        # A loaded app-server thread can keep its original developer instructions
+        # on resume. State the transport available to this turn independently.
+        sections.append(
+            "Questions reach Telegram in your final reply (optional [[choices: A | B]]). "
+            "If blocked on clarification, ask there and end the turn. "
+            "Native request_user_input tools do not guarantee Telegram delivery. "
+            "An empty result is no answer. Keep permissions in native controls."
+        )
     if staging_dir is not None:
         sections.append(
             "ARTIFACT DELIVERY DIRECTORY FOR THIS TURN:\n"

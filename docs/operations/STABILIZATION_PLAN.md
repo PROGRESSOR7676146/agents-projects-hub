@@ -274,6 +274,13 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   transaction coverage. Require separate supervisor review, both directions
   with held ingress, interrupted recovery, exact archive confirmation, a
   saturated queue with an extra waiting job and a restart before live acceptance.
+- Codex clarifications ([REQ-UX-002](../product/IDENTITY_AND_INTERACTION.md) and
+  [reply choices](../decisions/0097-reply-choice-buttons.md)): on a fresh and a resumed
+  Telegram session, leave one material fact unspecified. Check for a delivered question
+  before any dependent work, an idle worker, and one continuation of the same session
+  after a typed answer or button press. A refused native input request must supply no
+  answer and show no wait. Where native input is supported, check that concurrent
+  question and permission waits are both visible in the widget until each resolves.
 - [Independent topic recipients](../decisions/0134-topic-recipients.md): on an isolated
   project, switch A by command, model picker and handoff while B has a different model,
   effort and pending choice. Verify B’s next input and native session, a fresh C, Reply

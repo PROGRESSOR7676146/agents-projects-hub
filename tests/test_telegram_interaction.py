@@ -37,6 +37,19 @@ class TelegramInteractionPromptTests(unittest.TestCase):
                     self.assertIn("«Свой вариант»", prompt)
                     self.assertIn("2–5", prompt)
 
+    def test_codex_asks_for_missing_information_in_a_delivered_turn(self) -> None:
+        for new_session in (True, False):
+            with self.subTest(new_session=new_session):
+                prompt = telegram_developer_instructions(runtime="codex", new_session=new_session)
+                self.assertIn("ask in your final reply", prompt)
+                self.assertIn("request_user_input", prompt)
+                self.assertIn("next turn", prompt)
+                self.assertIn("An empty tool result", prompt)
+                self.assertIn("Never turn permission requests into chat choices", prompt)
+                self.assertIn("[[choices:", prompt)
+                claude = telegram_developer_instructions(runtime="claude", new_session=new_session)
+                self.assertNotIn("request_user_input", claude)
+
     def test_new_session_receives_full_contract_and_provider_note(self) -> None:
         prompt = telegram_developer_instructions(runtime="codex", new_session=True)
 
@@ -163,6 +176,16 @@ class TelegramInteractionPromptTests(unittest.TestCase):
         self.assertIn("Files elsewhere are not attached", prompt)
         self.assertNotIn("TELEGRAM INTERACTION CONTRACT", prompt)
         self.assertNotIn("TELEGRAM TRANSPORT REMINDER", prompt)
+
+    def test_codex_question_channel_survives_a_cached_thread_contract(self) -> None:
+        prompt = telegram_user_turn_prompt("A question", runtime="codex")
+        self.assertTrue(prompt.startswith(f"{TLIVE_APPROVAL_ONLY_MARKER}\n\n"))
+        self.assertIn("Questions reach Telegram in your final reply", prompt)
+        self.assertIn("request_user_input", prompt)
+        self.assertTrue(prompt.endswith("CURRENT USER TURN:\nA question"))
+        for runtime in ("claude", "opencode"):
+            other = telegram_turn_prompt("A question", runtime=runtime, new_session=False)
+            self.assertNotIn("request_user_input", other)
 
     def test_codex_user_turn_marks_tlive_as_approval_only(self) -> None:
         prompt = telegram_user_turn_prompt("Do the work.")
