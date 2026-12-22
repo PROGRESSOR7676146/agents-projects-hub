@@ -196,15 +196,49 @@ def turn(api: Fixture, binary: Path, prior=("", ()), *, action="normal", stdio=F
                 api.finish.set()
         require(api.offered.is_set() and api.matches, "missing_history")
         for _ in range(50):
-            stored = client.read_turn_outcome(thread_id=tid, turn_id=uid, cwd=cwd).status
+            stored = client.read_turn_outcome(thread_id=tid, turn_id=uid, cwd=cwd)
             complete = uid in completed_rollout_turns(HOME, tid, str(cwd))
-            if stored == expected and (expected != "completed" or complete):
+            if stored.status == expected and (
+                expected != "completed"
+                or (complete and stored.result is not None and stored.result.text == api.reply)
+            ):
                 break
             time.sleep(0.04)
         else:
             raise ValueError("missing_terminal_evidence")
         require(expected != "interrupted" or not complete, "false_completion")
         return tid, (*history, prompt, api.reply)
+
+
+def saved_answer(thread: str, cwd: Path) -> tuple[str, str]:
+    """Select an independent witness from the one private sampled rollout before any start."""
+    completed = completed_rollout_turns(HOME, thread, str(cwd), require_answer=True)
+    require(completed, "no_saved_answer")
+    (path,) = list((HOME / "sessions").glob("*/*/*/rollout-*.jsonl"))
+    witness = None
+    with path.open("rb") as stream:
+        for line in stream:
+            record = json.loads(line)
+            if record.get("type") != "event_msg":
+                continue
+            event = record["payload"]
+            if event.get("type") == "task_complete" and event.get("turn_id") in completed:
+                witness = event["turn_id"], event["last_agent_message"]
+    if witness is None:
+        raise ValueError("no_saved_answer")
+    return witness
+
+
+def verify_answer(client, thread: str, cwd: Path, witness: tuple[str, str]) -> None:
+    """No resume, replacement, or inference. A terminal marker alone is insufficient."""
+    turn_id, expected = witness
+    stored = client.read_turn_outcome(thread_id=thread, turn_id=turn_id, cwd=cwd)
+    require(
+        stored.status == "completed"
+        and stored.result is not None
+        and stored.result.text == expected,
+        "saved_answer_unavailable",
+    )
 
 
 def integrity():
@@ -244,12 +278,23 @@ trust_level = "trusted"
         "version",
     )
     if len(sys.argv) == 4:
+        thread, cwd = sys.argv[2], Path(sys.argv[3])
+        witness = saved_answer(thread, cwd)
+        phase("fresh_history")
+        with peer(NEW, False) as client:
+            verify_answer(client, thread, cwd, witness)
         phase("fresh_candidate")
         created = turn(api, NEW)
+        phase("reverse_history")
+        with peer(OLD, False) as client:
+            verify_answer(client, thread, cwd, witness)
         phase("fresh_reverse")
         turn(api, OLD, created)
         phase("fresh_previous")
-        turn(api, OLD, (sys.argv[2], ()), cwd=Path(sys.argv[3]))
+        turn(api, OLD, (thread, ()), cwd=cwd)
+        phase("retained_history")
+        with peer(OLD, True) as client:
+            verify_answer(client, thread, cwd, witness)
         integrity()
         phase("passed")
         return

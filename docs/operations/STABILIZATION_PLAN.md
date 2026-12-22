@@ -26,33 +26,23 @@ Keep deployment and live evidence private.
 
 ## One-press owner installation
 
-Owner decisions, 2026-12-18: keep the
-[ADR 0135](../decisions/0135-owner-install-command.md) owner-command route, but the
-owner never types the command. The goals stay: little agent preparation and a
-deterministic install.
+Owner decision, 2026-12-18 ([ADR 0135](../decisions/0135-owner-install-command.md)).
 
-- **Night:** releases that [ADR 0123](../decisions/0123-model-free-nightly-release-selection.md)
-  admits install in the window without any request.
-- **Day:** the owner asks an agent in ordinary words ([ADR 0115](../decisions/0115-owner-requested-day-deploys.md)).
-  The agent runs one reviewed command that qualifies the newest tag. It builds the
-  plan, including the rollback and any migration pair, rehearses it and hands the
-  exact plan to the independent installer. Every gap
-  ends in a refusal with an exact reason and no effect. Release-specific values
-  come from verified release evidence, not from hand-built kits. Deployment-specific
-  pins stay private.
-- **Button instead of text:** once the plan is ready, the Hub shows an
-  "Install vX.Y.Z" button in the same topic where the owner asked. The owner's press is the
-  command. It is a Hub-owned control, not model output: the Controller claims the
-  callback through `HubState` and the existing handoff passes it to the
-  installer. The callback is from the configured numeric owner, bound to that exact
-  release and plan digest and never replayed. Release the agent after publication.
-  The owner has no time limit. Recheck the press, release and plan at submission.
-  The press replaces the typed message and adds no second confirmation.
-- **Destination:** the topic comes from trusted Hub state for the request, never from
-  model text. When the request's topic cannot be determined unambiguously,
-  refuse. Because the press carries the authority, a
-  shared-server conversation needs no provider change
-  ([owner-step defect](OWNER_STEP_DEFECTS.md)).
+- **Night.** Install eligible releases in the window under
+  [ADR 0123](../decisions/0123-model-free-nightly-release-selection.md).
+- **Day.** On an ordinary owner request ([ADR 0115](../decisions/0115-owner-requested-day-deploys.md)),
+  the agent runs one reviewed command. It qualifies the newest tag, builds
+  and rehearses the plan with rollback and any migration pair, then hands
+  it to the independent installer. Use verified release evidence, keep
+  deployment pins private and refuse gaps with a reason and no effect.
+- **Button.** Hub offers "Install vX.Y.Z" in the requesting topic, releases
+  the agent and waits without a deadline. Only the configured owner's press
+  authorizes installation. No typing or second confirmation. The Controller
+  claims the single-use callback through `HubState`, rechecks the press,
+  release and plan digest, then hands that exact plan to the installer.
+- **Destination.** Resolve the request's topic unambiguously from trusted
+  Hub state or refuse. Model output has no authority. Shared-server sessions
+  need no provider change ([owner-step defect](OWNER_STEP_DEFECTS.md)).
 - **Source checkpoint (2026-12-18):** ADR and REQ-OPS-010 amended. Offline tests
   cover a long wait after the job ends, General and a numbered topic, admission over
   a real local socket, release and rollback gates. The

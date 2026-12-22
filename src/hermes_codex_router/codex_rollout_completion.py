@@ -17,15 +17,19 @@ MAX_RECORD_BYTES = 4 * 1024 * 1024
 MAX_TURNS = 4096
 
 
-def completed_rollout_turns(home: Path, thread_id: str, project_root: str) -> frozenset[str]:
+def completed_rollout_turns(
+    home: Path, thread_id: str, project_root: str, *, require_answer: bool = False
+) -> frozenset[str]:
     """Require one private, unchanged native file with exact thread/root evidence."""
     try:
-        return _read_completion(home, thread_id, project_root)
+        return _read_completion(home, thread_id, project_root, require_answer)
     except (OSError, ValueError, TypeError, RecursionError):
         return frozenset()
 
 
-def _read_completion(home: Path, thread_id: str, project_root: str) -> frozenset[str]:
+def _read_completion(
+    home: Path, thread_id: str, project_root: str, require_answer: bool
+) -> frozenset[str]:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", thread_id):
         return frozenset()
     pattern = f"rollout-*-{thread_id}.jsonl"
@@ -96,7 +100,13 @@ def _read_completion(home: Path, thread_id: str, project_root: str) -> frozenset
                     if active != turn_id:
                         return frozenset()
                     if event == "task_complete" and contexts.get(turn_id) == project_root:
-                        completed.add(turn_id)
+                        # A failed turn may have a completion marker. Only the offline
+                        # snapshot needs an independently comparable, nonempty answer.
+                        text = payload.get("last_agent_message")
+                        if not require_answer or (
+                            payload.get("error") is None and isinstance(text, str) and text.strip()
+                        ):
+                            completed.add(turn_id)
                     active = None
         after = os.fstat(stream.fileno())
         current = paths[0].lstat()

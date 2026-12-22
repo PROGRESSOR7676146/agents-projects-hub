@@ -64,9 +64,19 @@ The release gate uses an isolated loopback Responses fixture, private home
 and the production supervisor, full profile and rollout reader. It checks
 successful, interrupted and overloaded turns, exact fallback, both directions
 of continuation and a fresh SQLite backup including WAL and an earlier
-fixture rollout. A failed turn can have a completion event. Require the exact
-stored status and challenge as well. Never reuse that fixture as evidence
-about installed state.
+fixture rollout. Both `state_5.sqlite` and `thread_history_1.sqlite` are
+required. A failed turn can have a completion event. The client checks the
+stored outcome and the full answer for each successful challenge.
+
+For `saved_answer_readback` the isolated check takes one nonempty answer from
+the sampled rollout and reads that exact thread, project and turn through the
+Hub client. The candidate must return the same completed text before any new
+turn. The predecessor repeats the read after candidate writes and again over
+stdio after continuing the older session. Missing, unreadable or changed
+answers prevent switching even if the server recreates an empty database.
+Only the check name leaves the isolated process. Coverage is limited to
+one sampled answer. Never reuse fixture results as evidence about
+installed state.
 
 The switch transaction is tested with controlled service operations. A durable
 window amendment commits the manifest change. Before that point recovery

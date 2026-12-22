@@ -10,13 +10,14 @@ from pathlib import Path
 from . import cli_store as core
 from .cli_store import require
 
+HISTORY = "thread_history_1.sqlite"
 DATABASES = {
     "state_5.sqlite",
     "logs_2.sqlite",
     "goals_1.sqlite",
     "queue_1.sqlite",
     "memories_1.sqlite",
-    "thread_history_1.sqlite",
+    HISTORY,
     "turn_metadata_1.sqlite",
 }
 
@@ -25,7 +26,7 @@ def databases(home: Path, target: Path, *, seconds=45):
     core.private_dir(home)
     target.mkdir(mode=0o700)
     names = {path.name for path in home.iterdir() if path.suffix in (".sqlite", ".db", ".sqlite3")}
-    require("state_5.sqlite" in names and names <= DATABASES, "unsupported_database")
+    require({"state_5.sqlite", HISTORY} <= names <= DATABASES, "unsupported_database")
     deadline = time.monotonic() + seconds
 
     def bounded(*_):
@@ -87,7 +88,7 @@ def sample(home: Path, target: Path, *, fixture: bool = False) -> tuple[str, Pat
                 or not rollout.name.endswith("-" + thread + ".jsonl")
                 or not rollout.is_file()
                 or rollout.stat().st_size > 16 << 20
-                or not completed_rollout_turns(home, thread, cwd)
+                or not completed_rollout_turns(home, thread, cwd, require_answer=True)
             ):
                 continue
             relative = rollout.relative_to(home)
@@ -95,7 +96,10 @@ def sample(home: Path, target: Path, *, fixture: bool = False) -> tuple[str, Pat
             dest.parent.mkdir(parents=True, mode=0o700)
             shutil.copyfile(rollout, dest)
             dest.chmod(0o600)
-            require(bool(completed_rollout_turns(target, thread, cwd)), "snapshot_rollout")
+            require(
+                bool(completed_rollout_turns(target, thread, cwd, require_answer=True)),
+                "snapshot_rollout",
+            )
             # Only this disposable copy is relocated into the namespace.
             db.execute(
                 "UPDATE threads SET rollout_path=? WHERE id=?",
@@ -115,6 +119,8 @@ def rollback_check(
 
     from .codex_gate import command
 
+    if not (home / HISTORY).is_file():
+        return False
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp)
         target = scratch / ".codex"
@@ -134,8 +140,11 @@ def rollback_check(
         )
         return result.returncode == 0 and result.stdout.splitlines() == [
             b"version",
+            b"fresh_history",
             b"fresh_candidate",
+            b"reverse_history",
             b"fresh_reverse",
             b"fresh_previous",
+            b"retained_history",
             b"passed",
         ]
