@@ -160,20 +160,21 @@ def evidence(store: Path, release: str, obj: dict, old: dict, *, gate=run) -> di
             "invalid_quarantine",
         )
         return saved
+    passed = dict(
+        identity,
+        outcome="passed",
+        checks=[*STEPS[:-1], "snapshot_rehearsal", "saved_answer_readback"],
+    )
     if os.path.lexists(path):
         saved = core.read(path)
-        require(
-            saved == dict(identity, outcome="passed", checks=[*STEPS[:-1], "snapshot_rehearsal"]),
-            "invalid_evidence",
-        )
+        require(saved == passed, "invalid_evidence")
         return saved
     if gate is None:
         raise ValueError("missing_release_evidence")
     failure = gate(candidate, previous, obj["version"])
     if failure == "passed":
-        saved = dict(identity, outcome="passed", checks=[*STEPS[:-1], "snapshot_rehearsal"])
-        core.write(path, saved)
-        return saved
+        core.write(path, passed)
+        return passed
     result = dict(identity, outcome="inconclusive", reason=failure, at=int(time.time()))
     if old != obj and failure in STEPS[:-1] and failure != "previous_session":
         if (
