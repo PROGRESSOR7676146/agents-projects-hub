@@ -217,6 +217,7 @@ class CodexAppServerClient:
         self._transport_mode: Literal["socket", "stdio-fallback"] | None = transport_mode
         self._response_drain = CodexResponseDrain()
         self._initialized = initialized
+        self.server_version: str | None = None
         self._approval_policy = approval_policy
         self._model_provider = model_provider
         self._permission_profile = validate_permission_profile_id(permission_profile)
@@ -578,7 +579,7 @@ class CodexAppServerClient:
     def initialize(self, *, deadline: float | None = None) -> None:
         if self._initialized:
             return
-        self._request(
+        result = self._request(
             "initialize",
             {
                 "clientInfo": {
@@ -591,6 +592,9 @@ class CodexAppServerClient:
             deadline=deadline,
         )
         self._transport.send({"method": "initialized", "params": {}})
+        if isinstance(result, dict) and isinstance(result.get("userAgent"), str):
+            match = re.match(r"[^/\s]+/([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)", result["userAgent"])
+            self.server_version = match[1] if match else None
         self._initialized = True
 
     def read_thread_metadata(
@@ -1328,7 +1332,7 @@ class CodexAppServerClient:
         outcome = self.read_turn_outcome(thread_id=thread_id, turn_id=turn_id, cwd=cwd)
         return outcome.result if outcome.status == "completed" else None
 
-    def list_models(self) -> tuple[dict[str, Any], ...]:
+    def list_models(self, *, deadline: float | None = None) -> tuple[dict[str, Any], ...]:
         """Every visible model, across pages; a partial list is never returned."""
         items: list[dict[str, Any]] = []
         cursor: str | None = None
@@ -1337,7 +1341,7 @@ class CodexAppServerClient:
             params: dict[str, Any] = {"includeHidden": False}
             if cursor is not None:
                 params["cursor"] = cursor
-            result = self._request("model/list", params)
+            result = self._request("model/list", params, deadline=deadline)
             data = result.get("data") if isinstance(result, dict) else None
             if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
                 raise RpcError("model/list returned invalid data")

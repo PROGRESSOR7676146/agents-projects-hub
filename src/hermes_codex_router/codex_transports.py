@@ -7,6 +7,7 @@ import math
 import queue
 import socket
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -162,9 +163,14 @@ class StdioJsonLineTransport:
             self._finish(exc)
 
     @classmethod
-    def start(cls, executable: str = "codex") -> "StdioJsonLineTransport":
+    def start(cls, executable: str = "codex", *, managed: bool = False) -> "StdioJsonLineTransport":
+        command = (
+            (sys.executable, "-I", "-B", "-m", "hermes_codex_router.codex_launcher")
+            if managed
+            else (executable,)
+        )
         process = subprocess.Popen(
-            (executable, "app-server", "--stdio"),
+            (*command, "app-server", "--stdio"),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

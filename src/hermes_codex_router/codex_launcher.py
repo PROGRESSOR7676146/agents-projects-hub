@@ -51,7 +51,12 @@ def main() -> int:
     """An installed entry point needs only two private local paths. Pass every argument literally."""
     root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
-        inputs = core.read(root / "agents-projects-hub" / "codex-launch.json")
+        config = os.environ.get("HUB_CODEX_LAUNCH_CONFIG")
+        inputs = core.read(
+            Path(config)
+            if config is not None
+            else root / "agents-projects-hub" / "codex-launch.json"
+        )
         with launch(Path(inputs["store"]), Path(inputs["manifest"])) as (entry, _, env):
             # Only this guardian owns the shared lock. A long-lived tool started by
             # the terminal must not postpone all later switches after Codex exits.

@@ -29,6 +29,7 @@ from .codex_result_lifecycle import (
     post_completion_limits,
     retire_completed_connection,
 )
+from .codex_switch_guard import worker_cycle, worker_start
 from .controller_result_publication import (
     PreparedResultPublication,
     PreparedResultPublisher,
@@ -464,6 +465,9 @@ class ExternalQueueWorker:
                 if self.agent.runtime == "codex":
                     assert self.supervisor is not None
                     supervisor = self.supervisor
+                    worker_start(
+                        self.config, supervisor, self.worker_id, self._process_start_marker
+                    )
                     maintenance = CodexControlMaintenance(
                         self.config,
                         worker_id=self.worker_id,
@@ -531,7 +535,10 @@ class ExternalQueueWorker:
     def run_cycle(self) -> bool:
         """Lease and execute at most one job for this worker's sole agent."""
         with self.activity.operation() as admitted:
-            return self._run_admitted_cycle() if admitted else False
+            if not admitted:
+                return False
+            with worker_cycle(self.agent.runtime) as ready:
+                return self._run_admitted_cycle() if ready else False
 
     def _run_admitted_cycle(self) -> bool:
         if self._stop.is_set():
@@ -602,7 +609,10 @@ class ExternalQueueWorker:
     def _run_connect_cycle(self, *, state: HubState | None = None) -> bool:
         """Handle one leased metadata request with an independent Codex client."""
         with self.activity.operation() as admitted:
-            return self._run_admitted_connect_cycle(state=state) if admitted else False
+            if not admitted:
+                return False
+            with worker_cycle(self.agent.runtime) as ready:
+                return self._run_admitted_connect_cycle(state=state) if ready else False
 
     def _run_admitted_connect_cycle(self, *, state: HubState | None = None) -> bool:
         current_state = state or self.state

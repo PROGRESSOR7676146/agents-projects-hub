@@ -119,6 +119,10 @@ class Transaction:
             "changed_binding",
         )
         try:
+            require(
+                record["workers"] and len(set(record["workers"])) == len(record["workers"]),
+                "invalid_worker_inventory",
+            )
             self.services.verify_server(core.read(self.manifest))
             for unit in record["workers"]:
                 self.services.ensure_worker(unit, self.release)
@@ -177,7 +181,7 @@ class Transaction:
             and gate.evidence(self.store, self.release, obj, obj, gate=None)["outcome"] == "passed"
         )
 
-    def _recover(self, pending):
+    def _recover(self, pending, lock_fd):
         run = pending["run_id"]
         before = base64.b64decode(pending["before"], validate=True)
         change = pending["amendment"]
@@ -204,7 +208,7 @@ class Transaction:
             core.replace(self.manifest, before)
         previous = core.read(self.manifest)
         require(core.sha(self.manifest) == change["old"], "changed_manifest")
-        self.services.ensure_server(previous)
+        self.services.ensure_server(previous, lock_fd=lock_fd)
         self.services.verify_server(previous)
         self._service(
             pending,
@@ -212,7 +216,7 @@ class Transaction:
             change["old"],
         )
 
-    def _switch(self, run, old, new, workers, rollback, allowed):
+    def _switch(self, run, old, new, workers, rollback, allowed, lock_fd):
         previous = core.read(self.manifest)
         before = self.manifest.read_bytes()
         require(
@@ -250,13 +254,13 @@ class Transaction:
         if not self.services.check_state(old, new):
             pending["restoration"] = terminal("snapshot_inconclusive")
             core.write(self.pending, pending)
-            self._recover(pending)
+            self._recover(pending, lock_fd)
             return
         require(allowed() and core.sha(self.manifest) == amendment["old"], "precondition_changed")
         require(target["codex_binary"] == pin(self.store, new), "changed_object")
         core.replace(self.manifest, after)
         try:
-            self.services.ensure_server(target)
+            self.services.ensure_server(target, lock_fd=lock_fd)
             self.services.verify_server(target)
         except Exception:
             name = f"{self.release}-{old['sha256']}-{new['sha256']}.json"
@@ -298,9 +302,9 @@ class Transaction:
             )
         try:
             if os.path.lexists(self.pending) or not os.path.lexists(self.fence):
-                with core.lock(self.store, exclusive=True):
+                with core.lock(self.store, exclusive=True) as lock_fd:
                     if os.path.lexists(self.pending):
-                        self._recover(core.read(self.pending))
+                        self._recover(core.read(self.pending), lock_fd)
                     else:
                         if not allowed():
                             return self._save(run, terminal("outside_window"))
@@ -329,11 +333,11 @@ class Transaction:
                         if not workers or not allowed():
                             return self._save(run, terminal("busy_or_outside_window"))
                         try:
-                            self._switch(run, old, new, workers, rollback, allowed)
+                            self._switch(run, old, new, workers, rollback, allowed, lock_fd)
                         except Exception:
                             if not os.path.lexists(self.pending):
                                 raise
-                            self._recover(core.read(self.pending))
+                            self._recover(core.read(self.pending), lock_fd)
             return self._resume_workers(core.read(self.fence))
         except Exception as error:
             if os.path.lexists(self.pending) or os.path.lexists(self.fence):

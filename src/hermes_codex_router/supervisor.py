@@ -248,8 +248,21 @@ class CodexAppServerSupervisor:
         self._require_client_admission()
         self._socket_ineligible.set()
         assert self.stdio_executable is not None
+        if "HUB_CODEX_LAUNCH_CONFIG" in os.environ:
+            from .codex_switch_guard import binding
+
+            inputs = binding()
+            if inputs is None:
+                raise AppServerError("unbound Codex fallback")
+            from .cli_store import read
+
+            if read(inputs[1])["socket_path"] != str(self.socket_path):
+                raise AppServerError("wrong Codex fallback installation")
+            transport = StdioJsonLineTransport.start(str(self.stdio_executable), managed=True)
+        else:
+            transport = StdioJsonLineTransport.start(str(self.stdio_executable))
         return self._initialized_client(
-            StdioJsonLineTransport.start(str(self.stdio_executable)),
+            transport,
             transport_mode="stdio-fallback",
             approval_policy="never",
             deadline=deadline,

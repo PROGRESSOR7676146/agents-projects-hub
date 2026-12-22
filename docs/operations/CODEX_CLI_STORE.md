@@ -78,11 +78,45 @@ Only the check name leaves the isolated process. Coverage is limited to
 one sampled answer. Never reuse fixture results as evidence about
 installed state.
 
-The switch transaction is tested with controlled service operations. A durable
+## Independent service integration (inactive)
+
+The source adapter accepts an already locked deployment and checks the
+exclusive descriptor against the kernel. It only controls the dedicated
+user app-server and the configured Codex worker slots. It refuses a serving
+turn, managed server, non-external queue, human approvals or enabled tlive.
+No release job, service template or timer selects this adapter.
+
+On an isolated stand the service and workers share a private launch file
+via `HUB_CODEX_LAUNCH_CONFIG`. It names the manifest and store used by the
+terminal launcher. Without that binding existing installations keep their
+start and fallback paths. A bound worker acquires a shared lock before a
+job or connection lease. A busy or interrupted switch leaves the queue
+alone. The stdio fallback uses the same launcher under the release Python.
+The ordinary boot path holds the exclusive lock through exec and refuses
+an unresolved switch. A switch start consumes a single-use permit bound
+to the pending bytes, manifest, boot, process start time and live lock.
+Its inventory runs again before exec. The permit cannot start a server
+once the owner exits.
+
+Server verification binds the systemd main process to the native file,
+listener inode, socket handshake version and paginated model list.
+A socket-only initialization in each worker records a private proof tied
+to the worker process, boot, start marker, binary digest and listener.
+Confirmation also requires its fresh healthy heartbeat at the exact release.
+A timeout or uncertain stop retains the fence for inspection.
+
+The service adapter is tested with simulated systemd operations. A durable
 window amendment commits the manifest change. Before that point recovery
 restores the original bytes. Afterwards it only completes the recorded return
 to service. An unknown manifest retains the fence. The rollback projection
 requires the complete amendment chain, a matching confirmed tree and evidence
-for the receiving Hub release. The test doubles do not prove systemd behavior.
+for the receiving Hub release. The host checks the projection before stopping units and again after
+quiescence. A retry can accept the exact projected bytes. The adapter
+refuses foreign edits and missing compatibility evidence. Deployment
+of a further release with an active store remains fenced until its
+release and nightly gates are qualified.
+
+Run `tests.test_codex_service_integration` alongside
+`tests.test_codex_cli_switch`. These fixtures do not prove systemd behavior.
 The [remaining integration and activation gates](STABILIZATION_PLAN.md#live-acceptance-backlog)
 must be met before connecting any mutating host automation.

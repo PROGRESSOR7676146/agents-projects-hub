@@ -3,7 +3,7 @@
 import sqlite3
 from contextlib import closing, nullcontext
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 from hermes_codex_router import cli_store as core
 from hermes_codex_router import codex_gate as gate
@@ -53,7 +53,7 @@ class Services:
         self.event("snapshot")
         return True
 
-    def ensure_server(self, manifest):
+    def ensure_server(self, manifest, *, lock_fd):
         self.stopped = False
         self.event("server")
 
@@ -313,7 +313,7 @@ class SwitchTests(fixtures.StoreFixture):
             result = self.run_switch()
         self.assertEqual(result["reason"], "snapshot_inconclusive")
         launch.assert_not_called()
-        server.assert_called_once_with(self.original)
+        server.assert_called_once_with(self.original, lock_fd=ANY)
         self.assertEqual(before, self.manifest.read_bytes())
         self.assertFalse((self.store / "active.json").exists())
         self.assertFalse(list(self.window.glob("codex-*.json")))
