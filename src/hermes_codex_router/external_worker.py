@@ -563,7 +563,11 @@ class ExternalQueueWorker:
             self.state, self.config, self.registry, self.agent.agent_id, self.worker_id
         ):
             return True
-        self.state.recover_stale_provider_jobs(agent_id=self.agent.agent_id)
+        # An executing Claude lease can expire after the journal scan above.
+        # Only the journal may settle it, including any saved answer and correction.
+        self.state.recover_stale_provider_jobs(
+            agent_id=self.agent.agent_id, leased_only=self.agent.runtime == "claude"
+        )
         if self._stop.is_set():
             return False
         job = self.state.lease_provider_job(

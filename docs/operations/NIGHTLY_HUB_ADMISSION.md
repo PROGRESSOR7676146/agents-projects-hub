@@ -332,3 +332,11 @@ restoration and archive adoption, a partially released poller set and failed
 notification. Confirm the morning report, retained SQLite work, independent
 alert and actual Telegram reception separately. The host supplies the service
 definitions and the approved notification channel.
+
+Schema 66 widens the accepted kinds of incoming material (storage epoch 8).
+The rollback build 0.11.75 reserves feature-defaults epoch 11. It uses the
+previous CLI and preserves document files. The install build 0.11.76 uses
+feature-defaults epoch 12 for scoped Antigravity execution, configuration
+semantics 6 for worker count, timeout and optional personal chats, and
+service commands 5 for the extra worker template. Require an attended transition and a compatible
+archive consumer. Keep extra workers and the longer budget opt-in.

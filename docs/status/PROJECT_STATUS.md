@@ -1,7 +1,7 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.74
+Release: v0.11.76
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries
 are historical. The PR/tag own combined source gates; live acceptance is separate.
@@ -125,6 +125,9 @@ provider acceptance. Offline tests exercise exact terminal evidence,
 inspection-first continuation, paused queue work and ownership checks; see
 [REQ-QUEUE-004](../product/DURABLE_QUEUE_AND_CONTROL.md#implemented-queue-compatibility-and-local-provider-worker-isolation)
 and [ADR 0035](../decisions/0035-exact-terminal-turn-reconciliation.md).
+
+Schema 66 supports [scoped Antigravity turns](../decisions/0142-antigravity-turns.md).
+Installation and Telegram checks remain pending. Use 0.11.75 for rollback.
 
 Antigravity native `/local` now pins the session model and effort with the same
 argument builder used by productive turns. Existing effort suffixes are replaced

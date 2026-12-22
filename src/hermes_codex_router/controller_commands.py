@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass
 from typing import cast
 
+from .claude_usage import last_context_tokens, remaining_context_estimate
 from .claude_usage_state import ClaudeUsageStatus
 from .codex_appserver import LimitWindow, RateLimits
 from .hub_config import HubConfig
@@ -76,6 +77,10 @@ class ControllerCommandOrchestrator:
         status_model = active.model
         status_effort = active.effort
         status_context = active.context_remaining_percent
+        claude_usage = None
+        if agent.runtime == "claude":
+            status_context = None
+            claude_usage = ClaudeUsageStatus(self.state).last_usage(active.session_id)
         status_account = None
         worker_health = next(
             (
@@ -119,11 +124,8 @@ class ControllerCommandOrchestrator:
             timezone_name="Europe/Moscow",
             provider_state=(worker_health.provider_state if worker_health is not None else None),
             provider_error_code=(worker_health.error_code if worker_health is not None else None),
-            context_tokens=(
-                ClaudeUsageStatus(self.state).last_context(active.session_id)
-                if agent.runtime == "claude"
-                else None
-            ),
+            context_tokens=last_context_tokens(claude_usage),
+            context_estimate=remaining_context_estimate(claude_usage),
         )
         if active.agent_id == "codex":
             from .turn_continuation_state import TurnContinuationState
