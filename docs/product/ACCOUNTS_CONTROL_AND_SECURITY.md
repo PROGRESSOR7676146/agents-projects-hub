@@ -47,7 +47,8 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
     durations, never guessed windows.
   - Claude context MUST come from the last native request of the latest finished turn (ADR 0098)
     and show as last-request tokens; a failed, stopped or unsummarized latest turn, or a later
-    compaction, leaves it unknown. Reply footers MAY add a count of suspected large cache writes
+    compaction, leaves it unknown. Local Claude ownership invalidates prior readings until a
+    new finished Hub turn supplies fresh usage. Reply footers MAY add a count of suspected large cache writes
     and a `/new` suggestion above a fixed size, without claiming a cause.
   - A goal footer MAY report exact accepted-turn events as “observed,” preserving distinct states;
     it MUST NOT infer current completion, delivery-time state or fast mode.
@@ -87,7 +88,8 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   OpenCode exact exhaustion/reset requires observed rejection, and unsafe, stale or mismatched
   Antigravity caches MUST yield unknown.
 - **REQ-CMD-004 (Implemented):** Confirmed `/new` MUST reset only the active session; `/local`
-  transfers its writer and Codex or Antigravity `/return` changes only the lease. Codex local
+  transfers its writer. Codex, Antigravity and Claude host `/return` MUST restore the same
+  session without invoking a model or copying a transcript. Codex local
   attachment MUST use the owning server with retained permissions and no competing writer.
   Other providers keep bounded summaries pending acceptance.
 - **REQ-CMD-005 (Implemented):** Menus MUST expose only supported controls: provider defaults are
@@ -139,7 +141,10 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   - Claude transfer is supported only for the `host` profile with a configured private route
     environment (ADR 0101): the displayed command MUST contain no credential, MUST recheck local
     ownership and take the session writer lock that every Hub turn also takes, and MUST open the
-    same session directory without copying transcripts. Other Claude profiles keep refusing.
+    same session directory without copying transcripts. Return MUST hold that lock through
+    the receipt and writer transaction, recheck the registered root, pinned host directory and
+    session snapshot, and leave held work paused. A busy CLI MUST retain ownership and a
+    duplicate rejected command MUST NOT release it later. Other Claude profiles keep refusing.
 - **REQ-WRITER-007 (Implemented for Codex with explicit owner assertion):** Codex return MUST
   preserve the session without inference or transcript copying after terminal work and the owner's
   assertion that the CLI is closed. Exact local reconciliation additionally permits an idle remote

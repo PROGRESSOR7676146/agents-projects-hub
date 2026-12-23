@@ -44,6 +44,13 @@ class WriterTransferSnapshot:
     allow_held: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class ClaudeReturn:
+    snapshot: WriterTransferSnapshot
+    root: str
+    home_digest: str
+
+
 class TelegramContractProvenance(TypedDict):
     session_id: str
     agent_id: str
@@ -291,6 +298,21 @@ class SessionsStateFacade:
             raise self._state_error(f"unknown session_id: {session_id}")
         return self.get_session(session_id)
 
+    def _require_claude_return(self, proof: ClaudeReturn) -> None:
+        from .claude_permission_binding import claude_session_root_matches
+
+        session = proof.snapshot.session
+        pin = self._connection.execute(
+            "SELECT mode,home_digest FROM claude_permission_session_modes WHERE provider_session_id=?",
+            (session.provider_session_id,),
+        ).fetchone()
+        if (
+            pin is None
+            or tuple(pin) != ("file_tools", proof.home_digest)
+            or not claude_session_root_matches(self._connection, session, proof.root)
+        ):
+            raise self._state_error("Claude session directory or root changed")
+
     def return_local_writer(
         self,
         *,
@@ -299,10 +321,12 @@ class SessionsStateFacade:
         topic_id: int,
         session_id: str,
         observer_agent_id: str,
-        antigravity: WriterTransferSnapshot | None = None,
+        managed: WriterTransferSnapshot | ClaudeReturn | None = None,
     ) -> tuple[SessionRecord, bool]:
         observer = self._bounded(observer_agent_id, name="observer agent id", maximum=64)
-        if chat_id == 0 or message_id <= 0:
+        # Internal menu controls have negative IDs. Only a real message can
+        # establish the input boundary of an adopted Codex conversation.
+        if chat_id == 0 or message_id == 0 or (message_id < 0 and managed is None):
             raise self._state_error("invalid Telegram message identity")
         with self._transaction():
             existing = self._connection.execute(
@@ -311,19 +335,26 @@ class SessionsStateFacade:
             ).fetchone()
             if existing is not None:
                 return self.get_session(session_id), False
-            if antigravity is not None:
-                self._require_writer_transfer_snapshot(antigravity)
+            agent_id = "codex"
+            if managed is not None:
+                if isinstance(managed, ClaudeReturn):
+                    snapshot, agent_id = managed.snapshot, "claude"
+                else:
+                    snapshot, agent_id = managed, "antigravity"
+                self._require_writer_transfer_snapshot(snapshot)
                 if (
-                    antigravity.session.session_id != session_id
-                    or antigravity.session.agent_id != "antigravity"
-                    or not antigravity.session.provider_session_id
+                    snapshot.session.session_id != session_id
+                    or snapshot.session.agent_id != agent_id
+                    or not snapshot.session.provider_session_id
                 ):
-                    raise self._state_error("wrong Antigravity local writer")
+                    raise self._state_error("wrong managed local writer")
+                if isinstance(managed, ClaudeReturn):
+                    self._require_claude_return(managed)
             topic = self._connection.execute(
                 "SELECT chat_id FROM topics WHERE topic_id = ?", (topic_id,)
             ).fetchone()
             if topic is None or int(topic["chat_id"]) != chat_id:
-                raise self._state_error("Codex return does not match topic")
+                raise self._state_error("return does not match topic")
             session = self._connection.execute(
                 """SELECT topic_id, agent_id, status, writer_mode, generation
                    FROM agent_sessions WHERE session_id = ?""",
@@ -332,11 +363,11 @@ class SessionsStateFacade:
             if (
                 session is None
                 or int(session["topic_id"]) != topic_id
-                or str(session["agent_id"]) != ("antigravity" if antigravity else "codex")
+                or str(session["agent_id"]) != agent_id
                 or str(session["status"]) != "active"
                 or str(session["writer_mode"]) != "local"
             ):
-                raise self._state_error("Codex local writer state changed during return")
+                raise self._state_error("local writer state changed during return")
             running_dispatch = self._connection.execute(
                 """SELECT 1 FROM turn_dispatches
                    WHERE topic_id = ? AND status = 'running' LIMIT 1""",
@@ -365,8 +396,20 @@ class SessionsStateFacade:
                 (now, session_id),
             )
             if cursor.rowcount != 1:
-                raise self._state_error("Codex local writer ownership changed during return")
-            if antigravity is None:
+                raise self._state_error("local writer ownership changed during return")
+            if isinstance(managed, ClaudeReturn):
+                # Invalidate only finished measurements. A held job which runs
+                # after return can still supply a fresh observation.
+                self._connection.execute(
+                    """INSERT INTO runtime_checkpoints(checkpoint_key,integer_value,updated_at)
+                       SELECT ?, COALESCE(MAX(topic_sequence),0), ? FROM provider_jobs
+                       WHERE topic_id=? AND session_id=? AND status IN ('completed','result_ready')
+                       ON CONFLICT(checkpoint_key) DO UPDATE SET
+                         integer_value=MAX(integer_value,excluded.integer_value),
+                         updated_at=excluded.updated_at""",
+                    (f"claude-local-through:{session_id}", now, topic_id, session_id),
+                )
+            if managed is None:
                 self._activate_origin(session_id, message_id, topic_id)
             self._notice_released_scope(
                 session_id=session_id, generation=int(session["generation"])

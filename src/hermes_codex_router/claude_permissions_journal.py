@@ -28,7 +28,7 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _session_home_digest(home: Path, profile: str) -> str:
+def session_home_digest(home: Path, profile: str) -> str:
     store = str(home.resolve())
     return _digest(store if profile == "editor" else f"hub.claude.session/{profile}/v1\x00" + store)
 
@@ -102,7 +102,7 @@ class ClaudePermissionJournal:
         profile_tools(profile)
         if mode not in {"text_only", "file_tools"} or mode == "text_only" and profile != "editor":
             raise StateError("unsupported Claude session mode")
-        home_digest = _session_home_digest(home, profile)
+        home_digest = session_home_digest(home, profile)
         with self.state._immediate_transaction():
             self._binding(job_id, token, native, root)
             row = self.connection.execute(
@@ -163,7 +163,7 @@ class ClaudePermissionJournal:
                 if home.is_absolute()
                 else execution_root(int(row["topic_id"])) / home
             )
-            if (row["mode"], row["home_digest"]) != (mode, _session_home_digest(store, profile)):
+            if (row["mode"], row["home_digest"]) != (mode, session_home_digest(store, profile)):
                 incompatible += 1
         return checked, incompatible
 

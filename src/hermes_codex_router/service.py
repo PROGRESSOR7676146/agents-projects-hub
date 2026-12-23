@@ -2934,10 +2934,12 @@ class ProjectHubService:
             if not isinstance(decision, ProductiveRouteDecision):
                 raise ServiceError("unexpected reclassified ingress decision")
             command = decision.parsed_command
+        return_session = None
         if command and command.name in {"local", "return"}:
+            active = self.state.active_session(topic.topic_id)
             refusal = ControllerCommandOrchestrator(
                 self.config, self.state
-            ).native_transfer_refusal(self.state.active_session(topic.topic_id))
+            ).native_transfer_refusal(active)
             if refusal is not None:
                 if not self.state.claim_message(
                     message.chat_id, message.message_id, observer_agent_id=self.agent.agent_id
@@ -2945,29 +2947,25 @@ class ProjectHubService:
                     return False
                 self._send_text(message, refusal.text)
                 return True
-        return_session = (
-            self.state.active_session(topic.topic_id)
-            if command and command.name == "return"
-            else None
-        )
+            if command.name == "return":
+                return_session = active
+                if (
+                    active
+                    and active.writer_mode == "local"
+                    and (
+                        active.agent_id in {"codex", "antigravity"}
+                        or self.config.require_agent(active.agent_id).runtime == "claude"
+                    )
+                ):
+                    from .controller_local_return import return_to_telegram
+
+                    return return_to_telegram(self, message, topic, active)
         queued_summary_return = bool(
             return_session is not None
-            and return_session.agent_id not in {"codex", "antigravity"}
+            and return_session.writer_mode == "local"
             and self._queue_enabled(return_session.agent_id)
         )
-        atomic_local_return = bool(
-            return_session is not None
-            and return_session.agent_id in {"codex", "antigravity"}
-            and return_session.writer_mode == "local"
-            and not self.state.topic_has_running_dispatch(topic.topic_id)
-            and not self.state.topic_has_pending_provider_job(topic.topic_id)
-        )
-        if (
-            command
-            and command.name in CONTROL_COMMANDS
-            and not queued_summary_return
-            and not atomic_local_return
-        ):
+        if command and command.name in CONTROL_COMMANDS and not queued_summary_return:
             if not self.state.claim_message(
                 message.chat_id,
                 message.message_id,
@@ -3125,6 +3123,11 @@ class ProjectHubService:
             session = self.state.active_session(topic.topic_id)
             if session is None or session.agent_id != self.agent.agent_id:
                 return False
+            if session.writer_mode != "terminal":
+                self._send_text(
+                    message, "No managed terminal owns this session. For a local CLI use /return."
+                )
+                return True
             if session.terminal_name:
                 self.terminal.release(session.terminal_name)
             self.state.set_writer_mode(session.session_id, "telegram")
@@ -3208,7 +3211,7 @@ class ProjectHubService:
             )
             return True
         if command and command.name == "return":
-            session = self.state.active_session(topic.topic_id)
+            session = return_session
             if session is None:
                 self._send_text(message, "No active provider session exists yet.")
                 return True
@@ -3224,78 +3227,6 @@ class ProjectHubService:
                 self._send_text(
                     message,
                     "Provider work or retained result delivery blocks /return; inspect /status.",
-                )
-                return True
-            if session.agent_id in {"codex", "antigravity"}:
-                from contextlib import nullcontext
-
-                from .antigravity_local import local_lock
-
-                try:
-                    snapshot = None
-                    if session.agent_id == "antigravity":
-                        snapshot = self.state.writer_transfer_snapshot(topic, session)
-                        resolve_topic_execution_root(self.state, self.registry, topic)
-                    with (
-                        local_lock(self.config.state_path, session.session_id)
-                        if snapshot
-                        else nullcontext()
-                    ):
-                        _, created = self.state.return_local_writer(
-                            chat_id=message.chat_id,
-                            message_id=message.message_id,
-                            topic_id=topic.topic_id,
-                            session_id=session.session_id,
-                            observer_agent_id=self.agent.agent_id,
-                            antigravity=snapshot,
-                        )
-                except (StateError, OSError, ExecutionRootError):
-                    self._send_text(
-                        message,
-                        "Ownership was not returned: session or provider activity changed. Retry /return after the CLI is closed.",
-                    )
-                    return True
-                if not created:
-                    return False
-                if snapshot:
-                    self._send_text(
-                        message,
-                        "Ownership returned to Telegram. The next turn continues the same Antigravity session.",
-                    )
-                    return True
-                from .session_adoption_state import CodexSessionOrigins
-                from .turn_continuation_state import TurnContinuationState
-
-                origin = CodexSessionOrigins(self.state).get(session.session_id)
-                interrupted, held = TurnContinuationState(self.state).session_status(
-                    session.session_id
-                )
-                self._send_text(
-                    message,
-                    "Ownership returned to Telegram. "
-                    + (
-                        "The configured permissions changed; use /new before sending a task."
-                        if session.codex_permission_profile != self.config.codex_permission_profile
-                        else "The next Telegram turn will continue the same provider session."
-                    )
-                    + (
-                        " An earlier Codex turn stopped with an error and remains in history. "
-                        "Reply exactly retry to its failure notice for a new inspection-first "
-                        "turn; the old task will not be replayed."
-                        if interrupted
-                        and session.codex_permission_profile == self.config.codex_permission_profile
-                        else ""
-                    )
-                    + (
-                        f" {held} earlier queued request(s) remain paused for review."
-                        if held
-                        else ""
-                    )
-                    + (
-                        " The previous Hub session is archived; its history was not merged into the connected CLI session."
-                        if origin is not None and origin.replaces_session_id is not None
-                        else ""
-                    ),
                 )
                 return True
             summary_prompt = (

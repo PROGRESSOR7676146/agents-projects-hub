@@ -122,22 +122,9 @@ class ExecutionJournal:
             is_new = current is None
             if current is not None:
                 self._claude_uuid(current)
-                roots = self.connection.execute(
-                    "SELECT checkpoint.project_root FROM provider_execution_checkpoints checkpoint "
-                    "JOIN provider_jobs prior ON prior.job_id=checkpoint.job_id "
-                    "WHERE prior.session_id=? AND prior.session_generation=? "
-                    "AND prior.topic_id=? AND prior.agent_id=? "
-                    "AND checkpoint.provider_thread_id=? AND prior.job_id != ?",
-                    (
-                        session.session_id,
-                        session.generation,
-                        session.topic_id,
-                        session.agent_id,
-                        current,
-                        job_id,
-                    ),
-                ).fetchall()
-                if not roots or any(row[0] != root for row in roots):
+                from .claude_permission_binding import claude_session_root_matches
+
+                if not claude_session_root_matches(self.connection, session, root):
                     raise StateError("Claude session root provenance is missing or conflicting")
                 prior = self.connection.execute(
                     "SELECT prior.status,prior.error_class,prior.error_code,checkpoint.job_id,"

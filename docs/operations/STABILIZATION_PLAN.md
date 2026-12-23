@@ -326,6 +326,11 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   after installation, Claude's first interim message arrives in the topic within
   a minute or two and states its understanding; later progress arrives during the
   turn and the final answer is not duplicated. Checked from saved evidence.
+- Claude host return ([ADR 0101](../decisions/0101-claude-local-cli-handoff.md)),
+  pending installed acceptance. In a project topic and an enabled personal chat,
+  check that the managed CLI blocks return, a fresh return after exit creates no
+  job, stale context stays hidden and the next task resumes the same native
+  conversation with fresh usage. Check both the menu and the command.
 - Claude context cost visibility (ADR 0098): on a genuine owner turn after
   installation, the transcript shows one-hour cache writes, the reply footer
   shows the last request context, and `/status` shows the same value. Checked

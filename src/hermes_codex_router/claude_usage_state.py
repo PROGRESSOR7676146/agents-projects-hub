@@ -32,12 +32,16 @@ class ClaudeUsageStatus:
                  AND turn.agent_id = jobs.agent_id AND turn.status IN ('result_ready','completed')
                 LEFT JOIN provider_job_results results ON results.job_id = turn.job_id
                 WHERE jobs.topic_id = (
-                        SELECT topic_id FROM agent_sessions WHERE session_id = ?
+                        SELECT topic_id FROM agent_sessions WHERE session_id = ? AND writer_mode='telegram'
                       )
                   AND jobs.session_id = ?
+                  AND jobs.topic_sequence > COALESCE((
+                        SELECT integer_value FROM runtime_checkpoints
+                        WHERE checkpoint_key = 'claude-local-through:' || ?
+                      ), 0)
                   AND jobs.status NOT IN ({",".join("?" for _ in _IN_FLIGHT)})
                 ORDER BY jobs.topic_sequence DESC LIMIT 1""",
-            (session_id, session_id, *_IN_FLIGHT),
+            (session_id, session_id, session_id, *_IN_FLIGHT),
         ).fetchone()
         if row is None or row["status"] not in {"result_ready", "completed"}:
             return None

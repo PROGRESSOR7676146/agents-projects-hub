@@ -336,6 +336,54 @@ class PersonalChatTests(unittest.TestCase):
         self.assertEqual(service.state.get_session(session.session_id).writer_mode, "telegram")
         self.assertEqual(service.state.provider_jobs_for_topic(topic.topic_id), ())
 
+    def test_claude_return_button_respects_the_cli_and_private_workspace(self) -> None:
+        from hermes_codex_router.claude_local import session_writer_lock
+        from tests.claude_local_fixture import finish_host_turn
+
+        store = self.base / "sessions"
+        self.doc["claude_file_permissions"] = dict(
+            profile="host",
+            provider_home=str(store),
+            route_environment=str(self.base / "route.environment"),
+        )
+        self.save()
+        service = self.open_bot("claude")
+        self.assertTrue(service.handle_update(self.message(10, "Example")))
+        assert service.personal
+        topic = service.state.find_topic(service.personal.chat_id, 1)
+        assert topic
+        root = self.base / "claude"
+        home = finish_host_turn(service.state, topic, root, store)
+        saved = service.state.active_session(topic.topic_id)
+        assert saved
+        self.assertTrue(service.handle_update(self.message(11, "/local")))
+        local = service.state.get_session(saved.session_id)
+        self.assertEqual(local.writer_mode, "local")
+        self.assertTrue(service.handle_update(self.message(12, "/menu")))
+        keyboard = cast(Any, service.telegram).sent[-1][3]["inline_keyboard"]
+        data = next(
+            b["callback_data"]
+            for row in keyboard
+            for b in row
+            if b["callback_data"].startswith("menu:return~")
+        )
+        with session_writer_lock(home):
+            self.assertTrue(service.handle_update(self.press(data)))
+            self.assertEqual(service.state.get_session(saved.session_id), local)
+        self.assertFalse(service.handle_update(self.press(data)))
+        self.assertFalse(service.handle_update(self.press(data, bot=123456, query="foreign")))
+        moved = root.with_name("moved")
+        root.rename(moved)
+        init_git_root(root)
+        root.chmod(0o700)
+        service.handle_update(self.message(13, "/return"))
+        self.assertEqual(service.state.get_session(saved.session_id), local)
+        root.rename(root.with_name("replacement"))
+        moved.rename(root)
+        self.assertTrue(service.handle_update(self.press(data, query="fresh")))
+        self.assertEqual(service.state.get_session(saved.session_id), saved)
+        self.assertEqual(len(service.state.provider_jobs_for_topic(topic.topic_id)), 1)
+
     def test_claude_local_refuses_changed_or_foreign_personal_bindings(self) -> None:
         from dataclasses import replace
 
