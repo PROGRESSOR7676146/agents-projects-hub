@@ -6,6 +6,7 @@ processes. Only the forward service calls execute. A restart always calls watch.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sqlite3
@@ -150,31 +151,77 @@ def fresh_poll(db, pid, sha, since):
         )
 
 
-def _pollers(plan, runner, databases):
-    """Pin every loaded controller/serve process, including two users of the shared DB."""
+def _poller_paths(plan, databases):
+    """The archive retains old cursors even after serve switches to the shared queue."""
     inst = plan["installation"]
-    result = {}
+    hub = deploy._hub_entry(plan)
+    raw = deploy._file_bytes(Path(inst["hub_config"]))
+    need(
+        raw is not None
+        and hashlib.sha256(raw).hexdigest() == hub["before"]["sha256"] == hub["after"]["sha256"],
+        "polling configuration changed",
+    )
+    config = deploy._config_object(raw)
+    chats = config.get("personal_chats", [])
+    need(isinstance(chats, list), "invalid personal registrations")
+    # The ticket already validated the config. Use those same pinned bytes even
+    # during interrupted recovery, when the loaded ExecStart may still be mixed.
+    registered = {
+        chat["agent_id"]
+        for chat in chats
+        if isinstance(chat, dict) and isinstance(chat.get("agent_id"), str)
+    }
+    legacy = {
+        agent["agent_id"]
+        for agent in config["agents"]
+        if agent["runtime"] in {"opencode", "antigravity", "gemini"}
+        and not agent.get("managed_externally", False)
+    }
+    need(len(registered) == len(chats), "duplicate personal registration")
+    shared = Path(inst["state_db"])
+    expected = {"shared": str(shared)}
+    readers = {inst["controller_unit"]: str(shared)}
+    direct = set()
+    for unit in plan["restart_order"]:
+        if not unit.startswith(POLLERS):
+            continue
+        agent = unit.removeprefix(POLLERS).removesuffix(".service")
+        need(agent not in direct and unit.endswith(".service"), "duplicate or invalid poller")
+        direct.add(agent)
+        path = shared.with_name(f"{shared.stem}-{agent}-dm{shared.suffix}")
+        personal = agent in registered
+        separate = agent != "codex" and not personal
+        need(not separate or agent in legacy, "unsupported direct poller")
+        if separate or (personal and agent in legacy and os.path.lexists(path)):
+            expected[agent + "-dm"] = str(path)
+        readers[unit] = str(path if separate else shared)
+    need(
+        registered <= direct and {key: db["path"] for key, db in databases.items()} == expected,
+        "incomplete polling inventory",
+    )
+    return readers
+
+
+def _pollers(plan, runner, databases):
+    """Check the effective service commands separately from the pinned database assignments."""
+    inst = plan["installation"]
+    readers = _poller_paths(plan, databases)
+    loaded = set()
     for unit in plan["restart_order"]:
         if plan["unit_runtime_modes"][unit] != "process":
             continue
         argv = ticket.effective_argv(unit, runner)
         if unit == inst["controller_unit"]:
             need(argv[1:] == ["controller", inst["hub_config"]], "unexpected controller")
-            key = "shared"
         elif unit.startswith(POLLERS):
             agent = unit.removeprefix(POLLERS).removesuffix(".service")
             need(argv[1:] == ["serve", inst["hub_config"], "--agent", agent], "unexpected poller")
-            key = "shared" if agent == "codex" else agent + "-dm"
         else:
             need(argv[1] not in ("controller", "serve"), "unaccounted polling service")
             continue
-        result[unit] = databases[key]["path"]
-    need(
-        inst["controller_unit"] in result
-        and set(result.values()) == {db["path"] for db in databases.values()},
-        "incomplete polling inventory",
-    )
-    return result
+        loaded.add(unit)
+    need(loaded == set(readers), "incomplete polling inventory")
+    return readers
 
 
 class SupervisedMaintenance(NightlyMaintenance):
@@ -368,13 +415,7 @@ def _bound(inst, request, consumer, maintenance):
     maintenance._inventory(plan)
     maintenance.pollers = profile["pollers"]
     need(
-        set(maintenance.pollers.values())
-        == {db["path"] for db in body["before"]["databases"].values()}
-        and maintenance.pollers[inst["controller_unit"]] == inst["state_db"]
-        and set(maintenance.pollers)
-        == {
-            u for u in maintenance.services if u == inst["controller_unit"] or u.startswith(POLLERS)
-        },
+        maintenance.pollers == _poller_paths(plan, body["before"]["databases"]),
         "poller inventory changed",
     )
     maintenance._require_isolation()
