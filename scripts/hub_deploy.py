@@ -1685,8 +1685,17 @@ def create_plan(
         # directory, timestamp or a second preparation cannot rotate a fence.
         for previous in refused_plans:
             need(
-                not nightly and "rollback" not in new and previous == bind_plan(plan)["sha256"],
-                "refused plan does not match this attended same-schema release",
+                not nightly
+                and not _rollback
+                and (
+                    plan["state_schema_before"] == plan["state_schema"]
+                    or (
+                        plan["state_schema_before"] < plan["state_schema"]
+                        and "rollback_runtime" in plan
+                    )
+                )
+                and previous == bind_plan(plan)["sha256"],
+                "refused plan does not match this attended release",
             )
             plan["after_refusal"] = previous
         _write_private(plan_dir / "plan.json", canonical_document(bind_plan(plan)) + b"\n")
