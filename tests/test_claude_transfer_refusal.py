@@ -226,6 +226,76 @@ class ClaudeHostLocalTransferTests(unittest.TestCase):
         self.assertTrue(hub.send("/status"))
         self.assertIn("80.0%", hub.last_reply)
 
+    def test_local_refuses_missing_directory_before_handing_over(self) -> None:
+        self.home.rmdir()
+        self.assertTrue(self.hub.send("/local"))
+        self.assertEqual(self.hub.session(), self.saved)
+        self.assertFalse(self.home.exists())
+        self.assertNotIn("claude_local", self.hub.last_reply)
+
+    def test_local_rechecks_profile_pin_inside_the_writer_transaction(self) -> None:
+        from hermes_codex_router.claude_permissions_journal import session_home_digest
+
+        peer = HubState.open(self.hub.config.state_path, codex_permission_profile=None)
+        self.addCleanup(peer.close)
+        commit = self.state.set_writer_mode
+
+        def interleave(*args, **kwargs):
+            with peer._connection as db:
+                db.execute(
+                    "UPDATE claude_permission_session_modes SET home_digest=?",
+                    (session_home_digest(self.home, "editor"),),
+                )
+            return commit(*args, **kwargs)
+
+        with patch.object(self.state, "set_writer_mode", side_effect=interleave) as transfer:
+            self.assertTrue(self.hub.send("/local"))
+            transfer.assert_called_once()
+        self.assertEqual(self.hub.session(), self.saved)
+        self.assertNotIn("claude_local", self.hub.last_reply)
+        self.assertTrue(self.hub.send("/local"))
+        self.assertEqual(self.hub.session(), self.saved)
+
+    def test_launcher_rechecks_host_pin_if_configuration_changed_since_local(self) -> None:
+        from hermes_codex_router import claude_local
+
+        self.assertTrue(self.hub.send("/local"))
+        config = self.hub.service.config
+        base = self.store.parent
+        route = base / "route.environment"
+        route.write_text("ANTHROPIC_BASE_URL=http://127.0.0.1:8317\nANTHROPIC_AUTH_TOKEN=example\n")
+        route.chmod(0o600)
+        cli = base / "release" / "bin" / "claude"
+        cli.parent.mkdir(parents=True)
+        cli.touch(mode=0o700)
+        with self.state._connection as db:
+            db.execute("DELETE FROM claude_permission_session_modes")
+        with (
+            patch("hermes_codex_router.hub_config.load_hub_config", return_value=config),
+            patch.object(claude_local.sys, "prefix", str(base / "release" / "venv")),
+            patch.object(claude_local.os, "chdir"),
+            patch.object(claude_local.os, "execve") as execute,
+            patch.object(claude_local, "prepare_interactive_session") as prepare,
+            patch.object(claude_local, "_fail", return_value=1) as refused,
+        ):
+            self.assertEqual(
+                claude_local.main(["--config", str(config.source_path), self.saved.session_id]), 1
+            )
+            execute.assert_not_called()
+            prepare.assert_not_called()
+            self.assertIn("ClaudeTransferMismatch", refused.call_args.args[0])
+        with session_writer_lock(self.home):
+            pass
+
+    def test_local_refuses_missing_provenance_or_busy_directory(self) -> None:
+        with session_writer_lock(self.home):
+            self.assertTrue(self.hub.send("/local"))
+            self.assertEqual(self.hub.session(), self.saved)
+        with self.state._connection as db:
+            db.execute("DELETE FROM provider_execution_checkpoints")
+        self.assertTrue(self.hub.send("/local"))
+        self.assertEqual(self.hub.session(), self.saved)
+
     def test_reopen_keeps_receipt_and_context_boundary(self) -> None:
         hub = self.hub
         self.assertTrue(hub.send("/local"))
@@ -287,6 +357,7 @@ class ClaudeHostLocalTransferTests(unittest.TestCase):
         self.home.rename(self.home.with_name("moved"))
         self.assertTrue(hub.send("/return"))
         self.assertFalse(self.home.exists())
+        self.assertIn("каталог", hub.last_reply)
         self.assertEqual(hub.session(), local)
         other = self.store.with_name("other")
         other.mkdir(mode=0o700)

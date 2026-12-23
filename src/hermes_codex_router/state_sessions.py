@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Callable, Mapping, TypedDict
 
+from .claude_permission_binding import require_claude_host_binding
 from .codex_control_predicates import control_owner_for_topic
 from .delivery_control_predicates import result_ready_control_reconciled
 from .state_errors import CodexPermissionSelectionChanged
@@ -45,7 +46,7 @@ class WriterTransferSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
-class ClaudeReturn:
+class ClaudeWriterTransfer:
     snapshot: WriterTransferSnapshot
     root: str
     home_digest: str
@@ -211,11 +212,14 @@ class SessionsStateFacade:
         session_id: str,
         writer_mode: str,
         *,
-        expected_transfer: WriterTransferSnapshot | None = None,
+        expected_transfer: WriterTransferSnapshot | ClaudeWriterTransfer | None = None,
     ) -> SessionRecord:
         if writer_mode not in {"telegram", "local", "terminal"}:
             raise self._state_error("invalid writer mode")
         with self._transaction():
+            if isinstance(expected_transfer, ClaudeWriterTransfer):
+                self._require_claude_transfer(expected_transfer)
+                expected_transfer = expected_transfer.snapshot
             if expected_transfer is not None:
                 if expected_transfer.session.session_id != session_id:
                     raise self._state_error("writer transfer session mismatch")
@@ -298,20 +302,10 @@ class SessionsStateFacade:
             raise self._state_error(f"unknown session_id: {session_id}")
         return self.get_session(session_id)
 
-    def _require_claude_return(self, proof: ClaudeReturn) -> None:
-        from .claude_permission_binding import claude_session_root_matches
-
-        session = proof.snapshot.session
-        pin = self._connection.execute(
-            "SELECT mode,home_digest FROM claude_permission_session_modes WHERE provider_session_id=?",
-            (session.provider_session_id,),
-        ).fetchone()
-        if (
-            pin is None
-            or tuple(pin) != ("file_tools", proof.home_digest)
-            or not claude_session_root_matches(self._connection, session, proof.root)
-        ):
-            raise self._state_error("Claude session directory or root changed")
+    def _require_claude_transfer(self, proof: ClaudeWriterTransfer) -> None:
+        require_claude_host_binding(
+            self._connection, proof.snapshot.session, proof.root, proof.home_digest
+        )
 
     def return_local_writer(
         self,
@@ -321,7 +315,7 @@ class SessionsStateFacade:
         topic_id: int,
         session_id: str,
         observer_agent_id: str,
-        managed: WriterTransferSnapshot | ClaudeReturn | None = None,
+        managed: WriterTransferSnapshot | ClaudeWriterTransfer | None = None,
     ) -> tuple[SessionRecord, bool]:
         observer = self._bounded(observer_agent_id, name="observer agent id", maximum=64)
         # Internal menu controls have negative IDs. Only a real message can
@@ -337,7 +331,7 @@ class SessionsStateFacade:
                 return self.get_session(session_id), False
             agent_id = "codex"
             if managed is not None:
-                if isinstance(managed, ClaudeReturn):
+                if isinstance(managed, ClaudeWriterTransfer):
                     snapshot, agent_id = managed.snapshot, "claude"
                 else:
                     snapshot, agent_id = managed, "antigravity"
@@ -348,8 +342,8 @@ class SessionsStateFacade:
                     or not snapshot.session.provider_session_id
                 ):
                     raise self._state_error("wrong managed local writer")
-                if isinstance(managed, ClaudeReturn):
-                    self._require_claude_return(managed)
+                if isinstance(managed, ClaudeWriterTransfer):
+                    self._require_claude_transfer(managed)
             topic = self._connection.execute(
                 "SELECT chat_id FROM topics WHERE topic_id = ?", (topic_id,)
             ).fetchone()
@@ -397,7 +391,7 @@ class SessionsStateFacade:
             )
             if cursor.rowcount != 1:
                 raise self._state_error("local writer ownership changed during return")
-            if isinstance(managed, ClaudeReturn):
+            if isinstance(managed, ClaudeWriterTransfer):
                 # Invalidate only finished measurements. A held job which runs
                 # after return can still supply a fresh observation.
                 self._connection.execute(

@@ -37,7 +37,10 @@ shell would neither find the session nor use the route.
    revalidates the registered workspace, including a personal folder or topic
    worktree. The existing writer transaction checks the original session,
    generation, settings, lane, native root checkpoints and host directory pin.
-   It commits the command receipt and return together, preserving queue holds.
+   Both directions check the same evidence under the lock. This prevents a
+   hand-off to a missing directory or a different profile that could strand
+   ownership in the terminal. The launcher also checks the pin before use.
+   Return commits the command receipt and ownership together, preserving queue holds.
    An unsuccessful command is consumed once. A fresh command can try again.
    No summary, transcript import or provider invocation is needed.
 5. Local turns can change context outside the Hub usage journal. While local,

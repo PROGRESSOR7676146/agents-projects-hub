@@ -264,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     from .claude_host_profile import validate_host_route_settings
+    from .claude_permissions_journal import verify_local_host_binding
     from .hub_config import HubConfigError, load_hub_config
     from .project_resolution import ProjectResolutionError
     from .registry import ExecutionRootError
@@ -282,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
     ):
         return _fail("local hand-off needs the Claude host profile with a route environment")
 
-    def verified_binding() -> tuple[str, Path, list[str]]:
+    def verified_binding(locked_home: Path | None = None) -> tuple[str, Path, list[str]]:
         """Read local ownership, root and model/effort from the current Hub state."""
         state = HubState.open_existing(
             config.state_path, codex_permission_profile=config.codex_permission_profile
@@ -298,6 +299,8 @@ def main(argv: list[str] | None = None) -> int:
             if not session.provider_session_id:
                 raise ValueError("this Hub session has no Claude conversation yet")
             root = resolve_local_execution_root(config, state, session)
+            if locked_home is not None:
+                verify_local_host_binding(state, session, root, locked_home)
             arguments = model_effort_arguments(session.model, session.effort)
             return session.provider_session_id, root, arguments
         finally:
@@ -314,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
         route = read_route_environment(permissions.route_environment)
         lock = acquire_writer_lock(home)
         # Recheck under the lock: a /return may have completed meanwhile.
-        if verified_binding() != (native, root, arguments):
+        if verified_binding(home) != (native, root, arguments):
             raise ValueError("the Hub session changed; send /local again")
     except ClaudeSessionBusy:
         return _fail("the session is busy: a Hub turn or another local CLI is running")

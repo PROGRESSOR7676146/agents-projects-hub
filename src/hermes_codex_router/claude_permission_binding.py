@@ -7,8 +7,30 @@ import json
 import sqlite3
 from typing import TYPE_CHECKING
 
+from .state_errors import StateError
+
 if TYPE_CHECKING:
     from .state_sessions import SessionRecord
+
+
+class ClaudeTransferMismatch(StateError):
+    """The configured host store or root is not the one used by this conversation."""
+
+
+def require_claude_host_binding(
+    connection: sqlite3.Connection, session: SessionRecord, root: str, home_digest: str
+) -> None:
+    pin = connection.execute(
+        "SELECT mode,home_digest FROM claude_permission_session_modes WHERE provider_session_id=?",
+        (session.provider_session_id,),
+    ).fetchone()
+    if (
+        session.agent_id != "claude"
+        or pin is None
+        or tuple(pin) != ("file_tools", home_digest)
+        or not claude_session_root_matches(connection, session, root)
+    ):
+        raise ClaudeTransferMismatch("Claude session directory or root changed")
 
 
 def claude_session_root_matches(

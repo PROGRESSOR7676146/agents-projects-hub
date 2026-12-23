@@ -2957,7 +2957,7 @@ class ProjectHubService:
                         or self.config.require_agent(active.agent_id).runtime == "claude"
                     )
                 ):
-                    from .controller_local_return import return_to_telegram
+                    from .controller_local_transfer import return_to_telegram
 
                     return return_to_telegram(self, message, topic, active)
         queued_summary_return = bool(
@@ -3192,9 +3192,9 @@ class ProjectHubService:
                 )
                 execution_root = resolve_topic_execution_root(self.state, self.registry, topic)
                 resume = session_resume_command(self.config, agent, session, execution_root)
-                self.state.set_writer_mode(
-                    session.session_id, "local", expected_transfer=expected_transfer
-                )
+                from .controller_local_transfer import hand_to_local
+
+                hand_to_local(self, expected_transfer)
             except (LocalTransferError, ExecutionRootError, StateError) as exc:
                 self._send_text(
                     message,
