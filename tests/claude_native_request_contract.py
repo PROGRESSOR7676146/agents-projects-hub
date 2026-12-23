@@ -98,6 +98,8 @@ class ExpectedNativeRequest:
     version: str
     environment: str = field(repr=False)
     prompt: str = field(default=PROMPT, repr=False)
+    system_prompt: str = field(default=SYSTEM_PROMPT, repr=False)
+    vendor_system: str = field(default=VENDOR_SYSTEM, repr=False)
 
 
 def _invalid() -> NoReturn:
@@ -289,8 +291,8 @@ def validate_request_body(raw: bytes, expected: ExpectedNativeRequest) -> None:
         )
         or system[1:]
         != [
-            {"type": "text", "text": VENDOR_SYSTEM, "cache_control": cached},
-            {"type": "text", "text": SYSTEM_PROMPT, "cache_control": cached},
+            {"type": "text", "text": expected.vendor_system, "cache_control": cached},
+            {"type": "text", "text": expected.system_prompt, "cache_control": cached},
         ]
     ):
         _invalid()

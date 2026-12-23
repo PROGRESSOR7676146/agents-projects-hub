@@ -192,6 +192,7 @@ class WorkerExecutionPhaseTests(unittest.TestCase):
             job_id="fictional-job",
             runtime="codex",
             claude_image_input=False,
+            check_image_stop=None,
         )
 
     def test_staging_and_contract_decision_are_bounded_pre_invocation_inputs(self) -> None:

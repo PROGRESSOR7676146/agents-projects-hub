@@ -28,6 +28,7 @@ from tests.claude_native_request_contract import (
     DUMMY,
     MODEL,
     NATIVE_SESSION_ID,
+    SYSTEM_PROMPT,
     ExpectedNativeRequest,
     NativeRequestContractError,
     environment_text,
@@ -183,6 +184,22 @@ def image_endpoint(host_port: int, phase: int) -> Iterator[ImageServer]:
         stage = previous_stage
 
 
+def expected_image_request() -> ExpectedNativeRequest:
+    from hermes_codex_router.telegram_interaction import claude_system_prompt
+
+    return ExpectedNativeRequest(
+        "2.1.285",
+        environment_text(
+            "Linux " + os.uname().release, datetime.now(timezone.utc).date().isoformat()
+        ),
+        vendor_system=(
+            "You are Claude Code, Anthropic's official CLI for Claude, "
+            "running within the Claude Agent SDK."
+        ),
+        system_prompt=SYSTEM_PROMPT + "\n\n" + claude_system_prompt(),
+    )
+
+
 def main() -> None:
     from hermes_codex_router.claude_stream import ClaudeStreamReader, parse_claude_stream
 
@@ -228,12 +245,7 @@ def main() -> None:
     )
     if code != 0 or version.strip() != b"2.1.285 (Claude Code)":
         raise NativeCaptureError("native_fixture_version_invalid")
-    expected = ExpectedNativeRequest(
-        "2.1.285",
-        environment_text(
-            "Linux " + os.uname().release, datetime.now(timezone.utc).date().isoformat()
-        ),
-    )
+    expected = expected_image_request()
     completed = []
     endpoints = []
     for phase in (0, 1):

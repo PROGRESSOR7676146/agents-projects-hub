@@ -143,6 +143,10 @@ old database is not a runtime rollback procedure.
 
 ## Implemented
 
+- [Large Claude images](../decisions/0144-claude-image-copies.md) have offline
+  coverage for copy selection, verified originals, native receipt checks and
+  saved notices. Installed Telegram acceptance remains open.
+
 Passive recovery diagnostics now compare the running Hermes Hub-plugin import
 source with the exact clean Hub release and live database schema. A mismatch
 is optional-channel degradation in doctor, but blocks deployment acceptance.

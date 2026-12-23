@@ -7,12 +7,11 @@ import shutil
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Protocol, Sequence
+from typing import Callable, Protocol, Sequence
 
 from . import antigravity_materials as agy
+from .claude_image_copies import ClaudeImageCopyError, fit_image, image_budgets
 from .claude_image_input import (
-    MAX_CLAUDE_IMAGE_AGGREGATE_BYTES,
-    MAX_CLAUDE_IMAGE_BYTES,
     MAX_CLAUDE_IMAGES,
     VerifiedClaudeImage,
     image_signature_matches,
@@ -144,12 +143,19 @@ class PreparedIncomingMaterials:
     materialized_directory: Path | None
     raw_paths: tuple[Path, ...]
     claude_images: tuple[VerifiedClaudeImage, ...] = ()
+    compressed_positions: tuple[int, ...] = ()
 
     @property
     def visible_notice(self) -> str:
-        if not self.notices:
-            return ""
-        return "\n\n⚠️ Incoming material unavailable: " + "; ".join(self.notices)
+        notice = ""
+        if self.notices:
+            notice = "\n\n⚠️ Incoming material unavailable: " + "; ".join(self.notices)
+        if self.compressed_positions:
+            positions = ", ".join(map(str, self.compressed_positions))
+            notice += (
+                f"\n\nДля Claude сжаты изображения № {positions}. Мелкие детали могли потеряться."
+            )
+        return notice
 
 
 def incoming_storage_root(state_path: Path) -> Path:
@@ -498,19 +504,31 @@ def _verified_raw_path(record: IncomingMaterialRecord, state_path: Path) -> Path
     return path
 
 
+def _claude_image_plan(records: Sequence[IncomingMaterialRecord]) -> dict[int, int | str]:
+    """Only eligible material positions share the native image budget."""
+    sizes: dict[int, int] = {}
+    plan: dict[int, int | str] = {}
+    for position, record in enumerate(records, 1):
+        if record.status != "stored" or record.content_kind != "image":
+            continue
+        if record.mime_type not in ("image/png", "image/jpeg"):
+            plan[position] = "Claude byte input supports PNG and JPEG only"
+        elif type(record.byte_size) is not int or record.byte_size < 0:
+            raise IncomingMaterialError("stored incoming image size is invalid")
+        elif position > MAX_CLAUDE_IMAGES:
+            plan[position] = "Claude byte input exceeds 10 material parts"
+        elif record.byte_size > MAX_INCOMING_FILE_BYTES:
+            plan[position] = "image exceeds the 20 MiB download limit"
+        else:
+            sizes[position] = record.byte_size
+    plan.update(image_budgets(sizes))
+    return plan
+
+
 def _claude_image_snapshot(
-    record: IncomingMaterialRecord, *, state_path: Path, position: int, aggregate: int
-) -> VerifiedClaudeImage | str:
-    if record.mime_type not in {"image/png", "image/jpeg"}:
-        return "Claude byte input supports PNG and JPEG only"
-    if type(record.byte_size) is not int or record.byte_size < 0:
-        raise IncomingMaterialError("stored incoming image size is invalid")
-    if position > MAX_CLAUDE_IMAGES:
-        return "Claude byte input exceeds 10 material parts"
-    if record.byte_size > MAX_CLAUDE_IMAGE_BYTES:
-        return "image exceeds the 2 MiB Claude input limit"
-    if aggregate + record.byte_size > MAX_CLAUDE_IMAGE_AGGREGATE_BYTES:
-        return "images exceed the 4 MiB aggregate Claude input limit"
+    record: IncomingMaterialRecord, *, state_path: Path, position: int
+) -> VerifiedClaudeImage:
+    assert record.mime_type is not None and record.byte_size is not None
     if record.storage_path is None or record.sha256 is None:
         raise IncomingMaterialError("stored incoming image metadata is incomplete")
     try:
@@ -519,7 +537,7 @@ def _claude_image_snapshot(
             Path(record.storage_path),
             expected_size=record.byte_size,
             expected_sha256=record.sha256,
-            max_bytes=MAX_CLAUDE_IMAGE_BYTES,
+            max_bytes=MAX_INCOMING_FILE_BYTES,
         )
     except IncomingSnapshotError:
         raise IncomingMaterialError("stored incoming image snapshot changed") from None
@@ -549,6 +567,7 @@ def prepare_incoming_materials(
     job_id: str,
     runtime: str,
     claude_image_input: bool = False,
+    check_image_stop: Callable[[], None] | None = None,
 ) -> PreparedIncomingMaterials:
     if type(claude_image_input) is not bool or claude_image_input and runtime != "claude":
         raise IncomingMaterialError("Claude image input selection is invalid")
@@ -585,7 +604,8 @@ def prepare_incoming_materials(
     notices: list[str] = []
     raw_paths: list[Path] = []
     claude_images: list[VerifiedClaudeImage] = []
-    claude_image_bytes = 0
+    compressed: list[int] = []
+    plan = _claude_image_plan(records) if claude_image_input else {}
     inline_characters = 0
     for position, record in enumerate(records, start=1):
         if record.status == "unavailable":
@@ -596,23 +616,32 @@ def prepare_incoming_materials(
         if record.status != "stored":
             continue
         if record.content_kind == "image" and claude_image_input:
-            snapshot = _claude_image_snapshot(
-                record, state_path=state_path, position=position, aggregate=claude_image_bytes
-            )
-            if isinstance(snapshot, str):
-                notices.append(f"{record.display_name}: {snapshot}")
-                blocks.append(
-                    f"MATERIAL {position} UNAVAILABLE ({record.display_name}): {snapshot}"
-                )
-            else:
-                _materialize_image_snapshot(materialized, snapshot)
-                claude_images.append(snapshot)
-                claude_image_bytes += len(snapshot.data)
+            budget = plan[position]
+            if isinstance(budget, int):
+                snapshot = _claude_image_snapshot(record, state_path=state_path, position=position)
                 assert record.storage_path is not None
                 raw_paths.append(Path(record.storage_path))
-                blocks.append(
-                    f"MATERIAL {position} IMAGE ({record.display_name}): supplied as verified PNG/JPEG input bytes"
-                )
+                if check_image_stop is not None:
+                    check_image_stop()
+                try:
+                    supplied = fit_image(snapshot, budget)
+                except ClaudeImageCopyError as error:
+                    reason = f"{error} (Claude limits: 2 MiB each, 4 MiB total)"
+                else:
+                    _materialize_image_snapshot(materialized, snapshot)
+                    claude_images.append(supplied)
+                    detail = "verified PNG/JPEG input bytes"
+                    if supplied is not snapshot:
+                        compressed.append(position)
+                        detail = "a compressed copy of the verified image. Fine detail may be lost"
+                    blocks.append(
+                        f"MATERIAL {position} IMAGE ({record.display_name}): supplied as {detail}"
+                    )
+                    continue
+            else:
+                reason = budget
+            notices.append(f"{record.display_name}: {reason}")
+            blocks.append(f"MATERIAL {position} UNAVAILABLE ({record.display_name}): {reason}")
             continue
         if record.content_kind == "document" or (
             record.content_kind == "image" and runtime == "antigravity"
@@ -701,6 +730,7 @@ def prepare_incoming_materials(
         materialized,
         tuple(raw_paths),
         tuple(claude_images),
+        tuple(compressed),
     )
 
 
