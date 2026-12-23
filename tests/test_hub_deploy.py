@@ -394,6 +394,8 @@ class StageFixture(unittest.TestCase):
                 f'[Service]\nExecStart=\nExecStart="{self.old}/venv/bin/hub" --config "{self.configs}/claude-{self.old_sha[:7]}.json"\n'
             )
 
+    omit_template: str | None = None
+
     def make_assets(self, tag, sha, schema=7, explicit_artifact_loss_declaration=None):
         directory = self.assets / tag
         directory.mkdir()
@@ -401,6 +403,8 @@ class StageFixture(unittest.TestCase):
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:
             for unit in hub_deploy.BASE_UNITS:
+                if unit == self.omit_template:
+                    continue
                 content = f"template {unit}\n".encode()
                 entry = tarfile.TarInfo(f"agents_projects_hub-{version}/systemd/{unit}")
                 entry.size = len(content)
@@ -1871,6 +1875,89 @@ class WindowTests(WindowFixture):
             hub_deploy.prepare_stage(
                 self.install, old, "v2.0.0", self.runner, rollback_release="v3.0.0"
             )
+
+    def slot_plan_inputs(self):
+        old = self.prepare_forward()
+        unit = "agents-projects-hub-antigravity-worker@.service"
+        shutil.rmtree(self.assets / "v3.0.0")
+        with patch.object(self, "omit_template", unit):
+            self.make_assets("v3.0.0", "d" * 40, schema=8)
+        new = hub_deploy.prepare_stage(
+            self.install, old, "v2.0.0", self.runner, rollback_release="v3.0.0"
+        )
+        return old, new, self.units / unit
+
+    def test_unused_slot_template_absence_bound_through_rollback(self):
+        old, new, template = self.slot_plan_inputs()
+        template.unlink()
+        self.plan = hub_deploy.create_plan(self.install, old, new, self.runner)
+        plan = hub_deploy.verify_saved_plan(self.plan)
+        (guard,) = [e for e in plan["files"] if e["path"] == str(template)]
+        self.assertEqual(guard["kind"], "base_guard")
+        for role in ("before", "after", "rollback"):
+            self.assertIsNone(guard[role])
+        template.write_text("unexpected")
+        with self.assertRaisesRegex(hub_deploy.Refused, "live file changed"):
+            hub_deploy.verify_saved_plan(self.plan)
+        with self.assertRaisesRegex(hub_deploy.Refused, "unrelated file"):
+            hub_deploy._check_recovery_inventory(plan)
+        template.unlink()
+        with (
+            patch.object(
+                self.manager,
+                "runner",
+                return_value=SimpleNamespace(
+                    stdout="agents-projects-hub-antigravity-worker@2.service loaded active running"
+                ),
+            ),
+            self.assertRaisesRegex(hub_deploy.Refused, "unscoped active"),
+        ):
+            hub_deploy._check_window_dependencies(plan, self.manager)
+        original = self.manager.start
+
+        def fail_after_migration(unit):
+            if unit == "worker.service":
+                with closing(sqlite3.connect(self.db)) as db:
+                    db.execute("PRAGMA user_version=8")
+                self.manager.start = original
+                raise hub_deploy.Refused("migration fixture")
+            original(unit)
+
+        self.manager.start = fail_after_migration
+        result = self.execute()
+        self.assertEqual(result["outcome"], "ROLLED_BACK", result)
+        self.assertEqual(self.require_status()["rollback_target"], "rollback_release")
+        self.assertFalse(template.exists())
+
+    def test_missing_slot_template_fail_closed(self):
+        old, new, template = self.slot_plan_inputs()
+        with self.assertRaisesRegex(hub_deploy.Refused, "missing rollback slot template"):
+            hub_deploy.create_plan(self.install, old, new, self.runner)
+        template.unlink()
+        initial = self.hub.read_text()
+        self.hub.write_text(json.dumps({**json.loads(initial), "antigravity_worker_count": 2}))
+        with self.assertRaisesRegex(hub_deploy.Refused, "slot template"):
+            hub_deploy.create_plan(self.install, old, new, self.runner)
+        self.hub.write_text(initial)
+        self.install["untouched_units"].append("agents-projects-hub-antigravity-worker@2.service")
+        with self.assertRaisesRegex(hub_deploy.Refused, "slot template"):
+            hub_deploy.create_plan(self.install, old, new, self.runner)
+        self.install["untouched_units"].pop()
+
+        def active(argv, **kwargs):
+            if "list-units" in argv and "antigravity" in str(argv[-1]):
+                return SimpleNamespace(
+                    stdout="agents-projects-hub-antigravity-worker@2.service loaded active running"
+                )
+            return self.runner(argv, **kwargs)
+
+        with self.assertRaisesRegex(hub_deploy.Refused, "unscoped active"):
+            hub_deploy.create_plan(self.install, old, new, active)
+        with self.assertRaisesRegex(hub_deploy.Refused, "missing or ambiguous"):
+            hub_deploy.create_plan(self.install, old, new["rollback"], self.runner)
+        (self.units / "agents-projects-hub-claude-worker@.service").unlink()
+        with self.assertRaisesRegex(hub_deploy.Refused, "missing managed file"):
+            hub_deploy.create_plan(self.install, old, new, self.runner)
 
     def test_forward_plan_binds_schemas_and_target(self):
         old = self.prepare_forward()

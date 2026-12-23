@@ -70,6 +70,14 @@ stop propagation, including indirect dependencies. It refuses a graph that can
 operate on an untouched or config-only unit (including through an alias) or cannot be read completely. One exception: a config-only `Type=oneshot` unit without `RemainAfterExit`, whose identity is disjoint from every untouched unit, may be started through `Wants=`, `Requires=` or `BindsTo=`, because every dependent start re-runs such a preparation helper by design; stop propagation and `Upholds=` still refuse. Because each dependent start re-runs such a helper, checks before service starts (including recovery) cover only its configuration; after starts, convergence waits within its bound until it has finished (`inactive`/`dead`, `Result=success`) instead of requiring an unchanged service identity. Unit names are read after `--` and unquoted with shell rules, since systemd quotes escaped names. Ordering-only
 `After=` and `Before=` do not propagate service operations.
 
+Antigravity uses the generic worker for its first slot. A host with one slot,
+no configured extra instances and no active extra instances may lack the
+Antigravity slot template. The plan records its absence before and after
+installation and on rollback. The forward archive must contain the template.
+An older rollback archive may omit it only when the host also lacks it.
+The deployer refuses a newly appearing file or active extra instance during
+the window. Adding slots remains a separate operation.
+
 For a prepared private plan, `apply --plan PLAN_DIRECTORY` rechecks the plan
 under an exclusive lock. `deploy --release TAG` prepares, plans and applies in
 one command. Both require `--installation` and refuse an unfinished window.
