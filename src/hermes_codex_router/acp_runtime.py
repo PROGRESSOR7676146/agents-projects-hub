@@ -101,7 +101,7 @@ class Conversation:
         require(
             turn.final and self.guard.responses and not self.guard.pending and not self.guard.failed
         )
-        return {"response": turn.final, "conversation_id": sid, "model": MODEL}
+        return {"response": turn.visible_result(), "conversation_id": sid, "model": MODEL}
 
 
 async def _run(

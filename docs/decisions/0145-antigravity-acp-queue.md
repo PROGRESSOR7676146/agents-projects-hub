@@ -36,7 +36,12 @@ answer followed the instruction. An unanswered reservation becomes
 indeterminate on failure or stale lease recovery. Unclaimed messages keep
 FIFO order. Existing tables and readers suffice. A new worker never tries
 to reattach to a half-written prompt. Only a verified terminal response
-after all receipts and process cleanup can enter final delivery.
+after all receipts and process cleanup can enter final delivery. A second
+prompt may be an independent question. Keep earlier public answers in the
+same delivery, labelled as potentially superseded, with the last answer
+at the end. After 32 public progress entries skip further commentary and
+keep processing tool steps. Public text is bounded at 200,000 characters
+across the invocation.
 
 ## Local qualification
 

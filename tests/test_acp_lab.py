@@ -70,6 +70,30 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             turn.receive(reply(11))
 
+    def test_two_questions_keep_both_public_answers(self):
+        turn = self.turn
+        turn.receive(chunk("Answer A"))
+        turn.steer("Independent question B")
+        turn.receive(reply(10))
+        turn.receive(update("agent_thought_chunk", content={"text": "private"}))
+        turn.receive(chunk("Answer B", "b"))
+        turn.receive(reply(11))
+        self.assertEqual(turn.final, "Answer B")
+        self.assertIn("Answer A", turn.visible_result())
+        self.assertTrue(turn.visible_result().endswith("Answer B"))
+        self.assertNotIn("private", turn.visible_result())
+        self.assertFalse(turn.progress)
+
+    def test_progress_cap_never_interrupts_tools(self):
+        turn = self.turn
+        for n in range(45):
+            turn.receive(chunk(f"Step {n}", str(n)))
+            turn.receive(update("tool_call", rawInput="private"))
+        turn.receive(chunk("Done", "last"))
+        turn.receive(reply(10))
+        self.assertEqual(len(turn.progress), 32)
+        self.assertEqual(turn.visible_result(), "Done")
+
     def test_public_only(self):
         turn = self.turn
         turn.receive(update("agent_thought_chunk", content={"text": "private"}))

@@ -34,6 +34,8 @@ class Dialogue:
         self.message = None
         self.buffer = ""
         self.progress: list[str] = []
+        self.earlier: list[str] = []
+        self.public_size = 0
         self.final: str | None = None
         self.form_id = None
         self.seen: set[str] = set()
@@ -113,6 +115,15 @@ class Dialogue:
             self.final = self.buffer.strip()
             self.state = "completed"
 
+    def visible_result(self) -> str:
+        """Only the last answer can carry a trailing Telegram control."""
+        if not self.final:
+            raise ProtocolError("no terminal answer")
+        if not self.earlier:
+            return self.final
+        earlier = "\n\n".join(self.earlier)
+        return f"До следующих сообщений (ответ мог измениться)\n{earlier}\n\nПоследний ответ\n{self.final}"
+
     def _update(self, update):
         kind = update["sessionUpdate"]
         if kind == "current_mode_update":
@@ -124,13 +135,17 @@ class Dialogue:
             mid = update["messageId"]
             require(part["type"] == "text" and isinstance(mid, str) and mid)
             if mid != self.message:
-                # Steering can replace a draft without an intervening tool.
+                # A new prompt can be an independent question. Keep earlier
+                # public replies distinct from the terminal answer and tools.
+                if self.number > 11 and self.buffer.strip():
+                    self.earlier.append(self.buffer.strip())
                 self.message, self.buffer = mid, ""
+            self.public_size += len(part["text"])
+            require(self.public_size <= 200_000)
             self.buffer += part["text"]
-            require(len(self.buffer) <= 65536)
         elif self.state == "running" and kind == "tool_call" and self.buffer.strip():
-            require(len(self.progress) < 32)
-            self.progress.append(self.buffer.strip())
+            if len(self.progress) < 32:
+                self.progress.append(self.buffer.strip())
             self.buffer = ""
 
     def _form(self, number, params):

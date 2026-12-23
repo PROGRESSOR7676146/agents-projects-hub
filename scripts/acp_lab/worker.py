@@ -157,6 +157,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Gemini) as server:
         print("worker lost response, no replay and unsent input retained")
         sys.exit(0)
     require(len(calls) == 3 and len(first) == 1 and "Response 3" in first[0])
+    for n in range(1, 4):
+        require(first[0].count(f"Response {n}") == 1)
     require([row[0] for row in jobs()] == ["completed"] * 3)
     require([len(c) for c in calls] == [1, 2, 3])
     for user, marker in zip(
