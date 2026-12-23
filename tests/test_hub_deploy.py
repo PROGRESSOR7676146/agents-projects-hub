@@ -394,16 +394,16 @@ class StageFixture(unittest.TestCase):
                 f'[Service]\nExecStart=\nExecStart="{self.old}/venv/bin/hub" --config "{self.configs}/claude-{self.old_sha[:7]}.json"\n'
             )
 
-    def make_assets(
-        self, tag, sha, schema=7, explicit_artifact_loss_declaration=None, *, omit=None
-    ):
+    omit_template: str | None = None
+
+    def make_assets(self, tag, sha, schema=7, explicit_artifact_loss_declaration=None):
         directory = self.assets / tag
         directory.mkdir()
         version = tag[1:]
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:
             for unit in hub_deploy.BASE_UNITS:
-                if unit == omit:
+                if unit == self.omit_template:
                     continue
                 content = f"template {unit}\n".encode()
                 entry = tarfile.TarInfo(f"agents_projects_hub-{version}/systemd/{unit}")
@@ -1880,7 +1880,8 @@ class WindowTests(WindowFixture):
         old = self.prepare_forward()
         unit = "agents-projects-hub-antigravity-worker@.service"
         shutil.rmtree(self.assets / "v3.0.0")
-        self.make_assets("v3.0.0", "d" * 40, schema=8, omit=unit)
+        with patch.object(self, "omit_template", unit):
+            self.make_assets("v3.0.0", "d" * 40, schema=8)
         new = hub_deploy.prepare_stage(
             self.install, old, "v2.0.0", self.runner, rollback_release="v3.0.0"
         )
@@ -1930,7 +1931,7 @@ class WindowTests(WindowFixture):
 
     def test_missing_slot_template_fail_closed(self):
         old, new, template = self.slot_plan_inputs()
-        with self.assertRaises(hub_deploy.Refused):
+        with self.assertRaisesRegex(hub_deploy.Refused, "missing rollback slot template"):
             hub_deploy.create_plan(self.install, old, new, self.runner)
         template.unlink()
         initial = self.hub.read_text()
