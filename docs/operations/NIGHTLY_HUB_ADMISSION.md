@@ -368,8 +368,9 @@ helper into an older kit.
    Never wire this call to a timer or to observer restart. It checks the
    recorded order, existing processes and held pollers, then starts only
    services without a recorded attempt. If interrupted again during those
-   starts, inspect the original window again. The original invocation evidence
-   must still match. A return already at `ROLLED_BACK` needs only `watch`.
+   starts, inspect the original window again. Each service invocation is
+   pinned at its first attended inspection and must match on later inspections.
+   After the starts, allow the normal bounded wait for status to converge. A return already at `ROLLED_BACK` needs only `watch`.
 4. Require an independently matching baseline archive, released descriptors,
    a fresh Controller poll and the final receipt. Keep the pause even on a
    successful return. For `AWAITING_ARCHIVE` use the supervised observer only.

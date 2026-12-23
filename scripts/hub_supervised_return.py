@@ -156,6 +156,17 @@ def _finish(window, data, plan, rows, maintenance, budget):
     guard("before:attended_return")
     deploy._journal(window, "attended_return", running=running)
     need(maintenance.start(window, plan, ROLE), "return monitor incomplete")
-    maintenance.verify(window, plan, data, ROLE)
+    # Match the ordinary return's bounded convergence wait. The observer then
+    # independently verifies custody, monitor, timer and services before release.
+    deploy._verify(
+        plan[ROLE],
+        plan,
+        maintenance.manager,
+        maintenance.runner,
+        data["untouched"],
+        maintenance.sleep,
+        schema=plan["state_schema"],
+        role=ROLE,
+    )
     guard("after:attended_return")
     deploy._journal(window, "ROLLED_BACK")

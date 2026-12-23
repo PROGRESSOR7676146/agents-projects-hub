@@ -578,6 +578,24 @@ class SupervisedTests(fixture.NightlyFixture):
         self.clock = 301
         self.assert_return_blocked()
 
+    def test_delayed_status_converges_without_restarting_services_or_monitor(self):
+        self.interrupt_return()
+        runner = self.combined_runner
+        statuses = []
+
+        def delayed(argv, **kwargs):
+            if "status" in argv:
+                statuses.append(argv)
+                if len(statuses) == 1:
+                    return SimpleNamespace(stdout="{}")
+            return runner(argv, **kwargs)
+
+        with patch.object(self, "combined_runner", side_effect=delayed):
+            self.assertEqual(self.complete(), "ROLLED_BACK")
+        self.assertGreater(len(statuses), 1)
+        for name in [*self.install["restart_order"], self.install["monitor_service"]]:
+            self.assertEqual(self.manager.calls.count(("start", name)), 1)
+
     def test_attended_return_does_not_repeat_lost_monitor(self):
         self.interrupt_return()
         start = self.manager.start
