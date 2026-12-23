@@ -1,0 +1,164 @@
+"""One experimental Antigravity ACP turn. No transport, permissions or Hub state."""
+
+MODEL = "gemini-3.8-flash"
+MODE = "accept-edits"
+LEVEL = "low"
+
+
+class ProtocolError(Exception):
+    pass
+
+
+def require(condition):
+    if not condition:
+        raise ProtocolError("unexpected ACP evidence")
+
+
+def check_config(options):
+    values = {o["id"]: o["currentValue"] for o in options}
+    require(len(values) == len(options))
+    require(values == {"model": MODEL, "mode": MODE, "thought_level": LEVEL})
+
+
+def request(number, method, **params):
+    return {"jsonrpc": "2.0", "id": number, "method": method, "params": params}
+
+
+class Dialogue:
+    def __init__(self, session: str):
+        self.session = session
+        self.state = "new"
+        self.pending: set[int] = set()
+        self.number = 10
+        self.cancelled = False
+        self.message = None
+        self.buffer = ""
+        self.progress: list[str] = []
+        self.final: str | None = None
+        self.form_id = None
+        self.seen: set[str] = set()
+        self.question: tuple[str, dict[str, str]] | None = None
+
+    def start(self, text):
+        require(self.state == "new")
+        self.state = "running"
+        return self._prompt(text)
+
+    def steer(self, text):
+        # agy can reorder concurrent corrections. Caller retains unsent input.
+        if self.state != "running" or self.question or len(self.pending) != 1:
+            return None
+        return self._prompt(text)
+
+    def _prompt(self, text):
+        require(text.strip() and len(text) <= 4096 and self.number < 42)
+        number = self.number
+        self.number += 1
+        self.pending.add(number)
+        return request(
+            number,
+            "session/prompt",
+            sessionId=self.session,
+            prompt=[{"type": "text", "text": text}],
+        )
+
+    def cancel(self):
+        require(self.state == "running")
+        self.state = "stopping"
+        self.form_id = self.question = None
+        return {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session}}
+
+    def disconnect(self):
+        if self.state in {"running", "stopping"}:
+            self.state = "uncertain"
+            self.form_id = self.question = None
+
+    def receive(self, packet):
+        try:
+            require(self.state in {"running", "stopping"} and packet["jsonrpc"] == "2.0")
+            if "method" not in packet:
+                self._result(packet)
+                return
+            require("result" not in packet and "error" not in packet)
+            params = packet["params"]
+            require(params["sessionId"] == self.session)
+            if packet["method"] == "elicitation/create":
+                self._form(packet["id"], params)
+            else:
+                require(packet["method"] == "session/update" and "id" not in packet)
+                self._update(params["update"])
+        except (ProtocolError, KeyError, ValueError, TypeError, AttributeError) as exc:
+            self.disconnect()
+            raise ProtocolError("invalid ACP turn") from exc
+
+    def _result(self, packet):
+        number = packet["id"]
+        require(type(number) is int and number in self.pending and "error" not in packet)
+        self.pending.remove(number)
+        reason = packet["result"]["stopReason"]
+        if self.state == "stopping":
+            require(reason in ("cancelled", "end_turn"))
+            self.cancelled |= reason == "cancelled"
+            if not self.pending:
+                require(self.cancelled)
+                self.state = "cancelled"
+            return
+        require(reason == "end_turn")
+        if not self.pending:
+            require(self.question is None and self.buffer.strip())
+            self.final = self.buffer.strip()
+            self.state = "completed"
+
+    def _update(self, update):
+        kind = update["sessionUpdate"]
+        if kind == "current_mode_update":
+            require(update["currentModeId"] == MODE)
+        elif kind == "config_option_update":
+            check_config(update["configOptions"])
+        elif self.state == "running" and kind == "agent_message_chunk":
+            part = update["content"]
+            mid = update["messageId"]
+            require(part["type"] == "text" and isinstance(mid, str) and mid)
+            if mid != self.message:
+                # Steering can replace a draft without an intervening tool.
+                self.message, self.buffer = mid, ""
+            self.buffer += part["text"]
+            require(len(self.buffer) <= 65536)
+        elif self.state == "running" and kind == "tool_call" and self.buffer.strip():
+            require(len(self.progress) < 32)
+            self.progress.append(self.buffer.strip())
+            self.buffer = ""
+
+    def _form(self, number, params):
+        require(self.state == "running" and self.question is None and params["mode"] == "form")
+        require(
+            isinstance(number, str) and number and number not in self.seen and len(self.seen) < 32
+        )
+        schema = params["requestedSchema"]
+        fields = schema["properties"]
+        require(schema["type"] == "object" and set(fields) == {"q1", "q1_other"})
+        item = fields["q1"]
+        require(item["type"] == fields["q1_other"]["type"] == "string")
+        options = {opt["const"]: opt["title"] for opt in item["oneOf"]}
+        require(0 < len(options) == len(item["oneOf"]) <= 10)
+        require(
+            all(
+                isinstance(v, str) and v.strip() and len(v) <= 1024
+                for v in [item["title"], *options, *options.values()]
+            )
+        )
+        self.seen.add(number)
+        self.form_id = number
+        self.question = (item["title"], options)
+
+    def answer(self, session, number, *, choice=None, text=None):
+        if session != self.session or number != self.form_id or not self.question:
+            return None
+        if text is None and isinstance(choice, str) and choice in self.question[1]:
+            content = {"q1": choice}
+        elif choice is None and isinstance(text, str) and text.strip() and len(text) <= 4096:
+            content = {"q1_other": text}
+        else:
+            return None
+        self.form_id = self.question = None
+        return {"jsonrpc": "2.0", "id": number, "result": {"action": "accept", "content": content}}
