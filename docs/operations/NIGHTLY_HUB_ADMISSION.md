@@ -291,6 +291,12 @@ old windows. Never mix the two observers or run a second adoption loop.
    destination pinned independently of Hub. Qualify both exact release SHAs
    with the polling barrier, including every direct-message service. Reject a
    different service topology, a migration or a missing proof.
+   For [personal workspaces](PERSONAL_CHATS.md), qualify the exact same
+   registrations on both releases. Reject a reader that ignores them. The
+   Controller, Codex and each registered provider must hold the shared
+   database marker independently. An unregistered direct poller keeps its
+   own marker. Keep earlier direct-message databases in the backup inventory
+   for their saved offsets even when no process polls against them.
 2. Arm a separately supervised observer outside the restart set before
    starting the forward service. Give it the exact immutable request,
    consumer and a fresh `SupervisedMaintenance` with the verified Gateway home,
