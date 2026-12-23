@@ -32,3 +32,24 @@ and stops. Workers keep invocation and cleanup ownership. No schema migration
 or history rewrite is required. An older binary cannot interpret a scoped
 destination. Drain private jobs, notices and delivery before downgrade. See
 [activation and rollback](../operations/PERSONAL_CHATS.md).
+
+## Attended changes to an existing installation
+
+A registered listener changes the startup barrier and the inventory an
+external archive must independently verify. Ordinary amendments only change
+the primary file. A worker resize requires a homogeneous release pair and
+cannot preserve the separate rescue configuration after a migration.
+
+Use a [separate attended window](../operations/PERSONAL_CHATS.md#four-bot-window)
+for the narrow four-bot topology. Preserve the accepted migration plan,
+including the rescue reader, and select active snapshots by kind **and**
+path. A new window takes backups at the running schema. No runtime switch,
+migration or database restore takes place. Protect Gateway from service
+operations and transitive dependencies. Recovery is specific to this
+supervisor because a release rollback cannot undo the archive's decision.
+
+An advisory file lock alone ends with the last descriptor. Require durable
+exclusion at the archive before drain. An independent observer must prove
+either a committed replacement or sealed cancellation, including exclusion
+of delayed writers. Until then the ingress hold survives the executor.
+An accepted change requires a new operation to reverse it.

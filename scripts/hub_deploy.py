@@ -2284,12 +2284,13 @@ def window_status(installation: dict[str, Any]) -> dict[str, Any] | None:
         json.loads(_private_bytes(plan_dir / "plan.json"))["sha256"] == metadata["plan_sha256"],
         "window plan changed",
     )
-    if "worker_source" in metadata and result["state"] == "ROLLED_BACK":
-        prior = metadata["worker_source"]
+    source = "personal_source" if "personal_source" in metadata else "worker_source"
+    if source in metadata and result["state"] == "ROLLED_BACK":
+        prior = metadata[source]
         need(prior["installation"] == installation, "worker recovery inventory changed")
         result.update(
             schema=_live_schema(installation),
-            rollback_target="worker_source",
+            rollback_target=source,
             rollback_git_sha=plan["new_runtime"]["git_sha"],
             amendments=[],
         )
@@ -2367,6 +2368,7 @@ def _unfinished(
             need(
                 "worker_source" not in metadata, "unfinished worker window requires its supervisor"
             )
+            need("personal_source" not in metadata, "personal window requires its supervisor")
             need(
                 "nightly" not in metadata,
                 "unfinished nightly window; use the nightly recovery procedure",
@@ -2955,13 +2957,17 @@ def _recover(
     return {"id": window.name, "outcome": outcome}
 
 
-def _open_window(installation, plan_dir, untouched, nightly=None, *, worker_source=None):
+def _open_window(
+    installation, plan_dir, untouched, nightly=None, *, worker_source=None, personal_source=None
+):
     window = Path(tempfile.mkdtemp(prefix=".window-preparing-", dir=installation["ops_dir"]))
     metadata = {
         "plan_dir": str(plan_dir),
         "plan_sha256": json.loads(_private_bytes(plan_dir / "plan.json"))["sha256"],
         "untouched": untouched,
     }
+    if personal_source is not None:
+        metadata["personal_source"] = personal_source
     if worker_source is not None:
         metadata["worker_source"] = worker_source
     if nightly is not None:
@@ -3083,6 +3089,7 @@ def apply_window(
             "plan must be in the ops directory",
         )
         plan = verify_saved_plan(plan_dir)
+        need("personal_window" not in plan, "personal plan requires its supervisor")
         need("worker_window" not in plan, "worker plan requires its supervisor")
         need(
             nightly is not None or "service_inputs" not in plan,
@@ -3312,6 +3319,7 @@ def rollback_window(
         need(window.is_dir() and not window.is_symlink(), "window not found")
         metadata = json.loads(_private_bytes(window / "metadata.json"))
         plan = verify_saved_plan(Path(metadata["plan_dir"]), check_live=False)
+        need("personal_source" not in metadata, "use attended personal window recovery")
         need("worker_source" not in metadata, "use attended worker window recovery")
         need(plan["installation"] == installation, "installation changed")
         previous = last_window(installation)
