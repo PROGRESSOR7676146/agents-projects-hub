@@ -672,7 +672,7 @@ reader has been qualified. The project must permit a private ignored directory
 under `.hub`. Git checkout uses the repository's configured filters.
 Drain before opting in. While an unbound topic has pending work, a new
 request that would move it is refused and must be sent again after drain.
-General can reach the nested worktrees even with workspace-only access.
+General and the project direct chat can both reach nested worktrees.
 Exclude `.hub/topic-worktrees` from recursive edits and cleanups.
 
 Set `topic_worktree_projects` to a list of registered project IDs in the
@@ -684,7 +684,7 @@ slots. The smallest fresh declaration wins. For a list-only change use the
 Use the attended worker procedure for topology changes, including separate Claude copies.
 
 A first task from an owner creates `.hub/topic-worktrees/hub-topic-N` on
-`hub/topic-N`, where N is the internal topic key. General keeps the base.
+`hub/topic-N`, where N is the internal topic key. General and the project direct chat share the base and wait for each other.
 Check the binding with `/status` or local `lane list`. Equal or changed
 titles have no routing effect. Keep the dedicated branch checked out.
 An existing native session stays on its original root. To move an idle

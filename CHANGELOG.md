@@ -5,6 +5,9 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Let the owner's project direct chat run alongside independent topic worktrees.
+  General and the direct chat still take turns in the main checkout.
+
 ## [0.11.76] - 2026-12-22
 
 - Diagnose queue write failures and qualify inactive Codex CLI versions locally.

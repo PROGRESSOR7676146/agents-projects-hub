@@ -288,6 +288,115 @@ class TopicWorktreeTests(unittest.TestCase):
             rename_update(title, thread_id=n, chat_id=self.h.chat_id, general=n == 1, sender_id=42)
         )
 
+    def direct_job(self, message_id):
+        from tests.fault_matrix_support import OWNER_ID
+
+        self.h.config = replace(self.h.config, direct_message_project_id="example-project")
+        service = self.h.controller(ingress_identity="codex", direct_messages_only=True)
+        self.addCleanup(service.state.close)
+        update: Any = self.h.update(message_id, 1, "Private request")
+        message = update["message"]
+        message["chat"] = {"id": OWNER_ID, "type": "private"}
+        message.pop("message_thread_id")
+        message.pop("is_topic_message")
+        self.assertTrue(service.handle_update(update))
+        topic = self.s.find_topic(OWNER_ID, 1)
+        assert topic is not None
+        self.assertEqual(topic.execution_scope, f"root:{self.root}")
+        return self.s.provider_jobs_for_topic(topic.topic_id)[-1]
+
+    def wait_reason(self, job):
+        from datetime import datetime, timezone
+
+        with self.s._immediate_transaction():
+            return self.s.queue_visibility.wait_snapshot(
+                job.job_id, now=datetime.now(timezone.utc)
+            ).reason
+
+    def test_direct_request_precedes_later_general_while_two_topic_copies_run(self):
+        for slot, thread in enumerate((21, 22), 1):
+            self.send(100 + slot, thread)
+            running = self.lease(slot)
+            assert running and running.lease_token
+            self.s.mark_provider_job_executing(running.job_id, running.lease_token)
+        direct = self.direct_job(103)
+        self.send(104, 1)
+        general = self.s.provider_jobs_for_topic(self.topic(1).topic_id)[0]
+        self.assertEqual(self.wait_reason(direct), "worker_unknown")
+        leased = self.lease(3)
+        assert leased
+        self.assertEqual(leased.job_id, direct.job_id)
+        self.assertEqual(self.wait_reason(general), "root_active")
+        self.assertIsNone(self.lease(4))
+
+    def test_direct_lease_allows_managed_topic_but_not_another_primary_writer(self):
+        direct = self.direct_job(101)
+        first = self.lease(1)
+        assert first and first.lease_token
+        self.assertEqual(first.job_id, direct.job_id)
+        self.send(102, 1)
+        self.send(103, 21)
+        sibling = self.s.provider_jobs_for_topic(self.topic(21).topic_id)[0]
+        self.assertEqual(self.wait_reason(sibling), "worker_unknown")
+        leased = self.lease(2)
+        assert leased
+        self.assertEqual(leased.job_id, sibling.job_id)
+        self.assertIsNone(self.lease(3))
+
+    def test_direct_waits_for_general_and_uncertain_topic_execution(self):
+        self.send(101, 1)
+        general = self.lease(1)
+        assert general and general.lease_token
+        direct = self.direct_job(102)
+        self.assertEqual(self.wait_reason(direct), "root_active")
+        self.assertIsNone(self.lease(2))
+        self.send(103, 21)
+        other = self.lease(2)
+        assert other and other.lease_token
+        self.s.mark_provider_job_executing(other.job_id, other.lease_token)
+        self.s.mark_provider_job_indeterminate(
+            other.job_id, other.lease_token, error_code="example", error_detail="example"
+        )
+        self.s.release_provider_job_lease(general.job_id, general.lease_token)
+        self.assertEqual(self.wait_reason(direct), "root_uncertain")
+        self.assertIsNone(self.lease(3))
+
+    def test_direct_fails_closed_for_mismatched_roots_and_non_project_chats(self):
+        from datetime import datetime, timezone
+
+        from hermes_codex_router.personal_chats import PERSONAL_BASE
+
+        self.send(101, 21)
+        self.assertIsNotNone(self.lease(1))
+        direct = self.direct_job(102)
+        db = self.s._connection
+        for field, value in (
+            ("execution_scope", f"root:{self.root}-other"),
+            ("execution_scope", "project:example-project"),
+            ("thread_id", 2),
+            ("chat_id", PERSONAL_BASE + 1),
+            ("chat_id", self.h.chat_id - 1),
+        ):
+            with self.subTest(field=field, value=value):
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    db.execute(
+                        f"UPDATE topics SET {field}=? WHERE topic_id=?",
+                        (value, direct.topic_id),
+                    )
+                    snapshot = self.s.queue_visibility.wait_snapshot(
+                        direct.job_id, now=datetime.now(timezone.utc)
+                    )
+                    self.assertEqual(snapshot.reason, "root_active")
+                finally:
+                    db.rollback()
+        with self.s._immediate_transaction():
+            db.execute(
+                "UPDATE worktree_lanes SET branch_name='other' WHERE topic_id=?",
+                (self.topic(21).topic_id,),
+            )
+        self.assertIsNone(self.lease(2))
+
     def test_eight_distinct_writers_ninth_waits_same_topic_fifo(self):
         for n in range(1, 10):
             self.assertTrue(self.send(100 + n, n))
@@ -377,6 +486,30 @@ class TopicWorktreeTests(unittest.TestCase):
         self.assertEqual(len(list(self.root.glob(".hub/topic-worktrees/hub-topic-*"))), 0)
 
     def test_two_workers_really_overlap_writes_on_different_branches(self):
+        agents = ("opencode", "antigravity")
+        for n, agent in enumerate(agents, 10):
+            self.h.select_topic_agent(n, agent)
+            self.send(n, n)
+        self.check_overlapping_writes({a: self.path(n) for n, a in enumerate(agents, 10)})
+        self.assertEqual((self.root / "same.txt").read_text(), "base")
+
+    def test_direct_and_topic_workers_write_to_independent_files(self):
+        from tests.fault_matrix_support import OWNER_ID
+
+        topic = self.s.observe_topic(
+            project_id="example-project",
+            chat_id=OWNER_ID,
+            thread_id=1,
+            title="Direct",
+            execution_root=self.root,
+        )
+        self.s.activate_agent(topic.topic_id, "opencode", "provider-selected", "high")
+        self.assertEqual(self.direct_job(101).agent_id, "opencode")
+        self.h.select_topic_agent(21, "antigravity")
+        self.send(102, 21)
+        self.check_overlapping_writes({"opencode": self.root, "antigravity": self.path(21)})
+
+    def check_overlapping_writes(self, roots):
         import threading
         from concurrent.futures import ThreadPoolExecutor
 
@@ -399,11 +532,6 @@ class TopicWorktreeTests(unittest.TestCase):
                     self.runtime, "done", self.runtime + "-session", "example"
                 )
 
-        agents = ("opencode", "antigravity")
-        for n, agent in enumerate(agents, 10):
-            self.h.select_topic_agent(n, agent)
-            self.send(n, n)
-
         def run(name):
             worker = self.h.worker(name, Adapter(name))
             try:
@@ -412,9 +540,8 @@ class TopicWorktreeTests(unittest.TestCase):
                 worker.close()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertEqual(list(pool.map(run, agents)), [True, True])
-        self.assertEqual(writes, {a: self.path(n) / "same.txt" for n, a in enumerate(agents, 10)})
-        self.assertEqual((self.root / "same.txt").read_text(), "base")
+            self.assertEqual(list(pool.map(run, roots)), [True, True])
+        self.assertEqual(writes, {name: root / "same.txt" for name, root in roots.items()})
 
     def test_symlinked_parent_refused_without_outside_write(self):
         target = self.root.parent / "outside"

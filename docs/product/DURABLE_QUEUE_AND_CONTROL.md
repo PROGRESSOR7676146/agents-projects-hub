@@ -38,7 +38,11 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#durable-queue-and-co
 - **REQ-QUEUE-003 (Implemented for Hub-owned queue consumers):** Topics MUST execute strict FIFO,
   with at most one Hub-owned productive writer per canonical root across topics/providers.
   Project exclusion MAY relax for live queue leases between distinct verified numeric topic
-  worktrees or between such a worktree and General in the same bound group.
+  worktrees in the same bound group, or between such a worktree and its project's
+  primary checkout (General or the owner's configured project direct chat). A direct
+  chat MUST match the exact parent project of the managed checkout. General and
+  the direct chat MUST still serialize. Personal provider workspaces (REQ-ID-008)
+  MUST NOT qualify for this exception.
   - Only explicit local project opt-in MAY create a topic worktree on admission. Its directory
     and branch MUST derive from the immutable numeric topic record. Revalidate both before use.
     An unavailable worktree MUST NOT fall back to the project checkout. Existing native sessions
