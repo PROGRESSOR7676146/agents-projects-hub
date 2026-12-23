@@ -1,4 +1,4 @@
-"""One experimental Antigravity ACP turn. No transport, permissions or Hub state."""
+"""Antigravity 1.6.2 protocol state shared with the offline ACP lab."""
 
 MODEL = "gemini-3.8-flash"
 MODE = "accept-edits"
@@ -51,7 +51,11 @@ class Dialogue:
         return self._prompt(text)
 
     def _prompt(self, text):
-        require(text.strip() and len(text) <= 4096 and self.number < 42)
+        require(
+            text.strip()
+            and len(text) <= (200000 if self.number == 10 else 4352)
+            and self.number < 42
+        )
         number = self.number
         self.number += 1
         self.pending.add(number)

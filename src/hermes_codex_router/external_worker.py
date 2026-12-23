@@ -1351,6 +1351,7 @@ class ExternalQueueWorker:
         )
         monitor.start()
         try:
+            from . import acp_queue
             from .claude_permission_host import hosted_claude_launch
             from .worker_claude_activity import claude_process_observation_for_turn
             from .worker_claude_corrections import corrections_for_turn
@@ -1391,6 +1392,9 @@ class ExternalQueueWorker:
                     interrupt_prepared=interrupt_prepared,
                     staging_dir=staging_dir,
                     claude_session_binding=claude_session_binding,
+                    acp=acp_queue.for_turn(
+                        self.config, self.state, self.agent, job, token, Path(project.root)
+                    ),
                     antigravity_seconds=self.config.antigravity_turn_seconds,
                     antigravity_progress=ExecutionJournal(
                         self.state, progress_enabled=self.config.outbox_runtime == "external"

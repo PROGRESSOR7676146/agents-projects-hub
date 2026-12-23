@@ -977,6 +977,7 @@ class ProviderJobsStateFacade:
         *,
         parent_job_id: str,
         provider_turn_id: str,
+        parent_lease_token: str | None = None,
     ) -> None:
         turn_id = self._bounded(provider_turn_id, name="provider turn id", maximum=256)
         timestamp = self._now()
@@ -993,6 +994,14 @@ class ProviderJobsStateFacade:
             if (
                 child is None
                 or parent is None
+                or (
+                    parent_lease_token is not None
+                    and (
+                        parent["lease_token"] != parent_lease_token
+                        or parent["lease_expires_at"] <= timestamp
+                        or child["lease_expires_at"] <= timestamp
+                    )
+                )
                 or any(
                     child[field] != parent[field]
                     for field in ("topic_id", "agent_id", "session_id", "session_generation")
@@ -1034,6 +1043,8 @@ class ProviderJobsStateFacade:
             )
             if cursor.rowcount != 1:
                 raise self._state_error("steered job lease changed during completion")
+            if parent_lease_token is not None:
+                self._sync_visibility(child_job_id, timestamp)
             self._complete_stops_after(child_job_id, timestamp)
 
     def mark_executing(

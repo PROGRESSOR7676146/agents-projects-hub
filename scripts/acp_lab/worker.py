@@ -1,0 +1,171 @@
+"""Real ACP process, Hub admission and worker. No model, credentials or Telegram."""
+
+import json
+import os
+import socket
+import sys
+import threading
+import time
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+def dependencies():
+    # run.sh exposes only the runtime packages and fixture files.
+    sys.path[:0] = ["/lab/src", "/lab", "/lab/deps"]
+
+
+dependencies()
+from hermes_codex_router.acp_dialogue import MODEL, require  # noqa: E402
+from hermes_codex_router.acp_guard import PATH  # noqa: E402
+from hermes_codex_router.external_runtime import ExternalCliAdapter  # noqa: E402
+from tests.fault_matrix_support import FaultMatrixHarness, RecordingBot  # noqa: E402
+
+require(socket.if_nameindex() == [(1, "lo")] and os.getcwd() == "/tmp/work")
+require(Path(__file__) == Path("/lab/worker.py") and Path.home() == Path("/tmp/home"))
+home = Path.home()
+home.chmod(0o700)
+config = home / ".gemini/antigravity-cli"
+config.mkdir(parents=True)
+(config / "settings.json").write_text(json.dumps({"modelProvider": "gemini"}))
+base = Path("/tmp/work")
+h = FaultMatrixHarness(base)
+route = home / "private.env"
+h.config = replace(
+    h.config,
+    agents=tuple(
+        replace(
+            a,
+            default_model=MODEL,
+            default_effort="low",
+            runtime_home=home,
+            acp_executable=Path("/opt/agy"),
+            acp_route_environment=route,
+        )
+        if a.runtime == "antigravity"
+        else a
+        for a in h.config.agents
+    ),
+)
+h.select_topic_agent(936, "antigravity")
+
+
+def enqueue(number, text):
+    c = h.controller()
+    try:
+        require(c.handle_update(h.update(number, 936, text)))
+        topic = c.state.find_topic(h.chat_id, 936)
+        c.state.flush_message_batch(topic.topic_id)
+    finally:
+        c.close()
+
+
+def jobs():
+    c = h.controller()
+    try:
+        return [
+            tuple(row)
+            for row in c.state._connection.execute(
+                "SELECT status,provider_session_id FROM provider_jobs ORDER BY topic_sequence"
+            )
+        ]
+    finally:
+        c.close()
+
+
+calls = []
+
+
+class Gemini(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        require(self.path == PATH and self.headers["X-Goog-Api-Key"] == "fictional")
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        users = [str(c["parts"]) for c in data["contents"] if c["role"] == "user"]
+        calls.append(users)
+        n = len(calls)
+        response = {
+            "candidates": [
+                {
+                    "index": 0,
+                    "content": {"role": "model", "parts": [{"text": f"Response {n}"}]},
+                    "finishReason": "STOP",
+                }
+            ],
+            "modelVersion": MODEL,
+            "usageMetadata": {
+                "promptTokenCount": 201,
+                "candidatesTokenCount": 25,
+                "totalTokenCount": 226,
+            },
+        }
+        payload = ("data: " + json.dumps(response) + "\n\n").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.flush()
+        if n == 1:
+            enqueue(537, "BLUE_MARKER")
+            enqueue(538, "RED_MARKER")
+        if n in (1, 2):
+            until = time.monotonic() + 6
+            while jobs()[n][0] != "executing":
+                require(time.monotonic() < until)
+                time.sleep(0.05)
+            time.sleep(0.45)
+        if sys.argv[1] == "worker-loss":
+            self.close_connection = True
+            return
+        self.wfile.write(payload)
+
+
+def run():
+    worker = h.worker("antigravity", ExternalCliAdapter("antigravity", executable="/missing-print"))
+    try:
+        require(worker.run_cycle())
+    finally:
+        worker.close()
+    bot = RecordingBot()
+    sender = h.sender(antigravity=bot, hub=bot)
+    try:
+        while sender.run_cycle():
+            pass
+    finally:
+        sender.close()
+    print("calls", len(calls), "statuses", [row[0] for row in jobs()], flush=True)
+    return [msg[2] for msg in bot.sent]
+
+
+with ThreadingHTTPServer(("127.0.0.1", 0), Gemini) as server:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    route.write_text(
+        f"ANTHROPIC_BASE_URL=http://127.0.0.1:{server.server_port}\nANTHROPIC_AUTH_TOKEN=fictional\n"
+    )
+    route.chmod(0o600)
+    enqueue(536, "INITIAL_MARKER")
+    first = run()
+    if sys.argv[1] == "worker-loss":
+        require(
+            len(calls) == 1
+            and [row[0] for row in jobs()] == ["indeterminate", "indeterminate", "queued"]
+        )
+        server.shutdown()
+        print("worker lost response, no replay and unsent input retained")
+        sys.exit(0)
+    require(len(calls) == 3 and len(first) == 1 and "Response 3" in first[0])
+    require([row[0] for row in jobs()] == ["completed"] * 3)
+    require([len(c) for c in calls] == [1, 2, 3])
+    for user, marker in zip(
+        calls[-1], ["INITIAL_MARKER", "BLUE_MARKER", "RED_MARKER"], strict=True
+    ):
+        require(marker in user and str(calls[-1]).count(marker) == 1)
+    enqueue(539, "REOPEN_MARKER")
+    second = run()
+    require(len(calls) == 4 and len(second) == 1 and "Response 4" in second[0])
+    require("INITIAL_MARKER" in calls[-1][0] and sum("REOPEN_MARKER" in u for u in calls[-1]) == 1)
+    server.shutdown()
+    print("worker ordered inputs, final delivery and native resume passed")

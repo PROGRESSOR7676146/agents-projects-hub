@@ -1,8 +1,7 @@
 # Antigravity ACP dialogue prototype
 
 This developer experiment runs a real Antigravity client against a scripted
-Gemini endpoint. It has no Hub entry point, credentials, live model, Telegram
-transport or installation step. [ADR 0142](../decisions/0142-antigravity-turns.md)
+Gemini endpoint. The original eight scenarios run without the Hub worker. All scenarios use fictional data and no live model or Telegram transport. [ADR 0142](../decisions/0142-antigravity-turns.md)
 continues to govern worker execution and later input.
 
 ## Reproduce
@@ -44,13 +43,27 @@ delivery to the model nor incorporation in the answer. The fixture checks the
 model inputs separately. Unknown requests, including permission prompts, stop
 the experiment. Only the first valid reply to the matching form is consumed.
 
-## Limits and next check
+## Prototype limits
 
 The fixture owns a single disposable claim file. It does not establish durable
 recovery across restarts, production route enforcement, process-scope cleanup
-on a deployed worker or the semantics of other client versions. The next
-integration check needs an ordered pending-input queue, a fail-closed local
-model route, a retained job claim, and verified worker cleanup. Keep unsent
-input distinct from uncertain writes. Bind forms to the owning topic, session
-and request before adding buttons. Live Gemini and Telegram acceptance remain
-separate.
+on a deployed worker or the semantics of other client versions.
+
+## Hub worker exercise
+
+Use a Linux checkout with the project virtual environment active, Git and
+a standalone Python installation. Run the following command from the root.
+
+```bash
+bash scripts/acp_lab/run.sh /home/example/bin/agy worker worker-loss
+```
+
+These additional scenarios run the [queued implementation](../decisions/0145-antigravity-acp-queue.md).
+They use the actual Controller, SQLite queue, external worker, ACP binary and HTTP
+relay inside the same disposable namespaces. The sender uses a recording bot.
+The scripted endpoint holds each of two responses while another Telegram
+update enters the queue. Verify ordered model inputs, one delivered answer,
+then a fresh worker resuming the same native history. The loss scenario cuts
+the first stream after a correction is reserved. Verify one upstream request,
+two uncertain jobs and an untouched queued tail. The fixture runs outside a
+service manager and cannot prove deployed scope cleanup or live routing.

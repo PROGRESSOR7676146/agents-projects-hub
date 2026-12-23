@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Literal, Sequence, TypedDict
 
+from .acp_queue import AcpQueue
 from .artifacts import (
     ValidatedArtifact,
     artifact_spool_root,
@@ -486,6 +487,7 @@ def invoke_external_provider_turn(
     claude_permission_wait: PermissionWaitClock | None = None,
     claude_images: tuple[VerifiedClaudeImage, ...] = (),
     pending_stop_request: Callable[[], str | None] | None = None,
+    acp: AcpQueue | None = None,
     antigravity_seconds: int = 900,
     antigravity_progress: Callable[[str, int, str], None] | None = None,
     claude_corrections: ClaudeCorrectionCallbacks | None = None,
@@ -557,6 +559,7 @@ def invoke_external_provider_turn(
                 staging_dir=staging_dir,
                 timeout=antigravity_seconds,
                 on_antigravity_progress=antigravity_progress,
+                acp=acp,
             )
         except ExternalTurnInterrupted as exc:
             if (
@@ -566,6 +569,9 @@ def invoke_external_provider_turn(
             ):
                 raise ProviderTurnStopped(request) from exc
             raise
+        finally:
+            if acp:
+                acp.close()
     return adapter.run_turn(
         cwd=project.root,
         prompt=prompt,

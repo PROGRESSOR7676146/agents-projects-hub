@@ -12,8 +12,11 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator, Mapping, MutableMapping
+from typing import TYPE_CHECKING, Callable, Iterator, Mapping, MutableMapping
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from .acp_queue import AcpQueue
 
 from .antigravity_model import launch_arguments, request_served
 from .antigravity_stream import AntigravityProcess, Progress, StreamError
@@ -534,6 +537,7 @@ class ExternalCliAdapter:
         effort: str | None = None,
         timeout: float = 900,
         on_antigravity_progress: Progress | None = None,
+        acp: AcpQueue | None = None,
         interrupt_prepared: bool = False,
         staging_dir: Path | None = None,
         new_session_id: str | None = None,
@@ -602,18 +606,9 @@ class ExternalCliAdapter:
                 correction_input=correction_input,
             )
         elif self._uses_default_runner and self.runtime == "antigravity":
-            try:
-                result, antigravity_log = self._agy.run(
-                    below_hub_priority(argv),
-                    cwd,
-                    environment,
-                    timeout,
-                    session_id,
-                    on_antigravity_progress,
-                    self.antigravity_log_path,
-                )
-            except (StreamError, OSError, subprocess.SubprocessError) as exc:
-                raise ExternalRuntimeError("Antigravity invocation could not be verified") from exc
+            result, antigravity_log = self._run_antigravity(
+                argv, cwd, environment, timeout, session_id, on_antigravity_progress, acp, prompt
+            )
         elif self._uses_default_runner:
             log_offset: int | None = None
             if self.runtime == "opencode":
@@ -751,6 +746,50 @@ class ExternalCliAdapter:
             completed = result
         finally:
             reader.publish_quota_observations(completed, self._interrupt_requested.is_set())
+
+    def _run_antigravity(
+        self,
+        argv: tuple[str, ...],
+        cwd: Path,
+        environment: dict[str, str],
+        timeout: float,
+        session_id: str | None,
+        progress: Progress | None,
+        acp: AcpQueue | None,
+        prompt: str,
+    ) -> tuple[subprocess.CompletedProcess[str], str]:
+        try:
+            if acp is not None:
+                from .acp_runtime import invoke
+
+                command = (
+                    str(acp.agent.acp_executable),
+                    "acp",
+                    "--sandbox",
+                    "--disable-telemetry",
+                    "--process-per-session",
+                )
+                return invoke(
+                    self._agy,
+                    below_hub_priority(command),
+                    environment,
+                    acp,
+                    prompt,
+                    session_id,
+                    timeout,
+                    progress,
+                ), ""
+            return self._agy.run(
+                below_hub_priority(argv),
+                cwd,
+                environment,
+                timeout,
+                session_id,
+                progress,
+                self.antigravity_log_path,
+            )
+        except (StreamError, OSError, subprocess.SubprocessError) as exc:
+            raise ExternalRuntimeError("Antigravity invocation could not be verified") from exc
 
     def _turn_environment(
         self, sandbox: FileToolSandboxConfig | ClaudeHostConfig | None, project_id: str | None

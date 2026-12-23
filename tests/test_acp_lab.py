@@ -2,7 +2,7 @@
 
 import unittest
 
-from scripts.acp_lab.dialogue import Dialogue, ProtocolError
+from hermes_codex_router.acp_dialogue import Dialogue, ProtocolError
 
 
 def reply(number, reason="end_turn"):
