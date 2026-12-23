@@ -80,7 +80,7 @@ from .ingress_decisions import (
 )
 from .inline_codex_execution import commit_inline_codex_completion, run_inline_codex_turn
 from .local_transfer import LocalTransferError, session_resume_command
-from .maintenance_ingress import wait_before_polling
+from .maintenance_ingress import record_poll_stop, wait_before_polling
 from .model_selection import (
     ModelSelectionError,
     available_openai_models,
@@ -3541,13 +3541,16 @@ class ProjectHubService:
             )
         self.state.record_runtime_event(ingress_identity, "info", "service_started", "polling")
         offset = initial_offset(self, ingress_identity)
+        empty_poll = False
         while not stop.is_set():
             self._publish_runtime_health()
             provisioning = getattr(getattr(self, "config", None), "project_provisioning", None)
             if ingress_identity == "hub" and getattr(provisioning, "enabled", False):
                 self.run_project_onboarding_outbox_cycle()
             try:
+                empty_poll = False
                 updates = self.telegram.updates(offset=offset, timeout=5)
+                empty_poll = not updates
                 self._record_telegram_poll_success(ingress_identity)
                 self._publish_runtime_health(force=True)
                 for update in updates:
@@ -3615,3 +3618,11 @@ class ProjectHubService:
                 self._record_telegram_poll_failure(ingress_identity, exc)
                 self._publish_runtime_health(force=True)
                 stop.wait(3)
+        if empty_poll:
+            record_poll_stop(
+                self.state,
+                ingress_identity,
+                getattr(self, "_health_process_start_marker", None),
+                offset,
+                self._health_transport_success_at,
+            )

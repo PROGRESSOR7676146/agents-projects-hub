@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import stat
 import threading
+from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
+
+from .diagnostic_log import survived
+
+if TYPE_CHECKING:
+    from .state import HubState
 
 
 def wait_before_polling(
@@ -47,3 +55,22 @@ def wait_before_polling(
         return False
     finally:
         os.close(fd)
+
+
+def poll_digest(identity: str, pid: int, marker: str, offset: int | None, success: str) -> str:
+    """Bind the actual getUpdates argument, including an absent cursor, to one process."""
+    fields = ["poll-stop-v1", identity, pid, marker, offset, success]
+    return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
+
+
+def record_poll_stop(
+    state: HubState, identity: str, marker: str | None, offset: int | None, success: datetime | None
+) -> None:
+    """Best effort on normal loop exit only. Absence or eviction blocks a transition."""
+    if not marker or success is None:
+        return
+    try:
+        detail = poll_digest(identity, os.getpid(), marker, offset, success.isoformat())
+        state.record_runtime_event(identity, "info", "telegram_poll_stopped", detail)
+    except Exception as error:
+        survived("maintenance_ingress.stop_receipt", error)

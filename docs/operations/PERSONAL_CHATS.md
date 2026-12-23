@@ -42,6 +42,33 @@ Hermes, project groups and unselected provider bots retain their existing roles.
    read-only offset on startup and keep the higher cursor. While these files
    remain in place, include them in later schema checks and backups.
 
+## Prove the last and first polls
+
+For a supervised switch between the legacy and four-bot layouts, use
+`scripts/hub_personal_polling.py` with a qualified release on both sides.
+This passive library makes no Telegram calls. The supervisor independently
+verifies the commands, unique live processes, queue, archive and startup
+holds. It owns all service changes.
+
+1. Before stopping intake, call `pin` with the canonical shared database,
+   the current layout, exact clean release SHA and verified process IDs
+   keyed by `hub`, `codex`, `opencode`, `antigravity` and, when enabled,
+   `claude`. Record UTC time just before requesting stop.
+2. After proving every original reader stopped, call `require_stopped`
+   with that cohort and time. A clean exit after an empty successful
+   `getUpdates` records one bounded digest of the actual offset, poll
+   time and process identity. The observer compares it to the durable
+   cursor, including the higher retained legacy position where applicable.
+   A last nonempty batch, failed poll, missing event or changed database
+   blocks the switch. Keep intake closed and reconcile on the source side.
+   An empty response says nothing about updates arriving afterwards.
+3. Independently pin the newly started readers under their exact holds.
+   Record UTC time just before opening. After verifying descriptor closure,
+   pass the same cohort, rechecked process IDs and opening time to
+   `require_polling`. Each reader must have a successful poll after opening
+   and within the last minute. A release without individual poll evidence
+   is ineligible. Reconcile missing evidence without repeating the switch.
+
 ## Verify and roll back
 
 Use two bots with one owner. Confirm the start card, save a separate draft
