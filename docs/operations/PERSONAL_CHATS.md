@@ -57,3 +57,71 @@ controlled procedure. Keep private directories and state. Never redirect
 saved sessions to another folder or resume an older sender with private work
 pending. If a restore changes a directory's identity, keep the route closed
 for local recovery. There is no automatic rebind or supported in-place retargeting of old sessions.
+
+## Four-bot window
+
+The source libraries `scripts/hub_personal_plan.py` and
+`scripts/hub_personal_window.py` support an independently qualified supervisor.
+There is no live launcher or archive adapter here. Never run a service change
+from a provider turn. A working backup check alone does not qualify an
+archive to perform the transaction. See [ADR 0143](../decisions/0143-personal-chats.md)
+and the [restart procedure](HUB_RESTART.ru.md).
+
+1. Qualify an unamended accepted schema 66 installation, eight Codex and
+   Claude slots and separate active and rescue artifacts. Validate the
+   actual installation, registry, owner, bot credentials, private Git roots,
+   approved worker settings and file archive separately. Pin the service
+   names and argv from the archive and compare with systemd and processes.
+   Pass only the required Hub services to `prepare`, excluding Gateway.
+   Preserve the two returned sides externally, including exact paths,
+   descriptor bytes, plan digests and command maps. The new listener uses
+   the primary config. The existing Claude workers keep their own config.
+   Rehearse the next installer and its updated descriptor and config pins
+   on both sides. Keep the rescue config and all historical assets intact.
+2. Before `change`, the independent supervisor acquires the backup lock,
+   arms recovery and an independent notification path, and checks that
+   admissions, deliveries, maintenance, other writers and outstanding
+   Telegram updates are accounted for. Pin the exact source window.
+   `acquire` must durably reserve that operation at the archive, compare
+   the complete source hash and both command maps, and exclude **every**
+   other writer even after lock loss. Keep the reservation independently
+   recoverable if the Hub hold has not yet been published. If there is
+   no Hub hold, prove the untouched source and seal that reservation at
+   the archive before releasing it. No timed release or automatic retry.
+3. The supervisor supplies service and observation callbacks. Journal each
+   operation and inspect partial effects before a return. Stop intake first,
+   drain all jobs and receipts, and verify acknowledgement of the final
+   offset on each bot. Preserve all three databases. Verify the three new
+   snapshots before file changes. Configure only the Claude listener's
+   enablement. Start consumers before pollers under the
+   [startup hold](HUB_DEPLOY.md#holding-telegram-ingress-at-startup).
+   Each check must independently verify the relevant roots, commands,
+   monitor, service and process identities, writer exclusion and holds.
+   On the new side all five pollers must hold the same inode. On return
+   Controller and Codex share one, OpenCode and Antigravity each have one.
+   Gateway must retain its original identity.
+4. `finalize` is a read-only proposal outside the deploy lock. Bind both
+   windows, both plans, the three backup hashes and both full archive hashes.
+   Submit the returned handoff once over the qualified protected channel,
+   with the same backup lock and a bounded lifetime. Never dispatch from
+   recovery. `settle` calls `prove` for the exact operation and SHA-256 of
+   the canonical hold. Require independent persistent intent and outcome
+   evidence. Bytes alone or a process exit are insufficient. Only a sealed
+   cancellation excluding late writers permits restoring the original files.
+   A third hash, unbound result or ambiguous receipt keeps the installation
+   closed. Notify independently and retain delivery status. Reconcile
+   outstanding actions and the same hold before resuming a partial return.
+5. Recheck the confirmed inventory, guard and receipt under exclusion.
+   Only the supervisor can release the archive reservation and then open
+   admission. Verify descriptor closure and a new successful Telegram poll
+   by every exact PID on the clean release. Legacy Codex now publishes
+   `external-ingress-codex-dm` separately. A Controller heartbeat or local
+   cursor is insufficient. Older readers without that evidence require
+   independent proof before qualification. Inspect the first regular
+   state and workspace archives and recover a draft in isolation.
+
+An accepted enable or disable is a new installation baseline. Reverse it
+using the same pinned pair and a fresh operation on the latest accepted
+window. A cancelled attempt with a rolled-back window needs explicit
+requalification before another change. Do not bypass this fence, rewrite
+journals, restore SQLite or use the generic release rollback.

@@ -215,6 +215,10 @@ installation, so treat it as less proven than the forward path.
 python3.12 -I scripts/hub_deploy.py plan --installation /home/example/private/installation.json --release v1.2.3 --rollback-release v1.2.2
 ```
 
+For a change in registration and polling topology use the separate
+[personal chat procedure](PERSONAL_CHATS.md#four-bot-window). It requires a
+qualified supervisor and archive interface.
+
 ## Attended worker windows
 
 `scripts/hub_worker_window.py` is a library for a separately qualified

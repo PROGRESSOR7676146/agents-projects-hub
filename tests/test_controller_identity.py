@@ -242,6 +242,31 @@ class ControllerIdentityTests(unittest.TestCase):
             finally:
                 service.close()
 
+    def test_legacy_codex_publishes_its_own_success_only_after_polling(self) -> None:
+        from os import getpid
+
+        from hermes_codex_router.runtime_health import CONTROLLER_INSTANCE_ID
+
+        self.codex_token.write_text("123456:codex-secret", encoding="utf-8")
+        self.codex_token.chmod(0o600)
+        config = load_provider_service_config(self.config_path(), "codex")
+        with patch("hermes_codex_router.service.TelegramBotApi", FakeTelegram):
+            service = ProjectHubService(config, ingress_identity="codex", direct_messages_only=True)
+        self.addCleanup(service.close)
+        key = "external-ingress-codex-dm"
+        service._publish_runtime_health(force=True)
+        before = service.state.get_runtime_health("controller", key)
+        assert before is not None
+        self.assertEqual(before.pid, getpid())
+        self.assertIsNone(before.transport_success_at)
+        service._record_telegram_poll_success("codex")
+        service._publish_runtime_health(force=True)
+        after = service.state.get_runtime_health("controller", key)
+        assert after is not None
+        self.assertEqual(after.agent_id, "codex")
+        self.assertIsNotNone(after.transport_success_at)
+        self.assertIsNone(service.state.get_runtime_health("controller", CONTROLLER_INSTANCE_ID))
+
     def test_codex_direct_ingress_reads_only_codex_token_and_ignores_groups(self) -> None:
         self.codex_token.write_text("123456:codex-secret", encoding="utf-8")
         self.codex_token.chmod(0o600)

@@ -356,9 +356,7 @@ class ProjectHubService:
         force: bool = False,
     ) -> None:
         """Best-effort Controller liveness with bounded, non-secret identity only."""
-        personal = getattr(self, "personal", None)
-        if not getattr(self, "_publishes_controller_health", True) and not personal:
-            return
+        direct = not getattr(self, "_publishes_controller_health", True)
         now_monotonic = time.monotonic()
         last_publish = getattr(self, "_health_last_publish_monotonic", 0.0)
         if not force and now_monotonic - last_publish < 10.0:
@@ -366,11 +364,11 @@ class ProjectHubService:
         try:
             self.state.upsert_runtime_health(
                 component="controller",
-                instance_id=f"external-ingress-{personal.agent_id}-dm"
-                if personal
+                instance_id=f"external-ingress-{self.agent.agent_id}-dm"
+                if direct
                 else CONTROLLER_INSTANCE_ID,
-                agent_id=personal.agent_id if personal else None,
-                runtime=self.agent.runtime if personal else None,
+                agent_id=self.agent.agent_id if direct else None,
+                runtime=self.agent.runtime if direct else None,
                 pid=os.getpid(),
                 process_start_marker=self._health_process_start_marker,
                 started_at=self._health_started_at,
