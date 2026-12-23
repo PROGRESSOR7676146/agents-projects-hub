@@ -313,8 +313,10 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   duplicate prompt/completion cards and reply-to-continue. Interactive Codex
   sessions on the same shared socket retain the full Agent Session Remote UX.
 - Compact `/status`, `/accounts`, cached and paginated `/model`, confirmed
-  single-session `/new`, `/local`, and `/return` controls. Codex and Antigravity return
-  ownership without invoking a model or copying a transcript. OpenCode retains bounded summaries.
+  single-session `/new`, `/local`, and `/return` controls. Codex, Antigravity and
+  [Claude host](../decisions/0101-claude-local-cli-handoff.md) return ownership
+  without invoking a model or copying a transcript. Claude lock and context checks
+  have offline coverage. Installed acceptance remains open. OpenCode retains bounded summaries.
 - Private last-known-good provider catalogs with bounded callback keys. The
   deterministic monitor refreshes stale Codex, OpenCode, and Antigravity
   catalogs hourly while the Hub is in use and every 12 hours when idle, without

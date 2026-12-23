@@ -31,9 +31,22 @@ shell would neither find the session nor use the route.
 3. Every Hub host turn takes the same lock before opening its journal launch
    record; while the local CLI runs, the turn is refused before invocation with
    `claude_session_local_busy`.
-4. `/return` keeps the existing queued summary turn for non-Codex providers; it
-   resumes the same native session, which already contains the local work. No
-   transcript is copied.
+4. Amended 2026-12-23. The former queued summary handed ownership back before
+   the worker could see a busy CLI. It also spent a model call on history that
+   Claude already has. The Controller now takes the same nonblocking lock and
+   revalidates the registered workspace, including a personal folder or topic
+   worktree. The existing writer transaction checks the original session,
+   generation, settings, lane, native root checkpoints and host directory pin.
+   Both directions check the same evidence under the lock. This prevents a
+   hand-off to a missing directory or a different profile that could strand
+   ownership in the terminal. The launcher also checks the pin before use.
+   Return commits the command receipt and ownership together, preserving queue holds.
+   An unsuccessful command is consumed once. A fresh command can try again.
+   No summary, transcript import or provider invocation is needed.
+5. Local turns can change context outside the Hub usage journal. While local,
+   usage is unknown. Return records the last finished sequence for this session
+   in `runtime_checkpoints`. Only a later finished Hub turn can supply usage.
+   This preserves historical results and does not depend on wall-clock order.
 
 Amendment 2026-11-12 (installed check): the interactive CLI opened its
 first-run screens on a Hub session directory (theme wizard, then a folder-trust
@@ -42,8 +55,7 @@ command now records, in that session directory only, the owner's theme,
 onboarding done, trust for the registered root, the host profile's own bypass
 prompt choice, and the external-imports dialog's default (imports off), keeping
 all other keys. It also drops markers of a calling Claude Code session, which
-otherwise turned transcript saving off. The `/return` summary is requested in
-the conversation's language.
+otherwise turned transcript saving off.
 
 ## Consequences
 

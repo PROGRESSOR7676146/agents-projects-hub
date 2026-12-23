@@ -69,6 +69,7 @@ from .state_runtime_health import (
     RuntimeHealthStatus,
 )
 from .state_sessions import (
+    ClaudeWriterTransfer,
     SessionRecord,
     SessionsStateFacade,
     TelegramContractProvenance,
@@ -750,7 +751,7 @@ class HubState(HubStateFacade):
         session_id: str,
         writer_mode: str,
         *,
-        expected_transfer: WriterTransferSnapshot | None = None,
+        expected_transfer: WriterTransferSnapshot | ClaudeWriterTransfer | None = None,
     ) -> SessionRecord:
         return self._sessions_state.set_writer_mode(
             session_id,
@@ -766,7 +767,7 @@ class HubState(HubStateFacade):
         topic_id: int,
         session_id: str,
         observer_agent_id: str,
-        antigravity: WriterTransferSnapshot | None = None,
+        managed: WriterTransferSnapshot | ClaudeWriterTransfer | None = None,
     ) -> tuple[SessionRecord, bool]:
         """Atomically claim a local /return and restore Telegram ownership."""
         return self._sessions_state.return_local_writer(
@@ -775,7 +776,7 @@ class HubState(HubStateFacade):
             topic_id=topic_id,
             session_id=session_id,
             observer_agent_id=observer_agent_id,
-            antigravity=antigravity,
+            managed=managed,
         )
 
     return_codex_local_writer = return_local_writer

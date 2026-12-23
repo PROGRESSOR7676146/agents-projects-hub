@@ -315,6 +315,7 @@ class ClaudeLocalTests(unittest.TestCase):
             with (
                 patch("hermes_codex_router.hub_config.load_hub_config", return_value=config),
                 patch("hermes_codex_router.state.HubState.open_existing", return_value=state),
+                patch("hermes_codex_router.claude_permissions_journal.verify_local_host_binding"),
                 patch("hermes_codex_router.registry.load_registry", return_value=object()),
                 patch(
                     "hermes_codex_router.topic_execution.resolve_topic_execution_root",

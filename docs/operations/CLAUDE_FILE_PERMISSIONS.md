@@ -357,9 +357,10 @@ hands the session to the owner's terminal (ADR 0101): Telegram shows a
 `python -I -m hermes_codex_router.claude_local --config … <hub session>` command
 that rechecks local ownership, takes the session writer lock that every Hub
 turn also takes, loads only those two keys and starts the interactive CLI on
-the same session directory. `/return` queues a summary turn; while the local
-CLI still runs, that turn is refused before invocation. Keep the file equal in
-the Hub and Claude worker configurations.
+the same session directory. Close the CLI, then send `/return`. If it still
+holds the writer lock, ownership stays local. Send a fresh command once it
+exits. The next task resumes Claude with the local work already in its history.
+Keep the file equal in the Hub and Claude worker configurations.
 
 With `claude_stream_input` enabled, `claude_image_input` may also be enabled for
 `host`: images reach Claude in the first frame of the streamed channel (ADR 0102).

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Callable, Mapping, TypedDict
 
+from .claude_permission_binding import require_claude_host_binding
 from .codex_control_predicates import control_owner_for_topic
 from .delivery_control_predicates import result_ready_control_reconciled
 from .state_errors import CodexPermissionSelectionChanged
@@ -42,6 +43,13 @@ class WriterTransferSnapshot:
     session: SessionRecord
     lane: tuple[tuple[str, object], ...] | None
     allow_held: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ClaudeWriterTransfer:
+    snapshot: WriterTransferSnapshot
+    root: str
+    home_digest: str
 
 
 class TelegramContractProvenance(TypedDict):
@@ -204,11 +212,14 @@ class SessionsStateFacade:
         session_id: str,
         writer_mode: str,
         *,
-        expected_transfer: WriterTransferSnapshot | None = None,
+        expected_transfer: WriterTransferSnapshot | ClaudeWriterTransfer | None = None,
     ) -> SessionRecord:
         if writer_mode not in {"telegram", "local", "terminal"}:
             raise self._state_error("invalid writer mode")
         with self._transaction():
+            if isinstance(expected_transfer, ClaudeWriterTransfer):
+                self._require_claude_transfer(expected_transfer)
+                expected_transfer = expected_transfer.snapshot
             if expected_transfer is not None:
                 if expected_transfer.session.session_id != session_id:
                     raise self._state_error("writer transfer session mismatch")
@@ -291,6 +302,11 @@ class SessionsStateFacade:
             raise self._state_error(f"unknown session_id: {session_id}")
         return self.get_session(session_id)
 
+    def _require_claude_transfer(self, proof: ClaudeWriterTransfer) -> None:
+        require_claude_host_binding(
+            self._connection, proof.snapshot.session, proof.root, proof.home_digest
+        )
+
     def return_local_writer(
         self,
         *,
@@ -299,10 +315,12 @@ class SessionsStateFacade:
         topic_id: int,
         session_id: str,
         observer_agent_id: str,
-        antigravity: WriterTransferSnapshot | None = None,
+        managed: WriterTransferSnapshot | ClaudeWriterTransfer | None = None,
     ) -> tuple[SessionRecord, bool]:
         observer = self._bounded(observer_agent_id, name="observer agent id", maximum=64)
-        if chat_id == 0 or message_id <= 0:
+        # Internal menu controls have negative IDs. Only a real message can
+        # establish the input boundary of an adopted Codex conversation.
+        if chat_id == 0 or message_id == 0 or (message_id < 0 and managed is None):
             raise self._state_error("invalid Telegram message identity")
         with self._transaction():
             existing = self._connection.execute(
@@ -311,19 +329,26 @@ class SessionsStateFacade:
             ).fetchone()
             if existing is not None:
                 return self.get_session(session_id), False
-            if antigravity is not None:
-                self._require_writer_transfer_snapshot(antigravity)
+            agent_id = "codex"
+            if managed is not None:
+                if isinstance(managed, ClaudeWriterTransfer):
+                    snapshot, agent_id = managed.snapshot, "claude"
+                else:
+                    snapshot, agent_id = managed, "antigravity"
+                self._require_writer_transfer_snapshot(snapshot)
                 if (
-                    antigravity.session.session_id != session_id
-                    or antigravity.session.agent_id != "antigravity"
-                    or not antigravity.session.provider_session_id
+                    snapshot.session.session_id != session_id
+                    or snapshot.session.agent_id != agent_id
+                    or not snapshot.session.provider_session_id
                 ):
-                    raise self._state_error("wrong Antigravity local writer")
+                    raise self._state_error("wrong managed local writer")
+                if isinstance(managed, ClaudeWriterTransfer):
+                    self._require_claude_transfer(managed)
             topic = self._connection.execute(
                 "SELECT chat_id FROM topics WHERE topic_id = ?", (topic_id,)
             ).fetchone()
             if topic is None or int(topic["chat_id"]) != chat_id:
-                raise self._state_error("Codex return does not match topic")
+                raise self._state_error("return does not match topic")
             session = self._connection.execute(
                 """SELECT topic_id, agent_id, status, writer_mode, generation
                    FROM agent_sessions WHERE session_id = ?""",
@@ -332,11 +357,11 @@ class SessionsStateFacade:
             if (
                 session is None
                 or int(session["topic_id"]) != topic_id
-                or str(session["agent_id"]) != ("antigravity" if antigravity else "codex")
+                or str(session["agent_id"]) != agent_id
                 or str(session["status"]) != "active"
                 or str(session["writer_mode"]) != "local"
             ):
-                raise self._state_error("Codex local writer state changed during return")
+                raise self._state_error("local writer state changed during return")
             running_dispatch = self._connection.execute(
                 """SELECT 1 FROM turn_dispatches
                    WHERE topic_id = ? AND status = 'running' LIMIT 1""",
@@ -365,8 +390,20 @@ class SessionsStateFacade:
                 (now, session_id),
             )
             if cursor.rowcount != 1:
-                raise self._state_error("Codex local writer ownership changed during return")
-            if antigravity is None:
+                raise self._state_error("local writer ownership changed during return")
+            if isinstance(managed, ClaudeWriterTransfer):
+                # Invalidate only finished measurements. A held job which runs
+                # after return can still supply a fresh observation.
+                self._connection.execute(
+                    """INSERT INTO runtime_checkpoints(checkpoint_key,integer_value,updated_at)
+                       SELECT ?, COALESCE(MAX(topic_sequence),0), ? FROM provider_jobs
+                       WHERE topic_id=? AND session_id=? AND status IN ('completed','result_ready')
+                       ON CONFLICT(checkpoint_key) DO UPDATE SET
+                         integer_value=MAX(integer_value,excluded.integer_value),
+                         updated_at=excluded.updated_at""",
+                    (f"claude-local-through:{session_id}", now, topic_id, session_id),
+                )
+            if managed is None:
                 self._activate_origin(session_id, message_id, topic_id)
             self._notice_released_scope(
                 session_id=session_id, generation=int(session["generation"])
