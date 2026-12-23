@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from hermes_codex_router.claude_image_copies import fit_image, image_budgets
+from hermes_codex_router.claude_image_copies import ClaudeImageCopyError, fit_image, image_budgets
 from hermes_codex_router.claude_image_input import (
     MAX_CLAUDE_IMAGE_AGGREGATE_BYTES,
     MAX_CLAUDE_IMAGE_BYTES,
@@ -63,7 +63,6 @@ class ClaudeImageCopiesTests(unittest.TestCase):
         original = image(screenshot())
         self.assertGreater(len(original.data), MAX_CLAUDE_IMAGE_BYTES)
         copy = fit_image(original, MAX_CLAUDE_IMAGE_AGGREGATE_BYTES // 10)
-        assert copy is not None
         self.assertEqual(copy, fit_image(original, MAX_CLAUDE_IMAGE_AGGREGATE_BYTES // 10))
         with (
             Image.open(io.BytesIO(copy.data)) as after,
@@ -93,7 +92,6 @@ class ClaudeImageCopiesTests(unittest.TestCase):
         exif[270] = "private example"
         jpeg = encoded(pixels, "JPEG", exif=exif)
         copy = fit_image(image(jpeg + bytes(100_000), "image/jpeg"), 50_000)
-        assert copy is not None
         self.assertNotIn(b"private example", copy.data)
         with Image.open(io.BytesIO(copy.data)) as output:
             self.assertEqual(output.size, (400, 700))
@@ -101,10 +99,50 @@ class ClaudeImageCopiesTests(unittest.TestCase):
             self.assertFalse(output.getexif())
         png = encoded(pixels.convert("P"), transparency=0, compress_level=0)
         copy = fit_image(image(png), 50_000)
-        assert copy is not None
         with Image.open(io.BytesIO(copy.data)) as output:
             self.assertEqual(output.format, "PNG")
             self.assertEqual(output.convert("RGBA").getchannel("A").getextrema(), (0, 255))
+
+    def test_opaque_rgba_uses_jpeg_before_reducing_resolution(self) -> None:
+        rgb = Image.frombytes("RGB", (900, 600), random.Random(17).randbytes(900 * 600 * 3))
+        original = image(encoded(rgb.convert("RGBA")))
+        copy = fit_image(original, MAX_CLAUDE_IMAGE_AGGREGATE_BYTES // 10)
+        self.assertEqual(copy.media_type, "image/jpeg")
+        with Image.open(io.BytesIO(copy.data)) as output:
+            self.assertEqual(output.size, rgb.size)
+
+    def test_sixteen_bit_scan_retains_midtones(self) -> None:
+        row = b"\x00\x00" * 200 + b"\x00\x80" * 400 + b"\xff\xff" * 200
+        gray = Image.frombytes("I;16", (800, 200), row * 200)
+        self.assertEqual(gray.getpixel((400, 10)), 32768)
+        copy = fit_image(image(encoded(gray, compress_level=0)), 50_000)
+        with Image.open(io.BytesIO(copy.data)) as output:
+            values = [output.convert("L").getpixel((x, 10)) for x in (50, 400, 700)]
+            self.assertEqual(values, [0, 128, 255])
+
+    def test_stop_during_conversion_prevents_more_work_and_native_launch(self) -> None:
+        for n in (1, 2):
+            with self.subTest(count=n):
+                fixture = self.worker_fixture()
+                job = fixture.enqueue(1, (screenshot(),) * n)
+                record = fixture.worker.state.incoming_materials_for_job(job)[0]
+
+                def stop_and_fit(original, budget):
+                    fixture.worker.state.request_emergency_stop(
+                        topic_id=record.topic_id,
+                        chat_id=record.chat_id,
+                        message_id=20,
+                        target_agent_id="claude",
+                    )
+                    return fit_image(original, budget)
+
+                with patch(
+                    "hermes_codex_router.incoming_materials.fit_image", side_effect=stop_and_fit
+                ) as convert:
+                    self.assertTrue(fixture.worker.run_cycle())
+                self.assertEqual(convert.call_count, 1)
+                self.assertEqual(fixture.adapter.calls, [])
+                self.assertEqual(fixture.worker.state.get_provider_job(job).status, "cancelled")
 
     def test_transparent_screenshot_keeps_text_area_at_album_budget(self) -> None:
         # A large noisy region with a compact opaque header just misses the
@@ -115,7 +153,6 @@ class ClaudeImageCopiesTests(unittest.TestCase):
         pixels.paste(noise, (0, 290))
         original = image(encoded(pixels))
         copy = fit_image(original, MAX_CLAUDE_IMAGE_BYTES)
-        assert copy is not None
         self.assertLessEqual(len(copy.data), MAX_CLAUDE_IMAGE_BYTES)
         with Image.open(io.BytesIO(copy.data)) as output:
             self.assertEqual(output.mode, "RGBA")
@@ -129,11 +166,22 @@ class ClaudeImageCopiesTests(unittest.TestCase):
             append_images=[Image.new("RGB", (20, 20), "white")],
         )
         large = encoded(Image.new("1", (5000, 4001)))
-        for raw in (animation, large, b"\x89PNG\r\n\x1a\ncorrupt"):
-            self.assertIsNone(fit_image(image(raw + bytes(20000)), 10000))
-        for failure in (OSError(), subprocess.TimeoutExpired("codec", 5)):
-            with patch("subprocess.run", side_effect=failure):
-                self.assertIsNone(fit_image(image(screenshot()), 10000))
+        for raw, reason in (
+            (animation, "single-frame"),
+            (large, "20 megapixels"),
+            (b"\x89PNG\r\n\x1a\ncorrupt", "decode"),
+        ):
+            with self.assertRaisesRegex(ClaudeImageCopyError, reason):
+                fit_image(image(raw + bytes(20000)), 10000)
+        for failure, reason in (
+            (OSError(), "could not start"),
+            (subprocess.TimeoutExpired("codec", 5), "timed out"),
+        ):
+            with (
+                patch("subprocess.run", side_effect=failure),
+                self.assertRaisesRegex(ClaudeImageCopyError, reason),
+            ):
+                fit_image(image(screenshot()), 10000)
 
     def test_under_individual_limit_album_uses_copies_and_keeps_original_files(self) -> None:
         worker = self.worker_fixture()

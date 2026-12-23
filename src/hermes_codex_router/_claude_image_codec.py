@@ -50,23 +50,36 @@ def main() -> int:
     fmt = {"image/png": "PNG", "image/jpeg": "JPEG"}[sys.argv[1]]
     budget = int(sys.argv[2])
     with Image.open(io.BytesIO(sys.stdin.buffer.read()), formats=(fmt,)) as source:
-        if (
-            source.format != fmt
-            or source.width * source.height > MAX_PIXELS
-            or max(source.size) > 16384
-            or getattr(source, "n_frames", 1) != 1
-        ):
-            return 1
+        if source.width * source.height > MAX_PIXELS or max(source.size) > 16384:
+            return 3
+        if source.format != fmt or getattr(source, "n_frames", 1) != 1:
+            return 4
         source.load()
         ImageOps.exif_transpose(source, in_place=True)
-        pixels = source.convert("RGBA" if source.has_transparency_data else "RGB")
+        if source.mode.startswith("I;16"):
+            # Direct I;16 -> RGB clips every sample above 255 to white.
+            if source.has_transparency_data:
+                return 5
+            gray = source.convert("I").point(lambda value: (value + 128) / 257)
+            pixels = gray.convert("L").convert("RGB")
+        elif source.has_transparency_data:
+            pixels = source.convert("RGBA")
+            if pixels.getchannel("A").getextrema() == (255, 255):
+                pixels = pixels.convert("RGB")
+        else:
+            pixels = source.convert("RGB")
         pixels.info.clear()
     data = _fit(pixels, budget, png=fmt == "PNG")
     if not data:
-        return 1
+        return 6
     sys.stdout.buffer.write(data)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Image.DecompressionBombError:
+        sys.exit(3)
+    except (OSError, ValueError, SyntaxError):
+        sys.exit(2)

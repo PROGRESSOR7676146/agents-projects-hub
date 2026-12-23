@@ -27,7 +27,11 @@ def image_budgets(sizes: dict[int, int]) -> dict[int, int]:
     return budgets
 
 
-def fit_image(original: VerifiedClaudeImage, budget: int) -> VerifiedClaudeImage | None:
+class ClaudeImageCopyError(ValueError):
+    """A closed, public reason, never raw codec output."""
+
+
+def fit_image(original: VerifiedClaudeImage, budget: int) -> VerifiedClaudeImage:
     if len(original.data) <= budget:
         return original
     # The codec only receives bytes, a verified type and a numeric output bound.
@@ -44,14 +48,27 @@ def fit_image(original: VerifiedClaudeImage, budget: int) -> VerifiedClaudeImage
             timeout=6,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except subprocess.TimeoutExpired:
+        raise ClaudeImageCopyError("image conversion timed out") from None
+    except OSError:
+        raise ClaudeImageCopyError("image converter could not start") from None
     data = result.stdout
-    if result.returncode or not 0 < len(data) <= budget:
-        return None
+    if result.returncode:
+        reasons = {
+            2: "could not decode the image",
+            3: "image exceeds 20 megapixels or 16384 pixels per side",
+            4: "only single-frame PNG and JPEG images can be converted",
+            5: "16-bit grayscale transparency cannot be converted",
+            6: "image could not be compressed within the byte budget",
+        }
+        if result.returncode < 0:
+            raise ClaudeImageCopyError("image converter was interrupted")
+        raise ClaudeImageCopyError(reasons.get(result.returncode, "image converter unavailable"))
+    if not 0 < len(data) <= budget:
+        raise ClaudeImageCopyError("image converter exceeded its output budget")
     for mime in ("image/png", "image/jpeg"):
         if image_signature_matches(data, mime):
             return VerifiedClaudeImage(
                 original.position, mime, data, hashlib.sha256(data).hexdigest()
             )
-    return None
+    raise ClaudeImageCopyError("invalid image converter output")

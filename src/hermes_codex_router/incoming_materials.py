@@ -7,10 +7,10 @@ import shutil
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Protocol, Sequence
+from typing import Callable, Protocol, Sequence
 
 from . import antigravity_materials as agy
-from .claude_image_copies import fit_image, image_budgets
+from .claude_image_copies import ClaudeImageCopyError, fit_image, image_budgets
 from .claude_image_input import (
     MAX_CLAUDE_IMAGES,
     VerifiedClaudeImage,
@@ -567,6 +567,7 @@ def prepare_incoming_materials(
     job_id: str,
     runtime: str,
     claude_image_input: bool = False,
+    check_image_stop: Callable[[], None] | None = None,
 ) -> PreparedIncomingMaterials:
     if type(claude_image_input) is not bool or claude_image_input and runtime != "claude":
         raise IncomingMaterialError("Claude image input selection is invalid")
@@ -620,8 +621,13 @@ def prepare_incoming_materials(
                 snapshot = _claude_image_snapshot(record, state_path=state_path, position=position)
                 assert record.storage_path is not None
                 raw_paths.append(Path(record.storage_path))
-                supplied = fit_image(snapshot, budget)
-                if supplied is not None:
+                if check_image_stop is not None:
+                    check_image_stop()
+                try:
+                    supplied = fit_image(snapshot, budget)
+                except ClaudeImageCopyError as error:
+                    reason = f"{error} (Claude limits: 2 MiB each, 4 MiB total)"
+                else:
                     _materialize_image_snapshot(materialized, snapshot)
                     claude_images.append(supplied)
                     detail = "verified PNG/JPEG input bytes"
@@ -632,7 +638,6 @@ def prepare_incoming_materials(
                         f"MATERIAL {position} IMAGE ({record.display_name}): supplied as {detail}"
                     )
                     continue
-                reason = "could not safely fit image within Claude limits (2 MiB each, 4 MiB total)"
             else:
                 reason = budget
             notices.append(f"{record.display_name}: {reason}")

@@ -80,7 +80,7 @@ class PreparedWorkerResult:
 
 
 class ProviderTurnStopped(RuntimeError):
-    """A covering stop won after the provider turn was proven terminal.
+    """A covering stop won before invocation or after a proven terminal turn.
 
     A stop request or interrupt acknowledgement alone cannot raise this outcome.
     ``request_id`` is None when the result commit found the stop itself and
@@ -260,6 +260,12 @@ def prepare_worker_materials(
     claude_image_input: bool = False,
 ) -> PreparedIncomingMaterials:
     """Materialize the job's bounded inputs before any provider invocation."""
+
+    def check_image_stop() -> None:
+        if request := state.pending_emergency_stop_for_job(job.job_id):
+            # This worker has not prepared or launched the Claude session yet.
+            raise ProviderTurnStopped(request)
+
     prepared = prepare_incoming_materials(
         state.incoming_materials_for_job(job.job_id),
         state_path=state_path,
@@ -267,7 +273,10 @@ def prepare_worker_materials(
         job_id=job.job_id,
         runtime=runtime,
         claude_image_input=claude_image_input,
+        check_image_stop=check_image_stop if claude_image_input else None,
     )
+    if claude_image_input:
+        check_image_stop()
     if runtime == "claude" and (
         len(prepared.visible_notice) > MAX_CLAUDE_MATERIAL_NOTICE_CHARACTERS
         or "\x00" in prepared.visible_notice

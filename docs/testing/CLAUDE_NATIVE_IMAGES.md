@@ -87,8 +87,9 @@ comprehension, human approvals, subscription routing or authority-data custody.
 
 Run `python -m unittest tests.test_claude_image_copies` in the locked development
 environment. Generated fixtures exercise the production Pillow child, exact
-screenshot pixels, orientation, transparency, unsupported animation, decode
-limits, timeout and mixed album allocation. Worker tests cover integrity before
+screenshot pixels, orientation, opaque and transparent alpha channels, 16-bit
+gray levels, unsupported animation, decoder limits, timeout, stop during
+conversion and mixed album allocation. Worker tests cover integrity before
 conversion, delivery recovery, ambiguity, cleanup and the next turn. The
 correlated receipt in the copy test is simulated. The independent opt-in CLI
 tests above require the exact appended Telegram contract and native system
