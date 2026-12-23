@@ -5,6 +5,9 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Allow upgrades on single-worker Antigravity installations that never had an
+  extra worker template. Preserve its absence through migration and rollback.
+
 - Let the owner's project direct chat run alongside independent topic worktrees.
   General and the direct chat still take turns in the main checkout.
 

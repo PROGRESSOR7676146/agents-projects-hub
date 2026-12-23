@@ -46,13 +46,14 @@ except ImportError:  # run as `python3.12 -I scripts/hub_deploy.py`: no script d
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+\Z")
+SLOT_TEMPLATE = "agents-projects-hub-antigravity-worker@.service"
 BASE_UNITS = (
     "agents-projects-hub.service",
     "agents-projects-hub@.service",
     "agents-projects-hub-worker@.service",
     "agents-projects-hub-codex-worker@.service",
     "agents-projects-hub-claude-worker@.service",
-    "agents-projects-hub-antigravity-worker@.service",
+    SLOT_TEMPLATE,
     "agents-projects-hub-sender.service",
     "agents-projects-hub-project-provisioner.service",
     "agents-projects-hub-monitor.service",
@@ -1419,14 +1420,18 @@ def _file_bytes(path: Path) -> bytes | None:
     return path.read_bytes()
 
 
-def _templates(prepared: dict[str, Any]) -> dict[str, bytes]:
+def _templates(prepared: dict[str, Any], *, rollback: bool = False) -> dict[str, bytes | None]:
     assets = Path(prepared["candidate_assets"])
     archives = list(assets.glob("agents_projects_hub-*.tar.gz"))
     need(len(archives) == 1, "missing release archive")
-    templates: dict[str, bytes] = {}
+    templates: dict[str, bytes | None] = {}
     with tarfile.open(archives[0], "r:gz") as archive:
         for name in BASE_UNITS:
             matches = [m for m in archive.getmembers() if m.name.endswith("/systemd/" + name)]
+            if rollback and name == SLOT_TEMPLATE and not matches:
+                # The schema-66 recovery reader predates extra Antigravity slots.
+                templates[name] = None
+                continue
             need(len(matches) == 1 and matches[0].isfile(), "missing or ambiguous unit template")
             stream = archive.extractfile(matches[0])
             need(stream is not None, "unreadable unit template")
@@ -1493,6 +1498,7 @@ def create_plan(
     nightly: bool = False,
     unattended: dict[str, Any] | None = None,
     refused_plans: tuple[str, ...] = (),
+    _rollback: bool = False,
 ) -> Path:
     """Generate private evidence without changing the installed files."""
     old_config = Path(old["claude_config"])
@@ -1568,9 +1574,25 @@ def create_plan(
             for unit in installation["restart_order"] + [installation["monitor_service"]]
         )
     )
-    for unit, content in _templates(new).items():
+    for unit, content in _templates(new, rollback=_rollback).items():
         path = units_dir / unit
         before = _file_bytes(path)
+        if unit == SLOT_TEMPLATE and before is None:
+            # Slot one runs on the existing generic worker. Bind absence in all
+            # snapshots so neither installation nor recovery can adopt a new file.
+            count = hub_config.get("antigravity_worker_count", 1)
+            units = installation["config_only_units"] + installation["untouched_units"]
+            need(
+                type(count) is int
+                and count == 1
+                and all(unit + ".d" not in _applicable_dropin_dirs(u) for u in units)
+                and unit + ".d" not in scope_dirs,
+                "missing required Antigravity slot template",
+            )
+            _check_template_instances(unit, [], runner)
+            files.append(("base_guard", path, None, None))
+            continue
+        need(content is not None, "missing rollback slot template")
         if unit in installation["untouched_units"] or unit in BASE_UNITS[-2:]:
             need(before == content, "protected unit template changed: " + unit)
         if unit + ".d" not in scope_dirs:
@@ -1593,7 +1615,13 @@ def create_plan(
                 "base_guard",
                 "manifest",
             }:
-                need(before is not None, "missing managed file: " + str(path))
+                need(
+                    before is not None
+                    or (
+                        kind == "base_guard" and path == units_dir / SLOT_TEMPLATE and after is None
+                    ),
+                    "missing managed file: " + str(path),
+                )
             entry: dict[str, Any] = {
                 "kind": kind,
                 "path": str(path),
@@ -1679,7 +1707,7 @@ def _add_rollback_plan(
     target: dict[str, Any],
     runner: Callable[..., Any],
 ) -> None:
-    other_dir = create_plan(installation, old, target, runner)
+    other_dir = create_plan(installation, old, target, runner, _rollback=True)
     try:
         other = verify_saved_plan(other_dir)
         entries = {entry["path"]: entry for entry in plan["files"]}
@@ -2129,6 +2157,9 @@ def _check_window_dependencies(plan: dict[str, Any], manager: Any) -> None:
     )
     for entry in plan["files"]:
         path = Path(entry["path"])
+        if entry["kind"] == "base_guard" and path.name == SLOT_TEMPLATE and entry["before"] is None:
+            need(_file_bytes(path) is None, "unexpected Antigravity slot template")
+            _check_template_instances(SLOT_TEMPLATE, [], manager.runner)
         if entry["kind"] == "dropin" and path.parent.name.endswith("@.service.d"):
             _check_template_instances(path.parent.name[:-2], plan["restart_order"], manager.runner)
 
