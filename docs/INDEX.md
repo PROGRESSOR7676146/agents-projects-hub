@@ -71,6 +71,8 @@ live acceptance.
 
 ## Research proposals
 
+- [Antigravity ACP prototype](research/ANTIGRAVITY_ACP.md) — offline dialogue and
+  cancellation checks with a local model fixture, outside the Hub runtime.
 - [Agent scoring and resource-aware allocation](research/AGENT_SCORING_AND_ALLOCATION.ru.md)
   — metrics, comparative trials, subscription constraints and Jev assessment;
   the [product foundation](product/EVALUATION_AND_ALLOCATION.md) is accepted,
