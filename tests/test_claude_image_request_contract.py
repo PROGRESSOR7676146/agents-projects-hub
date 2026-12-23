@@ -16,7 +16,7 @@ from tests.claude_image_request_contract import (
     validate_image_request,
     validate_missing_session_result,
 )
-from tests.claude_image_session_actor import ImageServer
+from tests.claude_image_session_actor import ImageServer, expected_image_request
 from tests.claude_native_request_contract import (
     HEAD_HEADERS,
     ExpectedNativeRequest,
@@ -51,6 +51,20 @@ class ClaudeImageRequestTests(unittest.TestCase):
 
     def validate(self, body: dict, phase: int = 0) -> None:
         validate_image_request(json.dumps(body).encode(), self.expected, phase, uid=1234)
+
+    def test_image_cli_requires_the_entire_appended_contract_and_vendor_scaffold(self) -> None:
+        expected = expected_image_request()
+        body = valid_body()
+        body["messages"] = expected_messages(expected, 0, uid=1234)
+        body["system"][1]["text"] = expected.vendor_system
+        body["system"][2]["text"] = expected.system_prompt
+        validate_image_request(json.dumps(body).encode(), expected, 0, uid=1234)
+        for index in (1, 2):
+            original = body["system"][index]["text"]
+            body["system"][index]["text"] = original[:-1]
+            with self.assertRaises(NativeRequestContractError):
+                validate_image_request(json.dumps(body).encode(), expected, 0, uid=1234)
+            body["system"][index]["text"] = original
 
     def test_fresh_and_resumed_requests_validate(self) -> None:
         self.validate(self.body())

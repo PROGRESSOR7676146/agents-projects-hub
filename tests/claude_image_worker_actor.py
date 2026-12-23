@@ -10,7 +10,6 @@ import os
 import shutil
 import sys
 from contextlib import redirect_stdout
-from datetime import datetime, timezone
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -31,7 +30,6 @@ from tests.claude_native_request_contract import (
     ExpectedNativeRequest,
     NativeRequestContractError,
     _strict_json,
-    environment_text,
     validate_request_body,
 )
 from tests.native_process_capture import NativeCaptureError
@@ -247,7 +245,12 @@ def corrupt_case(argv: list[str], expected: ExpectedNativeRequest, index: int) -
                 try:
                     owned_capture(argv, env, stdin_data=frame, timeout=40)
                 except ClaudeStreamError as error:
-                    if str(error) != "claude image input was replaced or omitted":
+                    # The stream reader adds a bounded event shape to its wrapper.
+                    # Require the exact rejection from the underlying receipt.
+                    if not (
+                        isinstance(error.__cause__, ClaudeStreamError)
+                        and str(error.__cause__) == "claude image input was replaced or omitted"
+                    ):
                         raise NativeCaptureError("native_corrupt_image_guard_unproven") from None
                 else:
                     raise NativeCaptureError("native_corrupt_image_guard_unproven")
@@ -349,12 +352,7 @@ def main() -> None:
         actor.main()
     base = json.loads(captured.getvalue())
     argv = json.loads(sys.argv[3]) + ["--replay-user-messages"]
-    expected = ExpectedNativeRequest(
-        "2.1.285",
-        environment_text(
-            "Linux " + os.uname().release, datetime.now(timezone.utc).date().isoformat()
-        ),
-    )
+    expected = actor.expected_image_request()
     maximum_case(argv, expected)
     cases = (
         (image(b"\x89PNG\r\n\x1a\n", "image/png"),),

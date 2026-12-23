@@ -92,7 +92,15 @@ class ClaudeMaterialInputTests(unittest.TestCase):
         self.assertIn("no accepted native image-input", prepared.prompt_suffix)
         self.assertIn("no accepted native image-input", prepared.visible_notice)
 
-    def test_supported_class_size_and_aggregate_exclusions_are_visible(self) -> None:
+    def test_exact_file_and_album_limits_do_not_reencode(self) -> None:
+        large = PNG + b"x" * (2 * 1024 * 1024 - len(PNG))
+        prepared = self.prepare((self.record(large), self.record(large, position=2)))
+        self.assertEqual([image.data for image in prepared.claude_images], [large, large])
+        self.assertEqual(prepared.visible_notice, "")
+
+    def test_unconvertible_parts_do_not_displace_a_small_late_original(self) -> None:
+        # The three large inputs have a PNG signature but no decodable pixels.
+        # All exceed their album shares. The small original needs no conversion.
         large = PNG + b"x" * (2 * 1024 * 1024 - len(PNG))
         records = (
             self.record(b"GIF89afictional", "image/gif", 1),
@@ -102,9 +110,12 @@ class ClaudeMaterialInputTests(unittest.TestCase):
             self.record(position=5),
         )
         prepared = self.prepare(records)
-        self.assertEqual([image.position for image in prepared.claude_images], [3, 4])
-        self.assertEqual(len(prepared.notices), 3)
-        for name in ("image-1.png", "image-2.png", "image-5.png"):
+        self.assertEqual([image.position for image in prepared.claude_images], [5])
+        self.assertEqual(prepared.claude_images[0].data, PNG)
+        self.assertEqual(len(prepared.notices), 4)
+        self.assertEqual(prepared.prompt_suffix.count("UNAVAILABLE"), 4)
+        self.assertNotIn("image-5.png", prepared.visible_notice)
+        for name in ("image-1.png", "image-2.png", "image-3.png", "image-4.png"):
             self.assertIn(name, prepared.prompt_suffix)
             self.assertIn(name, prepared.visible_notice)
 

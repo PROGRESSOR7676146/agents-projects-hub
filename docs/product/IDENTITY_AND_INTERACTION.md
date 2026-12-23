@@ -201,6 +201,10 @@ addressing (ADR 0111).
     protected file tools MUST NOT be combined with images. The unconfined `host` profile MAY carry
     images in the initial frame of its streamed input channel, with `claude_stream_input` enabled
     and the same bounds and replay check (ADR 0102).
+  - When original images exceed the Claude byte budget, Hub MAY supply bounded copies
+    from verified snapshots ([ADR 0144](../decisions/0144-claude-image-copies.md)).
+    It MUST identify copies in the provider input and saved visible notice, preserve order
+    and retain the originals until consumption. Conversion failure MUST be visible.
   - Success MUST require an exact caller/session receipt retaining supported image bytes, prompt,
     markers and image count/order; processing may transform bytes, so receipts prove neither pixel
     equivalence nor understanding.

@@ -82,3 +82,22 @@ completion plus notice atomicity, delivery-preparation faults, stale recovery
 after configuration change, legacy unknown availability, backup and migration
 rollback. These gates do not prove full deployed worker/Telegram E2E, real image
 comprehension, human approvals, subscription routing or authority-data custody.
+
+## Oversized inputs
+
+Run `python -m unittest tests.test_claude_image_copies` in the locked development
+environment. Generated fixtures exercise the production Pillow child, exact
+screenshot pixels, orientation, transparency, unsupported animation, decode
+limits, timeout and mixed album allocation. Worker tests cover integrity before
+conversion, delivery recovery, ambiguity, cleanup and the next turn. The
+correlated receipt in the copy test is simulated. The independent opt-in CLI
+tests above require the exact appended Telegram contract and native system
+scaffold, including on resume. For corrupt images the worker witness checks
+the original receipt exception beneath the reader's event diagnostic.
+
+For a readability check, draw known text and digits at 10, 12, 14 and 16 pixels
+on both a plain screenshot and one with a noisy photo region. Compare the same
+crops before and after conversion at a ten-image share of the budget, including
+the image blocks observed at the offline Messages endpoint. Record numeric
+errors separately from letter substitutions. OCR on synthetic crops cannot
+establish model comprehension or the readability of every real input.

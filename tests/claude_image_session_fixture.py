@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from hermes_codex_router import claude_stream
+from hermes_codex_router import claude_stream, telegram_interaction
 from tests.claude_native_transport_fixture import (
     NativeTransportFixtureError,
     _copy_native_binary,
@@ -185,6 +185,11 @@ def run_image_session_fixture(
             argv.extend(
                 package_import_binds(
                     Path(claude_stream.__file__), "/opt/example/hermes_codex_router"
+                )
+            )
+            argv.extend(
+                package_import_binds(
+                    Path(telegram_interaction.__file__), "/opt/example/hermes_codex_router"
                 )
             )
             if worker_input:

@@ -12,6 +12,7 @@ with a new record.
 
 | Decision | Current outcome | Source |
 | --- | --- | --- |
+| Large Claude images | Preserve verified originals and label bounded copies in one album frame. | [ADR 0144](0144-claude-image-copies.md) |
 | Topic worktrees and Codex follow-ups | Optional numeric worktree bindings and exact active-turn input | [ADR 0138](0138-topic-worktrees-and-steering.md) |
 | Local Codex full access | Explicit local `full` uses full access and no approval requests, with fail-closed runtime verification. | [ADR 0096](0096-codex-full-access-profile.md) |
 | Impact-classified incidents and owner paging | The monitor separates work-stopping incidents from noise and pages the owner only for them; analysis starts only from the owner's «Разобрать», never automatically. | [ADR 0084](0084-impact-classified-incidents-and-owner-paging.md) |
