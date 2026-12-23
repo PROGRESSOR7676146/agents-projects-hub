@@ -59,8 +59,10 @@ command.
 ## Model-free nightly release selection
 
 [Supervised recovery](NIGHTLY_HUB_ADMISSION.md#supervised-recovery) has
-isolated fault coverage. The first installation needs a jointly qualified
-runner and kit, followed by interruption, recovery and actual polling checks.
+isolated fault coverage. Qualify the
+[attended return](NIGHTLY_HUB_ADMISSION.md#attend-an-interrupted-supervised-return)
+with the archive runner and sealed kit before activation. Check repeated loss,
+retained work, unchanged archive pins, independent notification and real polling.
 The existing runner still pauses for explicit recovery.
 
 The approved [nightly selection design](../decisions/0123-model-free-nightly-release-selection.md)
