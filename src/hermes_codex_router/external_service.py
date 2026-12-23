@@ -14,7 +14,7 @@ from .diagnostic_log import survived
 from .external_admission import record_external_turn
 from .external_runtime import ExternalCliAdapter, ProviderLimitError, ProviderUnavailableError
 from .hub_config import HubConfig
-from .maintenance_ingress import wait_before_polling
+from .maintenance_ingress import record_poll_stop, wait_before_polling
 from .metadata import format_agent_response
 from .model_evidence import menu_mark, rank_models, refused_note
 from .notice_copy import not_started_notice
@@ -795,9 +795,12 @@ class ExternalAgentService:
                 f"runtime={self.agent.runtime}; polling",
             )
             offset = self.state.get_bot_offset(self.agent.agent_id)
+            empty_poll = False
             while not self._stop.is_set():
                 try:
+                    empty_poll = False
                     updates = self.telegram.updates(offset=offset, timeout=5)
+                    empty_poll = not updates
                     self._record_telegram_poll_success()
                     self._publish_health()
                     for update in updates:
@@ -829,5 +832,13 @@ class ExternalAgentService:
                         activity_state="unknown", error_code="telegram_poll_failed"
                     )
                     self._stop.wait(3)
+            if empty_poll:
+                record_poll_stop(
+                    self.state,
+                    self.agent.agent_id,
+                    getattr(self, "_health_process_start_marker", None),
+                    offset,
+                    self._transport_success_at,
+                )
         finally:
             self._publish_health(activity_state="unknown", error_code="external_service_stopped")

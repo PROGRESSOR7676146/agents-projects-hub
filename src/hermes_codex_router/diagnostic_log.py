@@ -92,6 +92,7 @@ SITES = frozenset(
         "controller.ingress_poll_write",
         "controller.ingress_sample_refused",
         "external_service.health_publish",
+        "maintenance_ingress.stop_receipt",
         "external_worker.antigravity_progress_contention",
         "external_worker.claude_partial_binding",
         "external_runtime.claude_process_observer",
