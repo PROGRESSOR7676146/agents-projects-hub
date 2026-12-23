@@ -10,7 +10,7 @@ from typing import AsyncIterator, Callable
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from .acp_dialogue import MODEL, require
+from .acp_dialogue import MODEL, fingerprint, require
 
 PATH = f"/v1beta/models/{MODEL}:streamGenerateContent?alt=sse"
 
@@ -24,6 +24,7 @@ class ModelGuard:
         self.failed = False
         self.busy = False
         self.responses = 0
+        self.preceding_answer: bytes | None = None
         self.enabled = True
 
     def frame(self, text: str) -> str:
@@ -36,17 +37,29 @@ class ModelGuard:
         return body
 
     @staticmethod
-    def _contains(data: dict, body: str) -> bool:
+    def _position(data: dict, body: str) -> int | None:
         prefix = "<USER_REQUEST>\n" + body + "\n</USER_REQUEST>"
-        return (
-            sum(
-                part.get("text", "").startswith(prefix)
-                for item in data["contents"]
-                if item["role"] == "user"
-                for part in item["parts"]
-            )
-            == 1
-        )
+        matches = [
+            i
+            for i, item in enumerate(data["contents"])
+            if item["role"] == "user"
+            for part in item["parts"]
+            if part.get("text", "").startswith(prefix)
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    @staticmethod
+    def _preceding_answer(data: dict, index: int) -> bytes | None:
+        # An early end_turn can precede the answer text on stdout.
+        # Only compare a digest. Never publish text from HTTP history.
+        if not index:
+            return None
+        previous = data["contents"][index - 1]
+        parts = previous["parts"]
+        if previous["role"] != "model" or any("functionCall" in p for p in parts):
+            return None
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        return fingerprint(text) if text.strip() else None
 
     @asynccontextmanager
     async def serve(self, base: str, token: str, seconds: float) -> AsyncIterator[str]:
@@ -69,9 +82,9 @@ class ModelGuard:
                 try:
                     raw = await req.read()
                     data = json.loads(raw)
-                    require(self._contains(data, self.first))
+                    require(self._position(data, self.first) is not None)
                     require(data["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "LOW")
-                    matched = self.pending and self._contains(data, self.pending)
+                    matched = self._position(data, self.pending) if self.pending else None
                     require(self.enabled)
                     async with client.post(
                         base + PATH,
@@ -82,7 +95,8 @@ class ModelGuard:
                         require(
                             upstream.status == 200 and upstream.content_type == "text/event-stream"
                         )
-                        if matched:
+                        if matched is not None:
+                            self.preceding_answer = self._preceding_answer(data, matched)
                             self.receipt()
                             self.pending = ""
                         out = web.StreamResponse(headers={"Content-Type": "text/event-stream"})

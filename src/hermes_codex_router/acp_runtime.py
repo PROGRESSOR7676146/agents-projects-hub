@@ -95,7 +95,9 @@ class Conversation:
                 continue
             require(packet.get("method") != "elicitation/create")
             count = len(turn.progress)
-            turn.receive(packet)
+            turn.receive(packet, preceding_answer=self.guard.preceding_answer)
+            if packet.get("params", {}).get("update", {}).get("sessionUpdate") == "tool_call":
+                self.guard.preceding_answer = None
             if progress and len(turn.progress) > count:
                 progress(sid, count, turn.progress[-1])
         require(

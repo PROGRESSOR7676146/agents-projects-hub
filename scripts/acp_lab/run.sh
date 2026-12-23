@@ -11,7 +11,7 @@ for scenario in "$@"; do
     entry=fixture
     interpreter=/usr/bin/python3
     extra=()
-    if [[ "$scenario" == worker || "$scenario" == worker-loss ]]; then
+    if [[ "$scenario" == worker || "$scenario" == worker-loss || "$scenario" == worker-tool ]]; then
         entry=worker
         prefix=$(python3 -c 'import sys;print(sys.base_prefix)')
         libs=$(python3 -c 'import sysconfig;print(sysconfig.get_path("purelib"))')

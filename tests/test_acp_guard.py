@@ -64,6 +64,46 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.receipts, [1])
         self.assertEqual(self.calls, [(PATH, "local-only")] * 2)
 
+    async def test_early_prompt_result_then_answer_then_tool(self):
+        from hermes_codex_router.acp_dialogue import Dialogue
+        from tests.test_acp_lab import chunk, reply, update
+
+        turn = Dialogue("example")
+        turn.start("Question A")
+        turn.steer("Read the file")
+        turn.receive(reply(10))
+        turn.receive(chunk("Public A", "a"))
+        correction = self.guard.frame("Read the file")
+
+        def user(text):
+            return {"role": "user", "parts": [{"text": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>"}]}
+
+        data = {
+            "contents": [
+                user(self.first),
+                {
+                    "role": "model",
+                    "parts": [{"text": "hidden", "thought": True}, {"text": "Public A"}],
+                },
+                user(correction),
+            ],
+            "generationConfig": {"thinkingConfig": {"thinkingLevel": "LOW"}},
+        }
+        async with self.http.post(
+            self.url + PATH, headers={"X-Goog-Api-Key": self.guard.key}, json=data
+        ) as r:
+            self.assertEqual(r.status, 200)
+            await r.read()
+        turn.receive(
+            update("tool_call", rawInput="private"), preceding_answer=self.guard.preceding_answer
+        )
+        turn.receive(chunk("Public B", "b"))
+        turn.receive(reply(11))
+        self.assertFalse(turn.progress)
+        self.assertIn("Public A", turn.visible_result())
+        self.assertTrue(turn.visible_result().endswith("Public B"))
+        self.assertNotIn("hidden", turn.visible_result())
+
     async def test_redirect_does_not_ack_or_retry(self):
         self.status = 307
         correction = self.guard.frame("blue")

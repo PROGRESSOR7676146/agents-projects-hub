@@ -55,7 +55,7 @@ Use a Linux checkout with the project virtual environment active, Git and
 a standalone Python installation. Run the following command from the root.
 
 ```bash
-bash scripts/acp_lab/run.sh /home/example/bin/agy worker worker-loss
+bash scripts/acp_lab/run.sh /home/example/bin/agy worker worker-loss worker-tool
 ```
 
 These additional scenarios run the [queued implementation](../decisions/0145-antigravity-acp-queue.md).
@@ -63,7 +63,7 @@ They use the actual Controller, SQLite queue, external worker, ACP binary and HT
 relay inside the same disposable namespaces. The sender uses a recording bot.
 The scripted endpoint holds each of two responses while another Telegram
 update enters the queue. Verify ordered model inputs, one delivered answer,
-then a fresh worker resuming the same native history. The loss scenario cuts
+then a fresh worker resuming the same native history. A tool-first follow-up checks that the earlier public answer survives in the same delivery when the next question starts with a file read. The loss scenario cuts
 the first stream after a correction is reserved. Verify one upstream request,
 two uncertain jobs and an untouched queued tail. The fixture runs outside a
 service manager and cannot prove deployed scope cleanup or live routing.

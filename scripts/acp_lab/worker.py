@@ -75,6 +75,9 @@ def jobs():
 
 
 calls = []
+tool_first = sys.argv[1] == "worker-tool"
+example = base / "example-project" / "example.txt"
+example.write_text("FILE_MARKER")
 
 
 class Gemini(BaseHTTPRequestHandler):
@@ -102,6 +105,12 @@ class Gemini(BaseHTTPRequestHandler):
                 "totalTokenCount": 226,
             },
         }
+        if tool_first and n == 2:
+            response["candidates"][0]["content"]["parts"] = [
+                {"functionCall": {"name": "read_file", "args": {"Path": str(example)}}}
+            ]
+        if tool_first and n == 3:
+            require("FILE_MARKER" in str(data["contents"]))
         payload = ("data: " + json.dumps(response) + "\n\n").encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -110,8 +119,9 @@ class Gemini(BaseHTTPRequestHandler):
         self.wfile.flush()
         if n == 1:
             enqueue(537, "BLUE_MARKER")
-            enqueue(538, "RED_MARKER")
-        if n in (1, 2):
+            if not tool_first:
+                enqueue(538, "RED_MARKER")
+        if n == 1 or (n == 2 and not tool_first):
             until = time.monotonic() + 6
             while jobs()[n][0] != "executing":
                 require(time.monotonic() < until)
@@ -148,6 +158,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Gemini) as server:
     route.chmod(0o600)
     enqueue(536, "INITIAL_MARKER")
     first = run()
+    if tool_first:
+        require(len(calls) == 3 and [row[0] for row in jobs()] == ["completed", "completed"])
+        require("BLUE_MARKER" in calls[1][-1])
+        require(
+            len(first) == 1
+            and first[0].count("Response 1") == 1
+            and first[0].count("Response 3") == 1
+        )
+        server.shutdown()
+        print("tool-first follow-up preserves both answers in one delivery")
+        sys.exit(0)
     if sys.argv[1] == "worker-loss":
         require(
             len(calls) == 1
