@@ -237,9 +237,34 @@ class PrepareTests(WindowFixture):
             directory, offer, binding = prep.qualify(
                 self.install, self.input, host, run=self.runner
             )
-        host.pair.assert_called_once_with(self.new_sha)
-        rehearse.assert_called_once_with(
-            assets["v2.0.0"][1], assets["v3.0.0"][1], same_schema=False
-        )
-        self.assertIsNotNone(binding)
-        admission.check_plan(directory, offer, self.db, self.hub, pair=binding)
+            host.pair.assert_called_once_with(self.new_sha)
+            rehearse.assert_called_once_with(
+                assets["v2.0.0"][1], assets["v3.0.0"][1], same_schema=False
+            )
+            self.assertIsNotNone(binding)
+            admission.check_plan(directory, offer, self.db, self.hub, pair=binding)
+
+            host.refused_plans = (offer.plan_sha256,)
+            retry, fresh, new_pair = prep.qualify(self.install, self.input, host, run=self.runner)
+            self.assertNotEqual(offer.plan_sha256, fresh.plan_sha256)
+            self.assertEqual(
+                deploy.verify_saved_plan(retry),
+                dict(deploy.verify_saved_plan(directory), after_refusal=offer.plan_sha256),
+            )
+            admission.check_plan(retry, fresh, self.db, self.hub, pair=new_pair)
+            with self.assertRaisesRegex(deploy.Refused, "migration pair"):
+                admission.check_plan(retry, fresh, self.db, self.hub, pair=binding)
+            with self.assertRaisesRegex(deploy.Refused, "different attended plan"):
+                admission.check_plan(retry, offer, self.db, self.hub, pair=binding)
+            _, repeated, repeated_pair = prep.qualify(
+                self.install, self.input, host, run=self.runner
+            )
+            self.assertEqual(repeated.plan_sha256, fresh.plan_sha256)
+            self.assertEqual(repeated_pair, new_pair)
+            self.assertEqual(rehearse.call_count, 3)
+            self.assertEqual(host.pair.call_count, 3)
+            host.review.reset_mock()
+            host.refused_plans = (fresh.plan_sha256,)
+            with self.assertRaisesRegex(deploy.Refused, "refused plan"):
+                prep.qualify(self.install, self.input, host, run=self.runner)
+            host.review.assert_not_called()
