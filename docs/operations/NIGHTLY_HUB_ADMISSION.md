@@ -340,3 +340,46 @@ feature-defaults epoch 12 for scoped Antigravity execution, configuration
 semantics 6 for worker count, timeout and optional personal chats, and
 service commands 5 for the extra worker template. Require an attended transition and a compatible
 archive consumer. Keep extra workers and the longer budget opt-in.
+
+### Attend an interrupted supervised return
+
+Include `scripts.hub_supervised_nightly`, `scripts.hub_supervised_return` and
+`scripts.hub_archive_gate` in the qualified importable kit alongside the
+nightly executor. Check imports with its isolated interpreter before sealing.
+Keep the original toolchain for each open window. Never transplant a new
+helper into an older kit.
+
+1. Keep the schedule paused. Preserve the window, journal, per-request watch
+   directory and both service inventories before another observation. Read
+   `supervision-blocked.json` for the first refusal and
+   `supervision-latest.json` for the latest refusal at each location. The
+   watch result includes `first_reason` when blocked. Use `inspect_status`
+   for passive status. A watch can act.
+2. Stop here for a changed or missing hold, a torn journal, an uncertain
+   monitor launch or a missing process with a recorded start. Keep the
+   original evidence and seek independent inspection. Never substitute a
+   matching file, remove a hold by hand or edit the journal.
+3. For an interrupted return after the old files and the manager reload
+   are durable, establish that the previous observer has exited. Under the
+   archive owner's original run lock, call
+   `scripts.hub_supervised_return.complete_return(inst, request, budget, maintenance, consumer, notify=notify)`
+   locally with the same bound request and consumer, a fresh
+   `SupervisedMaintenance`, bounded recovery budget and independent notifier.
+   Never wire this call to a timer or to observer restart. It checks the
+   recorded order, existing processes and held pollers, then starts only
+   services without a recorded attempt. If interrupted again during those
+   starts, inspect the original window again. The original invocation evidence
+   must still match. A return already at `ROLLED_BACK` needs only `watch`.
+4. Require an independently matching baseline archive, released descriptors,
+   a fresh Controller poll and the final receipt. Keep the pause even on a
+   successful return. For `AWAITING_ARCHIVE` use the supervised observer only.
+   After an attempted hand-off it can only check for an exact match. A
+   permanent mismatch requires the archive owner's investigation. Manual gate
+   verification cannot settle this window. Never retry adoption or infer that
+   a write failed from a timeout.
+
+On a disposable stand, interrupt the first, a middle and the last service
+start after process creation. Confirm one start per service and a retained
+post-switch SQLite row. Repeat before process creation, with a pending job,
+a replaced hold and a lost monitor result. Require a blocked outcome for
+each ambiguous case. Save the first and subsequent reports separately.

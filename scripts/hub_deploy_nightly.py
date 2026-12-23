@@ -338,19 +338,7 @@ def observe(installation, request, maintenance):
         return record
 
 
-def readback(installation, request, maintenance, window, data, rows, outcome):
-    """Re-read live inputs with the deploy lock held. Never consult a saved observation."""
-    plan = deploy.verify_saved_plan(request.plan, check_live=False)
-    deploy.need(
-        ticket.digest(plan) == request.plan_sha256 and plan["installation"] == installation,
-        "saved plan differs from the original window",
-    )
-    _verify_plan_toolchain(plan)
-    old = outcome == "ROLLED_BACK"
-    role = "old_runtime" if old else "new_runtime"
-    _match_files(plan, "before" if old else "after")
-    maintenance.verify(window, plan, data, role)
-    view = data["nightly"]["ticket"]["before" if old else "after"]
+def _verify_inputs(plan, maintenance, view):
     for unit, consumer in view["consumers"].items():
         argv = ticket.effective_argv(unit, maintenance.runner)
         deploy.need(
@@ -372,6 +360,22 @@ def readback(installation, request, maintenance, window, data, rows, outcome):
         ),
         "installed backup input projection changed",
     )
+
+
+def readback(installation, request, maintenance, window, data, rows, outcome):
+    """Re-read live inputs with the deploy lock held. Never consult a saved observation."""
+    plan = deploy.verify_saved_plan(request.plan, check_live=False)
+    deploy.need(
+        ticket.digest(plan) == request.plan_sha256 and plan["installation"] == installation,
+        "saved plan differs from the original window",
+    )
+    _verify_plan_toolchain(plan)
+    old = outcome == "ROLLED_BACK"
+    role = "old_runtime" if old else "new_runtime"
+    _match_files(plan, "before" if old else "after")
+    maintenance.verify(window, plan, data, role)
+    view = data["nightly"]["ticket"]["before" if old else "after"]
+    _verify_inputs(plan, maintenance, view)
     snapshot = {} if old else _verify_snapshot(window, plan, data, rows, maintenance.runner)
     if not old and "unattended" in plan:
         ticket.publish_capsule(plan, Path(plan["unattended"]["capsules"]), maintenance.runner)

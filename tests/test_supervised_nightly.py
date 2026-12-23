@@ -301,6 +301,46 @@ class SupervisedTests(fixture.NightlyFixture):
         self.assertEqual(self.archive_calls.count("/adopt"), 1)
         self.assertTrue(self.hold.exists())
 
+    def test_watch_preserves_first_failure_and_reports_the_latest_without_manual_verify(self):
+        self.guarded()
+
+        def refuse(argv, *args, **kwargs):
+            if argv[0] == "/adopt":
+                self.archive_calls.append(argv[0])
+                return gate.Result("timeout", None, b"")
+            return self.consume(argv, *args, **kwargs)
+
+        def watch():
+            return supervised.watch(
+                self.install,
+                self.request,
+                self.budget,
+                self.ops_adapter,
+                self.consumer,
+                notify=lambda outcome: self.notices.append(outcome),
+                executor_finished=lambda: True,
+            )
+
+        with patch.object(gate, "run_consumer", side_effect=refuse):
+            first = watch()
+            path = self.window() / "supervision-blocked.json"
+            original = path.read_bytes()
+            self.assertEqual(first["reason"], "archive adoption unconfirmed")
+            later = watch()
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(later["first_reason"], first["reason"])
+            self.assertIn("check only", later["reason"])
+            self.assertNotIn("verify", later["reason"])
+            latest = supervised._read(self.window() / "supervision-latest.json")
+            self.assertEqual(latest["reason"], later["reason"])
+        self.assertEqual(self.archive_calls, ["/check", "/adopt", "/check", "/check"])
+        self.assertEqual(self.notices, ["INSPECTION_REQUIRED"])
+        self.assertTrue(self.hold.exists())
+        self.pinned = self.new_sha
+        self.assertEqual(watch()["outcome"], "ACCEPTED")
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(self.archive_calls.count("/adopt"), 1)
+
     def test_drift_after_archive_check_keeps_ingress_closed(self):
         self.guarded()
 
@@ -352,6 +392,207 @@ class SupervisedTests(fixture.NightlyFixture):
         self.assertEqual(self.finish(), "INSPECTION_REQUIRED")
         self.assertTrue(self.hold.exists())
         self.assertFalse(self.archive_calls)
+
+    def interrupt_return(self, *, ran=True, index=0):
+        reload_units = self.manager.reload
+
+        def cutover():
+            reload_units()
+            with closing(sqlite3.connect(self.db)) as db, db:
+                db.execute("CREATE TABLE retained (message TEXT)")
+                db.execute("INSERT INTO retained VALUES ('new work')")
+            raise fixture.ProcessLost
+
+        with (
+            patch.object(self.manager, "reload", side_effect=cutover),
+            self.assertRaises(fixture.ProcessLost),
+        ):
+            self.guarded()
+        start = self.manager.start
+        unit = self.install["restart_order"][index]
+
+        def interrupt(name):
+            if ran or name != unit:
+                start(name)
+            if name == unit:
+                raise fixture.ProcessLost
+
+        with (
+            patch.object(self.manager, "start", side_effect=interrupt),
+            self.assertRaises(fixture.ProcessLost),
+        ):
+            self.finish()
+        self.assertEqual(self.finish(), "INSPECTION_REQUIRED")
+        self.assertTrue(self.hold.exists())
+        return unit
+
+    def complete(self):
+        from scripts.hub_supervised_return import complete_return
+
+        fresh = Managed(self.combined_runner, self.manager)
+        fresh.monitor_us = self.ops_adapter.monitor_us
+        self.ops_adapter = fresh
+        return complete_return(
+            self.install,
+            self.request,
+            self.budget,
+            fresh,
+            self.consumer,
+            notify=lambda outcome: self.notices.append(outcome) or "c" * 64,
+        )["outcome"]
+
+    def test_attended_return_only_starts_the_missing_suffix_and_keeps_new_work(self):
+        unit = self.interrupt_return()
+        before = list(self.manager.calls)
+        db_pin = self.db.stat().st_ino
+        self.assertEqual(self.complete(), "ROLLED_BACK")
+        self.assertEqual(
+            self.manager.calls[len(before) :],
+            [
+                ("start", name)
+                for name in (
+                    self.install["controller_unit"],
+                    self.install["monitor_service"],
+                    self.install["monitor_timer"],
+                )
+            ],
+        )
+        self.assertEqual(self.manager.calls.count(("start", unit)), 1)
+        self.assertEqual(self.archive_calls, ["/check"])
+        self.assertFalse(self.hold.exists())
+        self.assertEqual(self.db.stat().st_ino, db_pin)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("SELECT * FROM retained").fetchall(), [("new work",)])
+        calls = list(self.manager.calls)
+        self.assertEqual(self.complete(), "ROLLED_BACK")
+        self.assertEqual(self.finish(), "ROLLED_BACK")
+        self.assertEqual(self.manager.calls, calls)
+        self.assertEqual(self.notices, ["INSPECTION_REQUIRED", "ROLLED_BACK"])
+
+    def assert_return_blocked(self):
+        calls = list(self.manager.calls)
+        archive = list(self.archive_calls)
+        pin = supervised._identity(self.hold)
+        self.assertEqual(self.complete(), "INSPECTION_REQUIRED")
+        self.assertEqual(self.manager.calls, calls)
+        self.assertEqual(self.archive_calls, archive)
+        self.assertEqual(supervised._identity(self.hold), pin)
+        self.assertFalse((self.window() / nightly.RECEIPT).exists())
+
+    def test_attended_return_does_not_replay_unconfirmed_inactive_start(self):
+        self.interrupt_return(ran=False)
+        self.assert_return_blocked()
+
+    def test_attended_return_refuses_active_executor_drift_or_a_foreign_hold(self):
+        self.interrupt_return()
+        self.alive = True
+        self.assert_return_blocked()
+        self.alive = False
+        original = self.hub.read_bytes()
+        self.hub.write_text("changed")
+        self.assert_return_blocked()
+        self.hub.write_bytes(original)
+        foreign = self.hold.with_suffix(".other")
+        foreign.write_bytes(self.hold.read_bytes())
+        foreign.chmod(0o600)
+        os.replace(foreign, self.hold)
+        self.assert_return_blocked()
+
+    def test_attended_return_requires_descriptor_for_already_running_poller(self):
+        self.interrupt_return(index=1)
+        with patch.object(supervised, "holds_descriptor", return_value=False):
+            self.assert_return_blocked()
+        self.assertEqual(self.complete(), "ROLLED_BACK")
+
+    def test_attended_return_cannot_adopt_or_reverse_a_forward_release(self):
+        self.guarded()
+        self.assert_return_blocked()
+
+    def test_another_loss_keeps_the_previous_cohort_and_all_attempt_guards(self):
+        self.interrupt_return()
+        start = self.manager.start
+
+        def lose_second(name):
+            start(name)
+            raise fixture.ProcessLost
+
+        with (
+            patch.object(self.manager, "start", side_effect=lose_second),
+            self.assertRaises(fixture.ProcessLost),
+        ):
+            self.complete()
+        self.assert_return_blocked_by_observer()
+        identity = self.manager.identity
+
+        def replaced(unit):
+            props = identity(unit)
+            if unit == self.install["restart_order"][0]:
+                props["InvocationID"] = "other"
+            return props
+
+        with patch.object(self.manager, "identity", side_effect=replaced):
+            self.assert_return_blocked()
+        self.assertEqual(self.complete(), "ROLLED_BACK")
+        for name in self.install["restart_order"]:
+            self.assertEqual(self.manager.calls.count(("start", name)), 1)
+
+    def assert_return_blocked_by_observer(self):
+        calls = list(self.manager.calls)
+        self.assertEqual(self.finish(), "INSPECTION_REQUIRED")
+        self.assertEqual(self.manager.calls, calls)
+        self.assertTrue(self.hold.exists())
+
+    def test_return_needs_original_archive_pin_and_fresh_poll_after_restart(self):
+        self.interrupt_return()
+        self.pinned = self.new_sha
+        self.assertEqual(self.complete(), "INSPECTION_REQUIRED")
+        calls = list(self.manager.calls)
+        self.assertTrue(self.hold.exists())
+        self.pinned = self.old_sha
+        self.polling = False
+        self.assertEqual(self.complete(), "INSPECTION_REQUIRED")
+        self.assertFalse(self.hold.exists())
+        self.polling = True
+        self.assertEqual(self.finish(), "ROLLED_BACK")
+        self.assertEqual(self.manager.calls, calls)
+        self.assertEqual(self.archive_calls, ["/check"] * 3)
+
+    def test_no_return_after_torn_intent_or_on_unexpected_live_unit(self):
+        self.interrupt_return()
+        controller = self.install["controller_unit"]
+        self.manager.states[controller] = "active"
+        self.assert_return_blocked()
+        self.manager.states[controller] = "inactive"
+        with (self.window() / "journal.jsonl").open("ab") as stream:
+            stream.write(b'{"phase":"before"')
+        self.assert_return_blocked()
+
+    def test_refuse_work_or_expired_budget_before_any_start(self):
+        self.interrupt_return()
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("INSERT INTO provider_jobs VALUES ('example', 'executing')")
+        self.assert_return_blocked()
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE provider_jobs SET status='completed'")
+        self.clock = 301
+        self.assert_return_blocked()
+
+    def test_attended_return_does_not_repeat_lost_monitor(self):
+        self.interrupt_return()
+        start = self.manager.start
+
+        def lost(name):
+            start(name)
+            if name == self.install["monitor_service"]:
+                raise fixture.ProcessLost
+
+        with (
+            patch.object(self.manager, "start", side_effect=lost),
+            self.assertRaises(fixture.ProcessLost),
+        ):
+            self.complete()
+        self.assert_return_blocked()
 
     def test_crash_in_restoration_never_causes_a_second_start(self):
         with (

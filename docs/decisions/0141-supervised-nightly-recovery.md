@@ -17,6 +17,14 @@ operation. It preserves live SQLite and the existing restoration attempt guards.
 Boot or native server replacement requires a separate custody check outside
 this profile. A second loss during an ambiguous restoration requires inspection.
 
+After a second loss, keep automatic recovery fenced. Once the old files and
+manager reload are confirmed, an explicit local inspection can finish the
+remaining service starts. Each recorded start must already have a ready
+process on the original release. Preserve its invocation across the inspection.
+A journal intent without a running process cannot distinguish a lost command
+from a process that started and exited. Neither outcome permits a replay.
+The archive decision and the polling gates still belong to the observer.
+
 Use a distinct journal phase, `AWAITING_ARCHIVE`, after convergence with polling
 held. Older readers see an unfinished window. Only the qualified tools may
 operate on the installation during supervision. Keep the deploy lock out of

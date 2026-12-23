@@ -1,7 +1,7 @@
 """Opt-in interface for a qualified archive runner and its independent recovery service.
 
 The runner supplies the same fixed consumer, exact request and finite budgets in both
-processes. Only the forward service calls execute. A restart always calls finalize.
+processes. Only the forward service calls execute. A restart always calls watch.
 """
 
 from __future__ import annotations
@@ -261,8 +261,9 @@ def _require_closed(window, rows, pollers):
             need(not os.path.lexists(path), "unrecorded ingress hold")
 
 
-def _check_cohort(window, maintenance, pollers, pins, release):
-    cohort = {unit: maintenance.manager.identity(unit) for unit in maintenance.services}
+def _check_cohort(window, maintenance, pollers, pins, release, *, services=None):
+    units = maintenance.services if services is None else services
+    cohort = {unit: maintenance.manager.identity(unit) for unit in units}
     need(
         all(
             p["ActiveState"] == "active" and int(p["MainPID"]) > 0 and p["InvocationID"]
@@ -309,6 +310,10 @@ def _confirm_archive(inst, consumer, observation, forward, lock_fd):
         and body.get("nightly_pending") is False
         and body["adoptable"]["to"]["release_sha"] == observation["git_sha"],
         "archive baseline cannot be confirmed",
+    )
+    need(
+        not os.path.lexists(gate._dispatch_path(inst, consumer, observation)),
+        "archive hand-off already attempted, supervised check only",
     )
     gate._record_dispatch(inst, consumer, observation)
     gate.run_consumer(
@@ -452,11 +457,16 @@ def _release(window, maintenance, pollers, proof):
     raise deploy.Refused("fresh Telegram polling unconfirmed")
 
 
-def _reconcile(inst, request, budget, maintenance, consumer, lock_fd):
+def _reconcile(inst, request, budget, maintenance, consumer, lock_fd, finish_return):
     with deploy._lock(inst):
         window, data, plan, rows = _bound(inst, request, consumer, maintenance)
         need(not gate._read_hold(inst), "another archive hold exists")
-        if rows[-1]["phase"] not in (PENDING, "ACCEPTED", "ROLLED_BACK"):
+        if finish_return is not None:
+            if rows[-1]["phase"] != "ROLLED_BACK":
+                finish_return(window, data, plan, rows, maintenance, budget)
+                rows = deploy._journal_rows(window / "journal.jsonl")
+            need(rows[-1]["phase"] == "ROLLED_BACK", "return incomplete")
+        elif rows[-1]["phase"] not in (PENDING, "ACCEPTED", "ROLLED_BACK"):
             need(
                 not any(
                     row["phase"]
@@ -493,6 +503,19 @@ def _reconcile(inst, request, budget, maintenance, consumer, lock_fd):
 
 def finalize(inst, request, budget, maintenance, consumer, *, notify):
     """The independent host calls this on executor exit and on its own restart. Never execute."""
+    return _finalize(inst, request, budget, maintenance, consumer, notify, None)
+
+
+def _blocked(directory, status):
+    # All callers hold the archive gate. Keep the original file compatible and immutable.
+    first = directory / "supervision-blocked.json"
+    if not os.path.lexists(first):
+        _save(first, status)
+    status["first_reason"] = _read(first)["reason"]
+    _save(directory / "supervision-latest.json", status)
+
+
+def _finalize(inst, request, budget, maintenance, consumer, notify, finish_return):
     budget.recovering = True
     with gate._gate_lock(inst) as lock_fd:
         with deploy._lock(inst):
@@ -504,12 +527,14 @@ def finalize(inst, request, budget, maintenance, consumer, *, notify):
             need(profile["consumer"] == gate.consumer_id(consumer), "archive owner changed")
         if status["outcome"] == UNKNOWN:
             try:
-                status = _reconcile(inst, request, budget, maintenance, consumer, lock_fd)
+                status = _reconcile(
+                    inst, request, budget, maintenance, consumer, lock_fd, finish_return
+                )
             except Exception as exc:
                 status["reason"] = (
                     str(exc) if isinstance(exc, deploy.Refused) else type(exc).__name__
                 )
-                _save(window / "supervision-blocked.json", status)
+                _blocked(window, status)
         return _notify_once(_report_dir(inst, request), status, notify)
 
 
@@ -581,6 +606,8 @@ def watch(inst, request, budget, maintenance, consumer, *, notify, executor_fini
     # A separate gate keeps concurrent hosts from racing the same notification.
     with gate._gate_lock(inst):
         directory = _report_dir(inst, request)
+        if result["outcome"] == UNKNOWN:
+            _blocked(directory, result)
         _save(directory / "result.json", result)
         return _notify_once(directory, result, notify)
 
