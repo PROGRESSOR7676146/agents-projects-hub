@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,16 +44,35 @@ class Supervisor:
             self.manager.states[unit] = "active" if action == "start" else "inactive"
         return True
 
+    def plan(self, request):
+        return dict(
+            generation=7,
+            before=self.pin,
+            tools="d" * 64,
+            until_ns=time.clock_gettime_ns(time.CLOCK_BOOTTIME) + 600_000_000_000,
+        )
+
     def acquire(self, request):
         assert self.current is None
         self.current = request
-        return dict(request=request, before=self.pin, exclusive=True)
+        return dict(request=request, before=self.pin, exclusive=True, generation=8)
 
     def finalize(self, request):
         with d._lock(self.case.install):
             assert self.current == request["reservation"]["request"]
             self.events.append("finalize")
-            return dict(request=request, after="b" * 64 if self.pin == "a" * 64 else "c" * 64)
+            return dict(
+                request=request,
+                writer="e" * 64,
+                after="b" * 64 if self.pin == "a" * 64 else "c" * 64,
+            )
+
+    def closed(self, opening):
+        return dict(
+            opening_sha256=workers.digest(d.canonical_document(opening)),
+            closed=self.bad != "closed",
+            pin=self.pin,
+        )
 
     def prove(self, hold):
         assert self.current is not None
@@ -209,7 +229,7 @@ class PersonalWindows(WindowFixture):
         )
 
     def settle(self, fault=None):
-        return transaction.settle(
+        result = transaction.settle(
             self.input,
             self.pair,
             self.host,
@@ -218,6 +238,13 @@ class PersonalWindows(WindowFixture):
             self.sleeps.append,
             fault=fault,
         )
+
+        self.assertIsNotNone(gate._read_hold(self.install))
+        self.assertEqual(self.finish(), result)
+        return result
+
+    def finish(self):
+        return transaction.finish(self.input, self.pair, self.host, self.consumer)
 
     def test_enable_and_disable_keep_state_and_distinct_windows(self):
         for enabled in (True, False):
@@ -355,3 +382,35 @@ class PersonalWindows(WindowFixture):
         with self.assertRaises(d.Refused):
             self.settle()
         self.assertIsNotNone(gate._read_hold(self.install))
+
+    def test_closed_receipt_and_reopened_polls_both_required(self):
+        handoff = self.change()
+        req = handoff["request"]
+        self.identity = req["target"]
+        initial = req["reservation"]["request"]
+        self.assertEqual(len(set(initial["previous"]["readers"].values())), 3)
+        self.assertEqual(len(set(initial["candidate"]["readers"].values())), 1)
+        self.assertEqual(len(initial["candidate"]["readers"]), 5)
+        self.assertLessEqual(req["deadline_ns"], initial["archive"]["until_ns"])
+        self.host.bad = "opened"
+        with self.assertRaises(d.Refused):
+            self.settle()
+        self.host.bad = "closed"
+        with self.assertRaises(d.Refused):
+            self.finish()
+        self.assertIsNotNone(gate._read_hold(self.install))
+        self.host.bad = ""
+        self.assertEqual(self.finish(), "applied")
+        self.assertIsNone(gate._read_hold(self.install))
+        self.assertEqual(self.host.events.count("finalize"), 1)
+
+    def test_stale_generation_stops_before_drain(self):
+        acquire = self.host.acquire
+        with (
+            patch.object(
+                self.host, "acquire", side_effect=lambda r: acquire(r) | dict(generation=7)
+            ),
+            self.assertRaises(d.Refused),
+        ):
+            self.change()
+        self.assertNotIn("stop", self.host.events)

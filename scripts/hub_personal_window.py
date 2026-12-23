@@ -12,6 +12,7 @@ import os
 import secrets
 import sqlite3
 import stat
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -154,9 +155,14 @@ def _install(path, window, source, target, host, run, sleep, baseline, fault):
     target.check(path)
 
 
+def _now():
+    return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
+
 def _request(path, source, target, consumer, identity):
     return dict(
         operation=secrets.token_hex(32),
+        boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
         consumer=gate.consumer_id(consumer),
         source=identity,
         previous=source.binding(path),
@@ -212,11 +218,24 @@ def change(
             need(host.check("admission", source) is True, "personal admission refused")
             request = _request(path, source, target, consumer, identity)
         _check(consumer, identity)
+        archive = host.plan(request)
+        need(
+            type(archive["generation"]) is int
+            and archive["generation"] >= 0
+            and type(archive["until_ns"]) is int
+            and archive["until_ns"] > _now()
+            and d._HEX.fullmatch(archive["before"])
+            and d._HEX.fullmatch(archive["tools"]),
+            "invalid archive generation, tool bindings or deadline",
+        )
+        request = dict(request, archive=archive)
         reservation = host.acquire(request)
         need(
             reservation["request"] == request
             and reservation["exclusive"] is True
-            and d._HEX.fullmatch(reservation["before"]),
+            and reservation["before"] == archive["before"]
+            and type(reservation["generation"]) is int
+            and reservation["generation"] == archive["generation"] + 1,
             "no durable archive exclusion",
         )
         with d._lock(inst):
@@ -250,10 +269,15 @@ def change(
                 observed["window"] == window.name and observed["manifest_sha256"] == bound,
                 "personal window changed",
             )
-            final = dict(reservation=reservation, target=observed, backups=backups)
+            deadline = min(archive["until_ns"], _now() + 300_000_000_000)
+            need(_now() < deadline, "archive authorization expired")
+            final = dict(
+                reservation=reservation, target=observed, backups=backups, deadline_ns=deadline
+            )
         handoff = host.finalize(final)
         need(
             handoff["request"] == final
+            and d._HEX.fullmatch(handoff["writer"])
             and d._HEX.fullmatch(handoff["after"])
             and handoff["after"] != reservation["before"],
             "invalid archive proposal",
@@ -262,7 +286,8 @@ def change(
             need(
                 gate._read_hold(inst) == hold
                 and gate.window_identity(target.check(path)["installation"]) == observed
-                and host.check("dispatch", handoff) is True,
+                and host.check("dispatch", handoff) is True
+                and _now() < deadline,
                 "personal observation changed",
             )
             gate._record_dispatch(
@@ -319,6 +344,7 @@ def settle(path, pair, host, consumer, run, sleep, *, fault=None):
         hold = gate._read_hold(inst)
         with d._lock(inst):
             bound = _bound(path, pair, consumer, hold, inst)
+        need("opening" not in hold, "personal window already verified; inspect opening")
         proof = host.prove(hold)
         reservation = hold["reservation"]
         request = reservation["request"]
@@ -400,6 +426,57 @@ def settle(path, pair, host, consumer, run, sleep, *, fault=None):
                     "archive inputs changed",
                 )
             need(host.check("confirmed", side) is True, "personal services or hold changed")
-            gate._receipt(inst, "personal", dict(hold=hold, proof=proof))
-            gate._clear_hold(inst)
+            # The archive exclusion outlives ingress release. This receipt
+            # authorizes inspection for opening, never an automatic retry.
+            opening = dict(proof=proof, identity=identity, window=latest)
+            gate._write_hold(inst, dict(hold, opening=opening))
             return result
+
+
+def finish(path, pair, host, consumer):
+    """Read final closure after the supervisor verified every reopened poller."""
+    inst = pair[0].read()["installation"]
+    with gate._gate_lock(inst):
+        hold = gate._read_hold(inst)
+        need(hold and "opening" in hold, "no verified personal opening")
+        opening = hold["opening"]
+        proof = opening["proof"]
+        original = {k: v for k, v in hold.items() if k != "opening"}
+        need(
+            proof["hold_sha256"] == digest(d.canonical_document(original))
+            and proof["outcome"] in ("applied", "cancelled"),
+            "opening evidence differs",
+        )
+        with d._lock(inst):
+            source, target, _, _, _ = _bound(path, pair, consumer, hold, inst)
+            side = target if proof["outcome"] == "applied" else source
+            side.check(path)
+            need(
+                d.last_window(inst) == opening["window"] and host.check("opened", side) is True,
+                "fresh poll evidence missing",
+            )
+        closed = host.closed(opening)
+        need(
+            closed["closed"] is True
+            and closed["pin"] == proof["pin"]
+            and closed["opening_sha256"] == digest(d.canonical_document(opening)),
+            "unconfirmed archive closure",
+        )
+        _check(consumer, opening["identity"])
+        with d._lock(inst):
+            need(
+                gate._read_hold(inst) == hold and d.last_window(inst) == opening["window"],
+                "opening changed",
+            )
+            _bound(path, pair, consumer, hold, inst)
+            side.check(path)
+            identity = opening["identity"]
+            need(
+                digest(d._private_bytes(Path(identity["manifest_path"])))
+                == identity["manifest_sha256"]
+                and host.check("opened", side) is True,
+                "open inventory changed",
+            )
+            gate._receipt(inst, "personal", dict(hold=hold, closed=closed))
+            gate._clear_hold(inst)
+            return proof["outcome"]

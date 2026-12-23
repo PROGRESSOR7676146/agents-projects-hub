@@ -114,7 +114,16 @@ class Side(workers.Side):
     def binding(self, path):
         plan = self.read()
         files = self.inputs(path)
+        # Reader ownership changes across the switch. A nightly release's
+        # unchanged-config projection cannot describe these two maps.
+        readers = {plan["installation"]["controller_unit"]: "shared"}
+        for agent in AGENTS:
+            if self.enabled or agent != "claude":
+                readers[poller(agent)] = (
+                    "shared" if self.enabled or agent == "codex" else agent + "-dm"
+                )
         return dict(
+            readers=readers,
             plan=self.sha256,
             enabled=self.enabled,
             descriptor=digest(self.descriptor),

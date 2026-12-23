@@ -82,7 +82,9 @@ and the [restart procedure](HUB_RESTART.ru.md).
    arms recovery and an independent notification path, and checks that
    admissions, deliveries, maintenance, other writers and outstanding
    Telegram updates are accounted for. Pin the exact source window.
-   `acquire` must durably reserve that operation at the archive, compare
+   The read-only `plan` pins the archive generation, source hash, exact
+   tool inventory hash and window deadline. The request includes the boot
+   ID and both reader maps. `acquire` must durably reserve that operation at the archive, compare
    the complete source hash and both command maps, and exclude **every**
    other writer even after lock loss. Keep the reservation independently
    recoverable if the Hub hold has not yet been published. If there is
@@ -102,8 +104,13 @@ and the [restart procedure](HUB_RESTART.ru.md).
    Gateway must retain its original identity.
 4. `finalize` is a read-only proposal outside the deploy lock. Bind both
    windows, both plans, the three backup hashes and both full archive hashes.
-   Submit the returned handoff once over the qualified protected channel,
-   with the same backup lock and a bounded lifetime. Never dispatch from
+   Pin the executor identity and one fixed CLOCK_BOOTTIME deadline within
+   the window and at most 300 seconds ahead. Submit the handoff once with
+   a duplicate of the same open backup lock as FD 9. Close without unlocking.
+   Inheritance alone cannot serialize two children. The archive must open
+   an independent second lock for every writer, consume authorization
+   before replacement, recheck the deadline and retain the generation
+   after closure. Never dispatch from
    recovery. `settle` calls `prove` for the exact operation and SHA-256 of
    the canonical hold. Require independent persistent intent and outcome
    evidence. Bytes alone or a process exit are insufficient. Only a sealed
@@ -112,12 +119,16 @@ and the [restart procedure](HUB_RESTART.ru.md).
    closed. Notify independently and retain delivery status. Reconcile
    outstanding actions and the same hold before resuming a partial return.
 5. Recheck the confirmed inventory, guard and receipt under exclusion.
-   Only the supervisor can release the archive reservation and then open
-   admission. Verify descriptor closure and a new successful Telegram poll
+   The supervisor can open admission after both sides agree. Keep the
+   archive reservation through reopening. Verify descriptor closure and
+   a new successful Telegram poll
    by every exact PID on the clean release. Legacy Codex now publishes
    `external-ingress-codex-dm` separately. A Controller heartbeat or local
    cursor is insufficient. Older readers without that evidence require
-   independent proof before qualification. Inspect the first regular
+   independent proof before qualification. Only the archive owner can close
+   the reservation after checking this evidence. `finish` reads that exact
+   closure without resubmission and clears the Hub hold after another
+   independent check. Inspect the first regular
    state and workspace archives and recover a draft in isolation.
 
 An accepted enable or disable is a new installation baseline. Reverse it
