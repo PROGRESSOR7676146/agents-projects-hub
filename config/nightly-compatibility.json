@@ -4,7 +4,7 @@
   "claude_store": 2,
   "configuration_semantics": 6,
   "credentials": 1,
-  "feature_defaults": 12,
+  "feature_defaults": 13,
   "service_commands": 5,
-  "source_sha256": "608010d29ec9950c9fcee74fe68d667aceae33bef90dbdcf78dbee010996682d"
+  "source_sha256": "0d9d9d25cbc4eea258da49deb108c4f7c3071bc1282ba9285c56107e2a1f4cd3"
 }

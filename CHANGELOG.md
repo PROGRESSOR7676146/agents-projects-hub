@@ -5,11 +5,16 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
-- Allow upgrades on single-worker Antigravity installations that never had an
-  extra worker template. Preserve its absence through migration and rollback.
+## [0.11.77] - 2026-12-23
 
 - Let the owner's project direct chat run alongside independent topic worktrees.
   General and the direct chat still take turns in the main checkout.
+- Recover saved Claude answers after a worker lease expires. Show remaining
+  context in `/status` when Claude reports it for the latest turn.
+- Preserve an absent extra Antigravity worker template through upgrade and
+  rollback on single-worker installations.
+- Add checks for isolated Codex CLI switches and a local inspection step for
+  interrupted service recovery. Both procedures require separate activation.
 
 ## [0.11.76] - 2026-12-22
 

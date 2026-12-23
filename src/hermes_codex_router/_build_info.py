@@ -1,6 +1,6 @@
 """Development fallback overwritten in wheel builds by ``setup.py``."""
 
-PACKAGE_VERSION = "0.11.76"
+PACKAGE_VERSION = "0.11.77"
 GIT_SHA: str | None = None
 BUILT_AT: str | None = None
 CLEAN_TREE = False

@@ -341,6 +341,12 @@ semantics 6 for worker count, timeout and optional personal chats, and
 service commands 5 for the extra worker template. Require an attended transition and a compatible
 archive consumer. Keep extra workers and the longer budget opt-in.
 
+Version 0.11.77 uses feature-defaults epoch 13. On projects with topic
+worktrees, the owner’s project direct chat can now run alongside those
+worktrees without further configuration. General and the direct chat still
+share the main checkout. Use an attended transition from 0.11.76 and
+qualify the matching kit before unattended updates.
+
 ### Attend an interrupted supervised return
 
 Include `scripts.hub_supervised_nightly`, `scripts.hub_supervised_return` and
