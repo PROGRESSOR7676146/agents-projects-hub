@@ -753,6 +753,7 @@ class PersonalWindows(WindowFixture):
             elif action == "reader":
                 self.host.bad = "opened"
             else:
+                assert isinstance(action, Path)
                 action.write_bytes(action.read_bytes() + b" ")
             return True
 
