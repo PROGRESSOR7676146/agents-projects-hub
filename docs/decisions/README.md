@@ -170,3 +170,4 @@ introduces a durable trade-off whose rationale must outlive its implementation.
 - [0141. Supervised nightly recovery](0141-supervised-nightly-recovery.md) — recover an interrupted same-schema window and verify the archive and Telegram polling before completion.
 - [0142. Scoped Antigravity turns and native input](0142-antigravity-turns.md) — worker scope, stream, verified file snapshots and model-free return.
 - [0143. Persistent personal chats](0143-personal-chats.md) — scope private work by receiving bot and owner.
+- [0149. Independent personal window confirmation](0149-personal-window-confirmation.md) — keep later writers out until the original decision is durable.

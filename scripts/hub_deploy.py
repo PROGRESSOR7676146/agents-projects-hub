@@ -2391,6 +2391,59 @@ def _archive_hold_hint(path: Path, suffix: str) -> str:
     return fallback
 
 
+def _personal_receipt_path(installation, operation):
+    need(isinstance(operation, str) and _HEX.fullmatch(operation), "invalid personal operation")
+    return Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / f"personal-confirmed-{operation}.json"
+
+
+def _personal_receipt(installation, operation, generation):
+    """Shared by admission and independent readback. Caller holds deploy.lock."""
+    path = _personal_receipt_path(installation, operation)
+    need(path.is_file(), "awaiting personal window supervisor confirmation")
+    raw = _private_bytes(path)
+    try:
+        record = json.loads(raw)
+        decision = record["decision"]
+        proof = decision["hold"]["opening"]["proof"]
+        reservation = decision["hold"]["reservation"]
+        observed = decision["observation"]
+        matches = (
+            _same(
+                decision["binding"],
+                dict(
+                    operation=operation,
+                    generation=generation,
+                    reservation_sha256=hashlib.sha256(canonical_document(reservation)).hexdigest(),
+                ),
+            )
+            and _same(decision["window"], decision["hold"]["opening"]["window"])
+            and _same(reservation["generation"], generation)
+            and reservation["request"]["operation"]
+            == proof["operation"]
+            == observed["operation"]
+            == operation
+            and _same(observed["generation"], generation)
+            and decision["outcome"] == proof["outcome"]
+            and decision["hold_sha256"]
+            == hashlib.sha256(canonical_document(decision["hold"])).hexdigest()
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise Refused("damaged personal window supervisor confirmation") from exc
+    need(
+        matches
+        and type(generation) is int
+        and type(decision.get("generation")) is int
+        and generation == decision["generation"]
+        and operation == decision.get("operation")
+        and decision["outcome"] in ("applied", "cancelled")
+        and path.stat().st_nlink == 1
+        and canonical_document(record) == raw
+        and hashlib.sha256(canonical_document(decision)).hexdigest() == record.get("sha256"),
+        "invalid personal window supervisor confirmation",
+    )
+    return decision
+
+
 def _unfinished(
     installation: dict[str, Any], input_path: str | None = None, *, hold: bool = True
 ) -> None:
@@ -2400,6 +2453,8 @@ def _unfinished(
     hold_path = Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / "hold.json"
     if hold and os.path.lexists(hold_path):
         raise Refused("archive consumer hold; " + _archive_hold_hint(hold_path, suffix))
+    if hold and os.path.lexists(hold_path.with_name("personal-hold.kind")):
+        raise Refused("missing personal hold; use the personal window supervisor")
     for path in sorted(Path(installation["ops_dir"]).glob("window-*")):
         rows = _journal_rows(path / "journal.jsonl")
         if not rows or rows[-1]["phase"] not in WINDOW_DONE:
@@ -2416,6 +2471,15 @@ def _unfinished(
             if any(_amendment_state(item) != "REVERTED" for item in _amendments(path)):
                 command += " --drop-amendments"
             raise Refused("unfinished window; run " + command + suffix)
+        if hold and "personal" in rows[-1]:
+            binding = rows[-1]["personal"]
+            decision = _personal_receipt(installation, binding["operation"], binding["generation"])
+            need(
+                _same(decision["binding"], binding)
+                and decision["window"] == {"id": path.name, "state": rows[-1]["phase"]}
+                and (decision["outcome"] == "applied") == (rows[-1]["phase"] == "ACCEPTED"),
+                "different personal window supervisor confirmation",
+            )
         if rows[0].get("supervised"):
             _require_supervised_receipt(path, rows)
         # A release rollback drops the window's amendments, finished or not.
