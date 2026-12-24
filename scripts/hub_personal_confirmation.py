@@ -144,6 +144,22 @@ def _bound(path, pair, observer, consumer, hold, inst):
     )
 
 
+def _recheck(path, pair, observer, consumer, hold, inst, observation):
+    opening = hold["opening"]
+    if "handoff" in hold:
+        root = Path(inst["ops_dir"]) / opening["window"]["id"]
+        need(window._snapshots_match(root, hold), "personal snapshots changed")
+    _bound(path, pair, observer, consumer, hold, inst)
+    _polls(opening, observation)
+    raw = d.canonical_document(hold) + b"\n"
+    pending = gate._hold_path(inst)
+    need(
+        d._private_bytes(pending) == raw and pending.stat().st_nlink == 1,
+        "personal hold changed before release",
+    )
+    return digest(raw)
+
+
 def confirm(path, pair, observer, consumer, *, operation, generation):
     """An independent observer reads existing evidence. It cannot perform archive closure."""
     inst = pair[0].read()["installation"]
@@ -165,9 +181,7 @@ def confirm(path, pair, observer, consumer, *, operation, generation):
         window._check(consumer, opening["identity"])
         observation = observer.observe(opening)
         with d._lock(inst):
-            need(d._same(gate._read_hold(inst), hold), "personal hold changed")
-            _bound(path, pair, observer, consumer, hold, inst)
-            _polls(opening, observation)
+            held = _recheck(path, pair, observer, consumer, hold, inst, observation)
             receipt = d._personal_receipt_path(inst, operation)
             if not os.path.lexists(receipt):
                 decision = dict(
@@ -192,6 +206,19 @@ def confirm(path, pair, observer, consumer, *, operation, generation):
                 "different personal confirmation",
             )
             d._sync_dir(receipt.parent)
-            need(d._same(gate._read_hold(inst), hold), "personal hold changed before release")
+            fingerprint = _hash(dict(decision=saved, sha256=_hash(saved)))
+        # The external supervisor owns backup exclusion across both lock scopes.
+        # No archive call may run under deploy.lock, including during recovery.
+        need(
+            observer.verify_held(operation, generation, held, fingerprint) is True,
+            "archive has not verified held personal decision",
+        )
+        with d._lock(inst):
+            _recheck(path, pair, observer, consumer, hold, inst, observation)
+            need(
+                d._same(d._personal_receipt(inst, operation, generation), saved)
+                and digest(d._private_bytes(receipt)) == fingerprint,
+                "personal decision changed before release",
+            )
             gate._clear_hold(inst)
             return saved["outcome"]

@@ -89,6 +89,16 @@ class Supervisor:
             polls={unit: dict(who, success_ns=now) for unit, who in opening["cohort"].items()},
         )
 
+    def verify_held(self, operation, generation, hold_sha256, receipt_sha256):
+        inst = self.case.install
+        with d._lock(inst):
+            path = d._personal_receipt_path(inst, operation)
+            return (
+                d._personal_receipt(inst, operation, generation)["operation"] == operation
+                and workers.digest(gate._hold_path(inst).read_bytes()) == hold_sha256
+                and workers.digest(path.read_bytes()) == receipt_sha256
+            )
+
     def closed(self, opening):
         return dict(
             opening_sha256=workers.digest(d.canonical_document(opening)),
@@ -687,6 +697,81 @@ class PersonalWindows(WindowFixture):
                 confirmation.inspect(self.install, **key)
         receipt.write_bytes(original)
         d._unfinished(self.install)
+
+    def test_every_reserved_snapshot_must_survive_until_release(self):
+        key = self.prepare_confirmation()
+        self.stage_confirmation()
+        root = Path(self.install["ops_dir"]) / self.source
+        for name in ("state.db", "opencode-dm.db", "antigravity-dm.db"):
+            snapshot = root / name
+            data = snapshot.read_bytes()
+            snapshot.write_bytes(data + b"changed")
+            with self.assertRaises(d.Refused):
+                self.confirm(**key)
+            self.assertEqual(confirmation.inspect(self.install, **key)["state"], "pending")
+            snapshot.write_bytes(data)
+        self.assertEqual(self.confirm(**key), "applied")
+
+    def test_archive_reads_exact_held_bytes_without_deploy_lock_before_release(self):
+        key = self.prepare_confirmation()
+        self.stage_confirmation()
+        path = gate._hold_path(self.install)
+        receipt = d._personal_receipt_path(self.install, key["operation"])
+        raw = path.read_bytes()
+        path.write_bytes(raw + b"\n")
+        with self.assertRaises(d.Refused):
+            self.confirm(**key)
+        path.write_bytes(raw)
+        for unknown in (False, None, 1):
+            with (
+                patch.object(self.host, "verify_held", return_value=unknown),
+                self.assertRaises(d.Refused),
+            ):
+                self.confirm(**key)
+            self.assertEqual(confirmation.inspect(self.install, **key)["state"], "recorded")
+            self.assertEqual(path.read_bytes(), raw)
+        saved = receipt.read_bytes()
+        with patch.object(self.host, "verify_held", wraps=self.host.verify_held) as check:
+            self.assertEqual(self.confirm(**key), "applied")
+        check.assert_called_once_with(
+            key["operation"], key["generation"], workers.digest(raw), workers.digest(saved)
+        )
+        self.assertEqual(receipt.read_bytes(), saved)
+
+    def test_recheck_after_held_read_before_removing_hold(self):
+        key = self.prepare_confirmation()
+        self.stage_confirmation()
+        path = gate._hold_path(self.install)
+        receipt = d._personal_receipt_path(self.install, key["operation"])
+        snapshot = Path(self.install["ops_dir"]) / self.source / "state.db"
+        raw, data = path.read_bytes(), snapshot.read_bytes()
+        now = time.time_ns
+
+        def drift(*args):
+            if action == "age":
+                clock.side_effect = lambda: now() + 61_000_000_000
+            elif action == "reader":
+                self.host.bad = "opened"
+            else:
+                action.write_bytes(action.read_bytes() + b" ")
+            return True
+
+        for action in ("age", "reader", path, receipt, snapshot):
+            with (
+                patch.object(time, "time_ns", side_effect=now) as clock,
+                patch.object(self.host, "verify_held", side_effect=drift),
+                self.assertRaises(d.Refused),
+            ):
+                self.confirm(**key)
+            self.assertTrue(path.exists())
+            with self.assertRaises(d.Refused):
+                d._unfinished(self.install)
+            self.host.bad = ""
+            if action == receipt:
+                receipt.write_bytes(receipt.read_bytes()[:-1])
+            path.write_bytes(raw)
+            snapshot.write_bytes(data)
+        self.assertEqual(self.confirm(**key), "applied")
 
     def test_confirmation_rechecks_live_binding_and_pending_writes(self):
         key = self.prepare_confirmation()
