@@ -180,6 +180,56 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
         self.assertIsNotNone(persistent_root_blocker(state._connection, topic_id=job.topic_id))
         self.assertFalse(worker.run_cycle())
 
+    def serial_adapter(self, *, missing=False, late=False, blocked=False):
+        return self.script_adapter(
+            "def result(text): emit(dict(type='result',subtype='success',is_error=False,session_id=native,result=text))\n"
+            "for _ in range(2): emit(dict(json.loads(sys.stdin.readline()),isReplay=True))\n"
+            "last=json.loads(sys.stdin.readline())\n"
+            + ("result('First answer')\n" if late else "")
+            + ("sys.exit(0)\n" if missing else "emit(dict(last,isReplay=True))\n")
+            + ("import time; time.sleep(30)\n" if blocked else "")
+            + "result('Correction answer')\nassert sys.stdin.read()==''\n"
+        )
+
+    def test_serial_corrections_one_result_owner_or_no_replay_on_lost_last_echo(self) -> None:
+        for late in (False, True):
+            for missing in (False, True):
+                with self.subTest(late=late, missing=missing):
+                    self.setUp()
+                    jobs = [self.fixture.enqueue(i) for i in range(1, 4)]
+                    worker = self.worker(self.serial_adapter(missing=missing, late=late))
+                    state = worker.state
+                    self.assertTrue(worker.run_cycle())
+                    self.assertFalse(worker.run_cycle())
+                    self.assertEqual(
+                        [state.get_provider_job(j).attempt_count for j in jobs], [1] * 3
+                    )
+                    self.assertEqual(
+                        [state.get_provider_job(j).status for j in jobs],
+                        ["indeterminate"] * 3
+                        if missing
+                        else ["result_ready", "completed", "completed"],
+                    )
+                    rows = state._connection.execute(
+                        "SELECT child_job_id,receipt_terminal FROM claude_input_children ORDER BY rowid"
+                    ).fetchall()
+                    self.assertEqual(
+                        [tuple(r) for r in rows],
+                        [(jobs[1], 1), (jobs[2], None if missing else 1 + late)],
+                    )
+                    if not missing:
+                        text = state.get_provider_result(jobs[0]).visible_response
+                        self.assertEqual("First answer" in text, late)
+                        self.assertIn("Correction answer", text)
+                        self.assertEqual(
+                            state._connection.execute(
+                                "SELECT count(*) FROM telegram_outbox"
+                            ).fetchone()[0],
+                            1,
+                        )
+                    assert worker.adapter
+                    self.assertIsNone(worker.adapter._active_process)
+
     def test_current_and_late_native_results_settle_exact_child_and_one_outbox(self) -> None:
         for late in (False, True):
             with self.subTest(late=late):
@@ -195,7 +245,7 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
                     "SELECT * FROM claude_input_runs WHERE parent_job_id=?", (parent,)
                 ).fetchone()
                 self.assertEqual(run["terminal_count"], 2 if late else 1)
-                saved_child = ClaudeCorrectionState(state._connection).child(parent)
+                saved_child = ClaudeCorrectionState(state._connection).children(parent)[0]
                 assert saved_child is not None
                 self.assertEqual(
                     saved_child["receipt_terminal"],
@@ -217,11 +267,11 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
                 self.assertFalse(worker.run_cycle())
 
     def test_status_uses_the_joint_turn_even_when_the_latest_input_is_a_correction(self) -> None:
-        parent, child, tail = [self.fixture.enqueue(i) for i in (1, 2, 3)]
+        parent, child, last = [self.fixture.enqueue(i) for i in (1, 2, 3)]
         worker = self.worker(
             self.script_adapter("""
 first=json.loads(sys.stdin.readline());emit(dict(first,isReplay=True))
-child=json.loads(sys.stdin.readline());emit(dict(child,isReplay=True))
+for _ in range(2): emit(dict(json.loads(sys.stdin.readline()),isReplay=True))
 usage=dict(input_tokens=100,cache_read_input_tokens=24000,cache_creation_input_tokens=900,output_tokens=600)
 msg=dict(id='msg_a',model='example-model',content=[dict(type='text',text='Done')],usage=usage)
 emit(dict(type='assistant',session_id=native,uuid=str(uuid.uuid4()),parent_tool_use_id=None,message=msg))
@@ -233,7 +283,7 @@ assert sys.stdin.read()==''
         self.assertTrue(worker.run_cycle())
         state = worker.state
         self.assertEqual(state.get_provider_job(child).status, "completed")
-        self.assertEqual(state.get_provider_job(tail).status, "queued")
+        self.assertEqual(state.get_provider_job(last).status, "completed")
         topic = state.get_topic(state.get_provider_job(parent).topic_id)
         status = ControllerCommandOrchestrator(worker.config, state).status(topic, None).text
         self.assertIn(
@@ -249,7 +299,7 @@ assert sys.stdin.read()==''
             state = worker.state
             self.assertTrue(worker.run_cycle())
             parent, child = jobs[index : index + 2]
-            binding = ClaudeCorrectionState(state._connection).child(parent)
+            binding = ClaudeCorrectionState(state._connection).children(parent)[0]
             assert binding is not None
             self.assertEqual(binding["child_job_id"], child)
             self.assertEqual(state.get_provider_job(child).status, "completed")
@@ -309,7 +359,7 @@ assert sys.stdin.read()==''
         observed = []
 
         def encode(frame):
-            row = ClaudeCorrectionState(worker.state._connection).child(parent)
+            row = ClaudeCorrectionState(worker.state._connection).pending_child(parent)
             if row is not None and row["input_uuid"] == frame.uuid:
                 observed.append(worker.state.get_provider_job(child).status)
             return original(frame)
@@ -329,7 +379,7 @@ assert sys.stdin.read()==''
                 "UPDATE provider_jobs SET next_attempt_at=? WHERE job_id=?", (deadline, child)
             )
         worker.run_cycle()
-        row = ClaudeCorrectionState(worker.state._connection).child(parent)
+        row = ClaudeCorrectionState(worker.state._connection).children(parent)[0]
         assert row is not None
         self.assertEqual(row["child_job_id"], child)
         self.assertEqual(worker.state.get_provider_job(parent).status, "result_ready")
@@ -399,7 +449,9 @@ assert sys.stdin.read()==''
         def ambiguous_commit():
             with transaction():
                 yield
-            if not injected and ClaudeCorrectionState(worker.state._connection).child(parent):
+            if not injected and ClaudeCorrectionState(worker.state._connection).pending_child(
+                parent
+            ):
                 injected.append(True)
                 raise RuntimeError("Example error after reservation committed")
 
@@ -408,6 +460,51 @@ assert sys.stdin.read()==''
         self.assertEqual(injected, [True])
         self.assertEqual(worker.state.get_provider_job(parent).status, "indeterminate")
         self.assertEqual(worker.state.get_provider_job(child).status, "indeterminate")
+
+    def test_second_reservation_failure_distinguishes_rollback_from_lost_commit_reply(self) -> None:
+        for committed in (False, True):
+            with self.subTest(committed=committed):
+                self.setUp()
+                parent, first, second = [self.fixture.enqueue(i) for i in (1, 2, 3)]
+                worker = self.worker(self.adapter())
+                state = worker.state
+                store = ClaudeCorrectionState(state._connection)
+                transaction = state._immediate_transaction
+                injected = []
+
+                @contextmanager
+                def fail_second():
+                    failed = False
+                    with transaction():
+                        yield
+                        if not injected and len(store.children(parent)) == 2:
+                            injected.append(True)
+                            failed = True
+                            if not committed:
+                                raise RuntimeError("Example rollback")
+                    if failed:
+                        raise RuntimeError("Example lost commit reply")
+
+                # Poll after the first receipt, before the result can close the stream.
+                observe = ClaudeCorrectionInput.observe
+
+                def poll_after_receipt(channel, event):
+                    retain = observe(channel, event)
+                    if len(channel.receipts) == 2 and not injected:
+                        channel.poll()
+                    return retain
+
+                with (
+                    patch.object(state, "_immediate_transaction", new=fail_second),
+                    patch.object(ClaudeCorrectionInput, "observe", new=poll_after_receipt),
+                ):
+                    self.assertTrue(worker.run_cycle())
+                self.assertEqual(injected, [True])
+                self.assertEqual(
+                    [state.get_provider_job(job).status for job in (parent, first, second)],
+                    ["indeterminate"] * 3 if committed else ["result_ready", "completed", "queued"],
+                )
+                self.assertEqual(state.get_provider_job(second).attempt_count, int(committed))
 
     def test_stop_after_child_receipt_requires_established_session(self) -> None:
         for established in (False, True):
@@ -425,17 +522,17 @@ assert sys.stdin.read()==''
                     complete_final_delivery(
                         initial.state, outbox.outbox_id, outbox.lease_token, telegram_message_id=201
                     )
-                parent, child = [self.fixture.enqueue(i) for i in (2, 3)]
-                adapter = self.adapter(blocked=True)
+                parent, child, last = [self.fixture.enqueue(i) for i in (2, 3, 4)]
+                adapter = self.serial_adapter(blocked=True)
                 worker = self.worker(adapter)
                 original = ClaudeCorrectionInput.observe
 
                 def stop(channel, event):
                     retain = original(channel, event)
-                    saved = ClaudeCorrectionState(worker.state._connection).child(parent)
+                    saved = ClaudeCorrectionState(worker.state._connection).children(parent)
                     if (
-                        saved is not None
-                        and saved["input_uuid"] == event.get("uuid")
+                        len(saved) == 2
+                        and len(channel.receipts) == 3
                         and event.get("isReplay") is True
                     ):
                         job = worker.state.get_provider_job(parent)
@@ -456,11 +553,12 @@ assert sys.stdin.read()==''
                     outcome.status, expected, (outcome.error_code, outcome.error_detail)
                 )
                 self.assertEqual(worker.state.get_provider_job(child).status, expected)
+                self.assertEqual(worker.state.get_provider_job(last).status, expected)
                 self.assertIsNone(adapter._active_process)
 
     def test_restart_recovers_saved_aggregate_without_another_invocation(self) -> None:
-        parent, child = [self.fixture.enqueue(i) for i in (1, 2)]
-        adapter = self.adapter(late=True)
+        parent, child, last = [self.fixture.enqueue(i) for i in (1, 2, 3)]
+        adapter = self.serial_adapter(late=True)
         worker = self.worker(adapter)
         with patch.object(
             worker.state,
@@ -479,6 +577,7 @@ assert sys.stdin.read()==''
             self.assertTrue(worker.run_cycle())
         self.assertEqual(worker.state.get_provider_job(parent).status, "result_ready")
         self.assertEqual(worker.state.get_provider_job(child).status, "completed")
+        self.assertEqual(worker.state.get_provider_job(last).status, "completed")
         self.assertIn("First answer", worker.state.get_provider_result(parent).visible_response)
         self.assertIn(
             "Correction answer", worker.state.get_provider_result(parent).visible_response

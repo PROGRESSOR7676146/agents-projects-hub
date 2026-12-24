@@ -40,7 +40,6 @@ class ClaudeRollbackRecoveryTests(unittest.TestCase):
         fixture = self.fixture
         assert self.frame is not None
         with self.state._immediate_transaction():
-            fixture.store.receipt(self.parent, fixture.token, fixture.initial.uuid, 1)
             fixture.store.result(self.parent, fixture.token, 1)
             fixture.store.receipt(self.parent, fixture.token, self.frame.uuid, 2)
             fixture.store.result(self.parent, fixture.token, 2)
@@ -58,7 +57,7 @@ class ClaudeRollbackRecoveryTests(unittest.TestCase):
     def test_reserved_unreceipted_child_retains_uncertainty_and_never_becomes_fifo_work(
         self,
     ) -> None:
-        child = self.fixture.store.child(self.parent)
+        child = self.fixture.store.children(self.parent)[0]
         assert child is not None
         child_before = tuple(child)
         self.expire()
@@ -71,7 +70,7 @@ class ClaudeRollbackRecoveryTests(unittest.TestCase):
                 self.state._connection, topic_id=self.state.get_provider_job(self.parent).topic_id
             )
         )
-        child_after = self.fixture.store.child(self.parent)
+        child_after = self.fixture.store.children(self.parent)[0]
         assert child_after is not None
         self.assertEqual(tuple(child_after), child_before)
         self.assertIsNone(self.fixture.journal.read(self.child))

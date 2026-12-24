@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -20,8 +21,10 @@ INITIAL = "example-initial-task"
 CORRECTION = "example-mid-turn-correction"
 SESSION = "00000000-0000-4000-8000-000000000001"
 INPUT_IDS = ("00000000-0000-4000-8000-000000000001", "019abcde-1234-7fff-8fff-0123456789ab")
+ADDITIONAL = "example-additional-correction"
+ADDITIONAL_ID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "serial.example.com"))
 SCENARIOS = ("tool-loop", "text-final")
-TOOLS = {"tool-loop": "Read", "running-tool": "Bash", "text-final": ""}
+TOOLS = {"serial-tools": "Read", "tool-loop": "Read", "running-tool": "Bash", "text-final": ""}
 COMMAND = "python3 /project/wait_for_correction.py"
 WAIT_FOR_CORRECTION = """import time
 from pathlib import Path
@@ -42,7 +45,7 @@ INPUT_VERSIONS = (ORIGINAL_VERSION, "2.1.316 (Claude Code)", "2.1.357 (Claude Co
 
 def scenarios_for(mode: str) -> tuple[str, ...]:
     if mode == "host-policy":
-        return (*SCENARIOS, "running-tool")
+        return (*SCENARIOS, "running-tool", "serial-tools")
     return SCENARIOS if mode in ("characterize", "owned") else ()
 
 
@@ -76,6 +79,18 @@ def validate_observation(
         "host_files_hidden": True,
         "host_loopback_blocked": True,
     }
+    if scenario == "serial-tools":
+        expected.update(
+            posts=3,
+            initial_in_requests=[True, True, True],
+            correction_in_requests=[False, True, True],
+            additional_in_requests=[False, False, True],
+            tool_result_in_requests=[False, True, True],
+            successful_tool_in_requests=[False, True, True],
+            second_tool_in_requests=[False, False, True],
+            echoed_ids=[*INPUT_IDS, ADDITIONAL_ID],
+            additional_before_first_result=True,
+        )
     if (
         version not in INPUT_VERSIONS
         or scenario not in scenarios_for(mode)
@@ -106,6 +121,8 @@ def run_native_input(
         project = temporary / "project"
         project.mkdir()
         (project / "seed.txt").write_text("example-fictional-seed\n")
+        if scenario == "serial-tools":
+            (project / "more.txt").write_text("example-another-seed\n")
         if scenario == "running-tool":
             (project / "wait_for_correction.py").write_text(WAIT_FOR_CORRECTION)
         sentinel = temporary / "host-sentinel"
@@ -187,10 +204,17 @@ def run_native_input(
         return report
 
 
-def _response(tool: str) -> bytes:
+def _response(tool: str, *, second: bool = False) -> bytes:
     arguments = {"command": COMMAND} if tool == "Bash" else {"file_path": "/project/seed.txt"}
+    if second:
+        arguments = {"file_path": "/project/more.txt"}
     block = (
-        {"type": "tool_use", "id": "toolu_example", "name": tool, "input": {}}
+        {
+            "type": "tool_use",
+            "id": "toolu_more" if second else "toolu_example",
+            "name": tool,
+            "input": {},
+        }
         if tool
         else {"type": "text", "text": ""}
     )
@@ -203,7 +227,7 @@ def _response(tool: str) -> bytes:
         {
             "type": "message_start",
             "message": {
-                "id": "msg_example",
+                "id": "msg_more" if second else "msg_example",
                 "type": "message",
                 "role": "assistant",
                 "model": "claude-opus-5-5",
@@ -323,6 +347,7 @@ def _make_server(
     requests: list[dict[str, Any]],
     counts: dict[str, int],
     lock: Any,
+    additional_written: threading.Event | None = None,
 ) -> HTTPServer:
     # Native model requests are sequential. A single bounded handler also makes
     # shutdown a barrier for all handler activity before the report snapshot.
@@ -379,7 +404,11 @@ def _make_server(
                 self.respond(400)
                 return
             raw = self.rfile.read(size)
-            if ordinal > 2 or self.path not in ("/v1/messages", "/v1/messages?beta=true"):
+            serial = scenario == "serial-tools"
+            if ordinal > (3 if serial else 2) or self.path not in (
+                "/v1/messages",
+                "/v1/messages?beta=true",
+            ):
                 self.violation()
                 self.respond(400)
                 return
@@ -401,9 +430,13 @@ def _make_server(
                     self.violation()
                     self.respond(400)
                     return
-            self.respond(
-                200, _response(TOOLS[scenario] if ordinal == 1 else ""), "text/event-stream"
-            )
+            second = serial and ordinal == 2
+            if second and (additional_written is None or not additional_written.wait(10)):
+                self.violation()
+                self.respond(400)
+                return
+            tool = TOOLS[scenario] if ordinal == 1 or second else ""
+            self.respond(200, _response(tool, second=second), "text/event-stream")
 
     return Server(("127.0.0.1", 0), Handler)
 
@@ -430,14 +463,14 @@ def _stop_server(
             raise ValueError("example_native_input_server_cleanup_failed")
 
 
-def _successful_tool(request: dict[str, Any]) -> bool:
+def _successful_tool(request: dict[str, Any], seed: str = "example-fictional-seed") -> bool:
     for message in request.get("messages", []):
         content = message.get("content", [])
         if isinstance(content, list) and any(
             isinstance(block, dict)
             and block.get("type") == "tool_result"
             and block.get("is_error", False) is False
-            and "example-fictional-seed" in json.dumps(block.get("content"))
+            and seed in json.dumps(block.get("content"))
             for block in content
         ):
             return True
@@ -462,7 +495,8 @@ def actor(
             blocked = False
         except OSError:
             blocked = True
-    server = _make_server(scenario, first, release, requests, counts, lock)
+    additional_written = threading.Event()
+    server = _make_server(scenario, first, release, requests, counts, lock, additional_written)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     thread.start()
     environment = {
@@ -527,7 +561,13 @@ def actor(
             from claude_owned_input_fixture import capture_owned_input
 
             code, frames, stderr_bytes, open_until_results = capture_owned_input(
-                argv, environment, first, release, scenario, host_policy=mode == "host-policy"
+                argv,
+                environment,
+                first,
+                release,
+                scenario,
+                additional_written,
+                host_policy=mode == "host-policy",
             )
         else:
             code, frames, stderr_bytes, open_until_results = _capture(
@@ -541,7 +581,11 @@ def actor(
         counts = dict(counts)
         requests = list(requests)
     terminals = [f for f in frames if f.get("type") == "result"]
-    echoes = [f for f in frames if f.get("type") == "user" and f.get("uuid") in INPUT_IDS]
+    identifiers = (*INPUT_IDS, ADDITIONAL_ID) if scenario == "serial-tools" else INPUT_IDS
+    texts = (
+        (INITIAL, CORRECTION, ADDITIONAL) if scenario == "serial-tools" else (INITIAL, CORRECTION)
+    )
+    echoes = [f for f in frames if f.get("type") == "user" and f.get("uuid") in identifiers]
     boundary = next((i for i, f in enumerate(frames) if f.get("type") == "result"), len(frames))
     messages = [json.dumps(r.get("messages")) for r in requests]
     return {
@@ -551,6 +595,11 @@ def actor(
         "posts": counts["posts"],
         "violations": counts["violations"],
         "correction_in_requests": [CORRECTION in m for m in messages],
+        "additional_in_requests": [ADDITIONAL in m for m in messages],
+        "second_tool_in_requests": [_successful_tool(r, "example-another-seed") for r in requests],
+        "additional_before_first_result": any(
+            f.get("uuid") == ADDITIONAL_ID for f in frames[:boundary]
+        ),
         "initial_in_requests": [INITIAL in m for m in messages],
         "tool_result_in_requests": ['"tool_result"' in m for m in messages],
         "successful_tool_in_requests": [_successful_tool(r) for r in requests],
@@ -560,10 +609,10 @@ def actor(
             r.get("subtype") == "success" and r.get("is_error") is False for r in terminals
         ],
         "echoed_ids": [e["uuid"] for e in echoes],
-        "exact_echoes": len(echoes) == 2
+        "exact_echoes": len(echoes) == len(texts)
         and all(
             e.get("message") == {"role": "user", "content": text}
-            for e, text in zip(echoes, (INITIAL, CORRECTION), strict=True)
+            for e, text in zip(echoes, texts, strict=True)
         ),
         "correction_before_first_result": any(
             f.get("uuid") == INPUT_IDS[1] for f in frames[:boundary]

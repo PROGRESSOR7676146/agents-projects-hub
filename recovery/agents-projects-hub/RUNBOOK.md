@@ -1,6 +1,6 @@
 # Agents Projects Hub recovery capsule
 
-Maintained for Hub `0.11.79`, state schema `67`. This capsule is a bounded local
+Maintained for Hub `0.11.79`, state schema `68`. This capsule is a bounded local
 recovery guide, not authority to weaken policy, retry ambiguous work, expose
 private state, or perform a rollout.
 
@@ -38,7 +38,7 @@ ACTIVE_BIN doctor HUB_CONFIG
 ```
 
 Acceptance requires `release-info.ok=true`, `clean_tree=true`, an exact Git
-SHA, schema `67/67`, and `deployment_revision.status=converged`. A live process
+SHA, schema `68/68`, and `deployment_revision.status=converged`. A live process
 or package version alone is not deployment identity.
 
 ## Classify before repair
@@ -54,12 +54,15 @@ or package version alone is not deployment identity.
 - Mixed/unknown revision: stop promotion and use immutable manifest/rollback
   gates; do not reinstall from a dirty checkout.
 - Schema/integrity failure: stop database users and preserve evidence before a
-  reviewed restore. After a separately authorized schema-67 migration,
+  reviewed restore. After a separately authorized schema-68 migration,
   ordinary runtime rollback retains that state schema; do not open
-  schema 67 with an older executable. A rollback must keep the recovery fence
+  schema 68 with an older executable. A rollback must keep the recovery fence
   when late receipts arrive. Preserve all original spool files and recovery evidence.
 - Keep unavailable-topic results, private notice claims and waiting work intact.
   Verify the queue barrier and completed local decisions before resuming a rejected send.
+- Schema 68 preserves multiple Claude corrections per invocation. A rollback
+  reader must settle all submitted inputs from the saved parent result. Keep
+  each uncertain submission blocked and never resend it automatically.
 - Schema 67 retains per-message recovery choices. Preserve the exact owner decision,
   late receipts and copy fence. Do not reactivate a declined or attempted copy.
 - Schema 66 admits verified incoming documents. A rollback reader must preserve

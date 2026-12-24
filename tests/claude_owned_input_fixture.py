@@ -14,7 +14,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-def capture_owned_input(argv, environment, first, release, scenario, *, host_policy):
+def capture_owned_input(
+    argv, environment, first, release, scenario, additional_written, *, host_policy
+):
     sys.path.insert(0, "/opt/example/source")
     from hermes_codex_router.claude_corrections import (
         ClaudeCorrectionCallbacks,
@@ -35,6 +37,7 @@ def capture_owned_input(argv, environment, first, release, scenario, *, host_pol
     actor = sys.modules["__main__"]
     initial, correction = actor.INITIAL, actor.CORRECTION
     child = ClaudeInputFrame(identifiers[1], session, correction)
+    additional = ClaudeInputFrame(actor.ADDITIONAL_ID, session, actor.ADDITIONAL)
     frames = []
     receipts = []
     results = []
@@ -45,7 +48,13 @@ def capture_owned_input(argv, environment, first, release, scenario, *, host_pol
     def claim():
         if scenario == "running-tool" and not Path("running").is_file():
             return None
-        return child if first.is_set() else None
+        if not first.is_set():
+            return None
+        if not release.is_set():
+            return child
+        if scenario == "serial-tools" and len(receipts) == 2:
+            return additional
+        return None
 
     def observe(channel, event):
         frames.append(json.loads(json.dumps(event)))
@@ -60,6 +69,8 @@ def capture_owned_input(argv, environment, first, release, scenario, *, host_pol
                     raise ValueError("example_native_input_tool_not_running")
                 Path("written").touch(exist_ok=False)
             release.set()
+        if scenario == "serial-tools" and additional.encode() in written:
+            additional_written.set()
         return count
 
     callbacks = ClaudeCorrectionCallbacks(
@@ -91,9 +102,10 @@ def capture_owned_input(argv, environment, first, release, scenario, *, host_pol
         )
     parse_claude_stream(completed.stdout, expected_session_id=session)
     expected = 2 if scenario == "text-final" else 1
-    if receipts != [(identifiers[0], 1), (identifiers[1], expected)] or results != list(
-        range(1, expected + 1)
-    ):
+    expected_receipts = [(identifiers[0], 1), (identifiers[1], expected)]
+    if scenario == "serial-tools":
+        expected_receipts.append((additional.uuid, 1))
+    if receipts != expected_receipts or results != list(range(1, expected + 1)):
         raise ValueError("example_owned_input_boundary_unproven")
     if not channel.complete or adapter._active_process is not None:
         raise ValueError("example_owned_input_cleanup_unproven")

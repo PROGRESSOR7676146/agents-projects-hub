@@ -82,9 +82,11 @@ addressing (ADR 0111).
     receipt MAY absorb it. Unconfirmed writes MUST remain uncertain. Unsent input keeps FIFO.
     Unselected models, materials and explicit context retain the print path. Native forms and
     permission requests MUST NOT receive automatic replies. See [ADR 0145](../decisions/0145-antigravity-acp-queue.md).
-  - Explicit default-off Claude streamed input MAY deliver one compatible text-only FIFO successor
-    through the same owned external process, without images; later, material, explicit-context,
-    handoff, retry and leading-`/` inputs MUST retain ordinary FIFO, because the native CLI runs
+  - Explicit default-off Claude streamed input MAY deliver up to eight compatible text-only FIFO
+    successors through the same owned external process. Only one correction MAY await a receipt.
+    Each further reservation MUST wait for exact persisted receipts for all previous inputs.
+    Excess, material, explicit-context, handoff, retry and leading-`/` inputs MUST retain
+    ordinary FIFO, because the native CLI runs
     streamed slash text as its own command. `/goal` in a Claude topic MUST be refused without a
     job: its native session Stop hook would inject continuations the Hub cannot own.
   - A rejected stream event MUST keep only its protocol shape and input counts in the private
@@ -92,7 +94,7 @@ addressing (ADR 0111).
   - Process, session, root, tool profile, permission host and writer ownership MUST stay with the
     parent until complete stream and cleanup settle; tools MUST NOT be interrupted to simulate
     steering.
-  - The child MUST be durably reserved before transmission and never requeued after that fence.
+  - Each child MUST be durably reserved before transmission and never requeued after that fence.
     Exact processing receipts MUST bind inputs to their covering result without becoming native
     turn IDs or claiming that the model followed the correction.
   - Success MUST require every submitted input's receipt and covering successful result, successful
@@ -101,7 +103,7 @@ addressing (ADR 0111).
     further correction admission.
   - Missing/conflicting evidence, persistence failure and mixed/failed results MUST retain submitted
     inputs, uncertainty and root exclusion without replay. Exact confirmed owner stop MAY cancel
-    the invocation and submitted child; unreserved input remains FIFO.
+    the invocation and all submitted children. Unreserved input remains FIFO.
 
 ### Telegram interaction contract
 

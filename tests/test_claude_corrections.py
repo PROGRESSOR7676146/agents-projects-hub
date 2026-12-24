@@ -49,6 +49,36 @@ class ClaudeCorrectionTests(unittest.TestCase):
             type="result", subtype="success", is_error=False, session_id=SESSION, result=text
         )
 
+    def test_serial_corrections_wait_for_exact_echo_and_stop_at_eight(self) -> None:
+        frames = [ClaudeInputFrame(str(uuid.uuid4()), SESSION, f"Note {i}") for i in range(9)]
+        pending = iter(frames)
+        self.channel.callbacks.claim = lambda: next(pending)
+        self.feed(self.echo(self.channel.initial))
+        for frame in frames[:8]:
+            self.assertEqual(self.channel.poll(), frame.encode())
+            self.assertIsNone(self.channel.poll())
+            self.feed(self.echo(frame))
+        self.assertIsNone(self.channel.poll())
+        self.assertIs(next(pending), frames[8])
+        self.feed(self.result("Combined answer"))
+        self.assertTrue(self.channel.complete)
+        self.assertEqual(self.channel.receipts, [1] * 9)
+
+    def test_combined_or_reused_second_echo_cannot_acknowledge_two_corrections(self) -> None:
+        self.feed(self.echo(self.channel.initial))
+        self.channel.poll()
+        self.feed(self.echo(self.child))
+        with self.assertRaises(ClaudeStreamError):
+            self.channel.poll()
+        later = ClaudeInputFrame(str(uuid.uuid4()), SESSION, "Later")
+        self.channel.callbacks.claim = lambda: later
+        self.assertEqual(self.channel.poll(), later.encode())
+        combined = self.echo(later)
+        combined["message"] = {"role": "user", "content": self.child.text + "\nLater"}
+        with self.assertRaises(ClaudeStreamError):
+            self.feed(combined)
+        self.assertEqual(len(self.channel.receipts), 2)
+
     def test_receipt_before_result_completes_one_native_turn(self) -> None:
         self.feed(self.echo(self.channel.initial))
         self.assertEqual(self.channel.poll(), self.child.encode())

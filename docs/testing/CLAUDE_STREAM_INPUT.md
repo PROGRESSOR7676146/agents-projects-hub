@@ -30,8 +30,8 @@ PYTHONPATH=src:tests python -m unittest -v tests.test_claude_native_stream_input
 The fixture copies and pins the supplied binary, then uses an empty filesystem,
 network and PID namespace. It exposes only system runtime, a disposable project
 and fictional local Messages server. Real credentials, provider routes, Hub
-state, Telegram and installed services are absent. The server permits two model
-requests per scenario, with retries disabled; there is no remote inference.
+state, Telegram and installed services are absent. The server permits three model
+requests for serial tools and two for each other scenario, with retries disabled; there is no remote inference.
 
 The two original scenarios send the correction after the first model request reaches the server
 and before its scripted response is released. The first case returns a Read
@@ -44,6 +44,7 @@ consumption: its position is established by the resulting receipt/request trace.
 | --- | --- |
 | Tool loop | Second request includes original input, correction and successful Read content; correction echo precedes the only terminal result |
 | Final answer | Two native terminal results occur in the same session; the first precedes the correction echo and request two includes the correction |
+| Serial tools (explicit `host-policy` only) | Two Read calls use different files. The second request contains only the first correction. The third contains both corrections and the second file content. Three distinct exact replays precede the only result. |
 | Running command (explicit `host-policy` only) | A fixed Bash command signals that it started, waits for the complete correction write, then returns the seed. Request two contains both the seed and the correction before the only terminal result. |
 
 All scenarios require exact ordered input UUIDs/content, matching session, successful
@@ -63,14 +64,14 @@ inside the same isolated namespace. It adds one fixed command under
 These modes test the product pipe and receipts. They do not grant access to
 the host or exercise a production permission host.
 
-Claude Code 2.1.316 passed both modes. Version 2.1.357 passed all three
-`host-policy` scenarios. Its command records include `written_at` in UTC
+Claude Code 2.1.316 passed both modes. Versions 2.1.316 and 2.1.357 passed all four
+`host-policy` scenarios including serial tools. Its command records include `written_at` in UTC
 with milliseconds. The parser checks the optional field and still uses
 stream order for the result boundary. The text-only guard refused new
 built-in plugin metadata on 2.1.357. Keep that guard in place and qualify
 the restricted profile separately before using this version there.
 
-[ADR 0083](../decisions/0083-durable-claude-corrections.md) owns the opt-in
+[ADR 0150](../decisions/0150-serial-claude-corrections.md) owns the opt-in
 worker behavior. The fictional processes in `tests.test_claude_correction_worker`
 exercise SQLite reservation, stop, receipt faults, one final delivery and
 saved-result recovery. Native tests exercise no Telegram transport or Hub

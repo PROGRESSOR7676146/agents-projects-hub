@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from .claude_image_receipt import ClaudeImageReceipt
 
 MAX_CORRECTION_CHARACTERS = 20_000
+MAX_CORRECTIONS = 8
 
 
 class ClaudeAdmissionClosed(Exception):
@@ -67,7 +68,7 @@ class ClaudeCorrectionCallbacks:
 
 
 class ClaudeCorrectionInput:
-    """One initial input and at most one durable FIFO correction per launch."""
+    """Serial FIFO input. Only the last submission can cross the first result."""
 
     def __init__(
         self,
@@ -119,7 +120,14 @@ class ClaudeCorrectionInput:
         return self._image_receipt is not None
 
     def poll(self) -> bytes | None:
-        if self.sealed or len(self.frames) == 2:
+        # Native Claude may combine multiple outstanding messages in one echo.
+        # The initial replay can be buffered until the first model response.
+        # Preserve the first correction window, then wait for each exact replay.
+        if (
+            self.sealed
+            or (len(self.frames) > 1 and len(self.frames) != len(self.receipts))
+            or len(self.frames) > MAX_CORRECTIONS
+        ):
             return None
         try:
             frame = self._persist(self.callbacks.claim)
@@ -131,7 +139,9 @@ class ClaudeCorrectionInput:
         if not isinstance(frame, ClaudeInputFrame) or frame.session_id != self.initial.session_id:
             raise ClaudeStreamError("claude correction binding changed")
         data = frame.encode()
-        if len(frame.text) > MAX_CORRECTION_CHARACTERS or frame.uuid == self.initial.uuid:
+        if len(frame.text) > MAX_CORRECTION_CHARACTERS or any(
+            frame.uuid == sent.uuid for sent in self.frames
+        ):
             raise ClaudeStreamError("claude correction exceeded its input contract")
         self.frames.append(frame)
         return data
@@ -227,7 +237,7 @@ class ClaudeCorrectionInput:
         )
         if not self.complete:
             return False
-        if len(self.frames) == 2 and event.get("is_error") is not False:
+        if len(self.frames) > 1 and event.get("is_error") is not False:
             raise ClaudeStreamError("claude correction has an incomplete terminal outcome")
         if len(self.results) == 2:
             if any(item.get("is_error") is not False for item in self.results):
