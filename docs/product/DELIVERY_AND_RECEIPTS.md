@@ -134,7 +134,7 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
   - A warning alone MUST grant no authority. For ineligible or historical answers the
     existing queue-only and private export controls retain their separate rules.
 
-### Missing parts in the source topic (ADR 0136, schema 64 source candidate)
+### Missing parts in the source topic (ADR 0136 and ADR 0147)
 
 - The configured external sender MUST recover only saved provider finals in the original
   registered numeric group and topic. A released queue or standing policy MUST NOT remove
@@ -143,14 +143,23 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
 - Original sends and untouched trailing parts with proven non-transmission or temporary
   rejection MUST use bounded durable retries and server cooldowns. An exact late receipt MUST take precedence before any new fence. An attempted
   send without proof remains unknown. No automatic copy is allowed.
-- For an exact unknown attempt, the delivered Hub warning MUST disclose the risk of a
-  duplicate and offer one “Повторить отправку и продолжить” action. It requires no command
-  or second confirmation. The action MUST bind the current configured owners and numeric Hub
+- For an exact unknown attempt, the Hub warning and each queued input reminder MUST
+  distinguish the confirmed prefix, disputed part and unsent tail. They MUST offer
+  “Продолжить без повтора” and, when eligible, “Дослать с возможным дублем” directly.
+  Both MUST explain that the matching queue and session wait ends immediately, even
+  if the copy fails. A separate private text export MUST disclose omitted attachments
+  and leave both waits unchanged. Ineligible notices MUST explain the limitation and
+  point to available recovery or status. No action repeats provider work.
+- Each new control requires its own positive message receipt. The first valid choice
+  across those messages MUST commit once, invalidate sibling buttons and release only
+  this delivery's FIFO and session wait without changing the standing policy, starting
+  a session or recording delivery. Historical decisions and legacy previews retain
+  their original scope. Each action MUST bind the current configured owners and numeric Hub
   bot, exact warning receipt, project, root, topic, job, session generation, original attempt,
   result and complete ordered parts and evidence. It expires in seven days. A refreshed
   control MUST invalidate the previous token. Foreign, stale, conflicting and repeated presses
   MUST grant no additional authority.
-- The first valid press MAY authorize one clearly labelled copy of the disputed part.
+- Only the resend choice MAY authorize one clearly labelled copy of the disputed part.
   A dedicated pre-HTTP fence MUST survive restart and every outcome MUST remain separate
   from the original unknown. The owner permits one
   copy attempt total, even on proven rejection or non-transmission. A missing copy receipt
@@ -158,9 +167,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#delivery-and-receipt
   Positive proof of the copy or the original permits only the untouched ordered suffix.
   A never-sent choice requires a current session and Telegram writer. A possibly used or
   expired action MUST NOT be reissued.
-- Only confirmation of every required part MAY clear this delivery wait. All independent
-  FIFO, stop, writer, hold and capacity rules remain. The sender MUST retire the warning
-  button in place and show a short truthful status on success or uncertainty. A stale
+- Only confirmation of every required part MAY establish recovery. All independent
+  FIFO, stop, writer, hold and capacity rules remain. The sender MUST retire all
+  receipted warning buttons in place and show a truthful status on success or uncertainty. A stale
   visible button after an edit failure MUST be inert. Recovery receipts grant no original
   delivery, artifact retirement, provider replay or approval authority.
 

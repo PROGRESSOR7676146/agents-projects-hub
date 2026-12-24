@@ -36,7 +36,11 @@ class RescueUpgradeTests(unittest.TestCase):
             self.assertEqual(objects(backup), self.schema)
         with closing(sqlite3.connect(self.path)) as db:
             after = snapshot(db)
-            for table in ("telegram_request_owners", "telegram_private_rescues"):
+            for table in (
+                "telegram_request_owners",
+                "telegram_private_rescues",
+                "telegram_recovery_cards",
+            ):
                 self.assertEqual(after.pop(table), [])
             self.assertEqual(after, self.before)
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])

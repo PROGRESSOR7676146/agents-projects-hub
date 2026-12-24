@@ -581,6 +581,7 @@ class ExecutionJournalTests(unittest.TestCase):
                         "schema_topic_delivery_policies.py",
                         "schema_topic_recovery.py",
                         "schema_topic_rescue.py",
+                        "schema_recovery_cards.py",
                         "schema_delivery_holds.py",
                         "schema_delivery_control.py",
                         "schema_delivery_control_activation.py",

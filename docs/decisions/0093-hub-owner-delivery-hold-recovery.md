@@ -109,3 +109,9 @@ or a provider.
 This ADR is source behavior only. Exact-candidate independent review, canonical
 and hosted gates, compatible rollback, separately authorized deployment, and
 owner Telegram acceptance remain pending. No source test is delivery proof.
+
+## Amendment for new warning buttons
+
+[ADR 0147](0147-delivery-warning-actions.md) governs the new per-message
+actions and their immediate effect on queue and session checks. Legacy
+controls and recorded decisions keep their existing scope.

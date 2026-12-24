@@ -56,8 +56,12 @@ def deliver_task_notice(
         message_id = (
             send_warning(attempt)
             if send_warning is not None
-            and attempt.kind == "delivery_wait"
-            and attempt.event_key.startswith("delivery-repair:")
+            and (
+                attempt.kind == "delivery_wait"
+                and attempt.event_key.startswith("delivery-repair:")
+                or attempt.kind == "queued"
+                and attempt.event_key.endswith(":queued:delivery_unknown")
+            )
             else telegram.send_html(
                 notice.chat_id,
                 notice.thread_id,
