@@ -40,8 +40,15 @@ precede spawn. A native receipt, process observation, permission request,
 linked correction or output contradicts a pre-start assertion. Contradiction
 at failure commit retains uncertainty and the root hold.
 
-The retry uses no attachments, pending forwards, streamed corrections or cached
-developer Bash consent. It cannot produce a further offer. Stops, failed
+A refusal of the retry itself can precede its checkpoint. Only an exact
+retry-binding refusal with the child link, original ticket, matching native
+reservation and no contrary evidence can count as unstarted in that case.
+Any established turn still requires resume.
+
+The retry uses no attachments, pending forwards, streamed corrections or
+inherited developer Bash consent. A new grant applies from its own launch.
+A job with a private rotation summary gets no offer because the summary is
+specific to the first job. A retry cannot produce a further offer. Stops, failed
 cleanup and delivery recovery keep their existing owners. Older runtimes
 cannot authorize Claude tickets through the Codex-only path.
 

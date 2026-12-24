@@ -260,9 +260,14 @@ class ClaudeRetryTests(unittest.TestCase):
     def test_missing_checkpoint_or_changed_store_at_press(self) -> None:
         self.spawn_failure()
         button = self.deliver()
-        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.fixture.root / "other")}):
-            self.assertIn("недоступен", self.press(button))
+        original = self.db.execute(
+            "SELECT home_digest FROM claude_permission_session_modes"
+        ).fetchone()[0]
         with self.db:
+            self.db.execute("UPDATE claude_permission_session_modes SET home_digest=?", ("a" * 64,))
+        self.assertIn("недоступен", self.press(button))
+        with self.db:
+            self.db.execute("UPDATE claude_permission_session_modes SET home_digest=?", (original,))
             self.db.execute(
                 "DELETE FROM provider_execution_checkpoints WHERE job_id=?", (self.source,)
             )
@@ -451,3 +456,90 @@ print(json.dumps(dict(type='result',subtype='success',is_error=False,session_id=
         self.assertEqual(self.count("provider_preexecution_retries"), 0)
         self.db.execute("DROP TRIGGER fail_control")
         self.assertIn("поставлено в очередь", self.press(button))
+
+    def next_after_refusal(self, *, established: bool = False) -> None:
+        child = self.state.get_provider_job(self.child_id())
+        self.assertEqual(child.error_code, "claude_retry_binding_refused")
+        self.fixture.enqueue(3)
+        adapter = native.ObservingClaudeAdapter(self.fixture.path)
+        self.worker.adapter = cast(Any, adapter)
+        self.assertTrue(self.worker.run_cycle())
+        self.assertEqual(len(adapter.calls), 1)
+        self.assertEqual(
+            adapter.calls[0]["session_id" if established else "new_session_id"],
+            child.provider_session_id,
+        )
+        self.assertIsNone(adapter.calls[0]["new_session_id" if established else "session_id"])
+
+    def test_refusal_before_staging_preserves_unstarted_native_id(self) -> None:
+        self.spawn_failure()
+        self.press(self.deliver())
+        with patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8000"}):
+            self.assert_refused_before_call()
+        self.next_after_refusal()
+
+    def test_refusal_after_preparation_preserves_unstarted_native_id(self) -> None:
+        from hermes_codex_router import external_worker
+
+        self.spawn_failure()
+        self.press(self.deliver())
+        prepare = external_worker.prepare_claude_execution
+
+        def changed(*args: Any) -> Any:
+            result = prepare(*args)
+            os.environ["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:8000"
+            return result
+
+        with patch.object(external_worker, "prepare_claude_execution", side_effect=changed):
+            self.assert_refused_before_call()
+        self.next_after_refusal()
+
+    def test_refusal_after_established_turn_does_not_recreate_session(self) -> None:
+        adapter = native.ObservingClaudeAdapter(self.fixture.path)
+        self.worker.adapter = cast(Any, adapter)
+        self.worker.run_cycle()
+        notice = self.state.lease_telegram_outbox("claude", "sender")
+        assert notice is not None
+        self.assertTrue(
+            deliver_final_part(
+                self.state.delivery, FakeBot(600), notice, state_path=self.fixture.path
+            ).receipt_committed
+        )
+        self.source = self.fixture.enqueue(2)
+        self.worker.adapter = self.adapter
+        self.spawn_failure()
+        self.press(self.deliver())
+        with patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8000"}):
+            self.assert_refused_before_call()
+        self.next_after_refusal(established=True)
+
+    def test_control_environment_is_not_the_worker_store(self) -> None:
+        self.spawn_failure()
+        button = self.deliver()
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.fixture.root / "other")}):
+            self.assertIn("поставлено в очередь", self.press(button))
+            self.assert_refused_before_call()
+
+    def test_rotated_first_job_cannot_lose_its_private_summary(self) -> None:
+        with patch(
+            "hermes_codex_router.external_worker.rotation_note",
+            return_value="Example rotation summary",
+        ):
+            self.spawn_failure()
+        self.assertEqual(self.count(), 0)
+
+    def test_missing_link_does_not_make_an_uncheckpointed_child_safe_to_recreate(self) -> None:
+        self.spawn_failure()
+        self.press(self.deliver())
+        with patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8000"}):
+            self.assert_refused_before_call()
+        native_id = self.state.get_provider_job(self.child_id()).provider_session_id
+        with self.db:
+            self.db.execute("DELETE FROM provider_preexecution_retry_controls")
+            self.db.execute("DELETE FROM provider_preexecution_retries")
+        self.fixture.enqueue(3)
+        adapter = native.ObservingClaudeAdapter(self.fixture.path)
+        self.worker.adapter = cast(Any, adapter)
+        self.worker.run_cycle()
+        self.assertEqual(adapter.calls[0]["session_id"], native_id)
+        self.assertIsNone(adapter.calls[0]["new_session_id"])

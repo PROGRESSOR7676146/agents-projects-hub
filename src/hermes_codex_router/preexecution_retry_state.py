@@ -99,6 +99,32 @@ class PreexecutionRetryState:
             or (runtime == "claude" and has_claude_evidence(self.connection, job_id))
         )
 
+    def unstarted_claude_child(self, child: str, native: str, root: str) -> bool:
+        """A binding refusal can precede the child's own checkpoint.
+
+        Require its original ticket and matching reservation. This proves
+        nothing about unrelated attempts, which the journal checks separately.
+        """
+        link = self.connection.execute(
+            """SELECT r.source_job_id FROM provider_preexecution_retries r
+               JOIN provider_preexecution_retry_tickets t USING(source_job_id)
+               JOIN provider_jobs j ON j.job_id=r.child_job_id
+               JOIN provider_jobs s ON s.job_id=r.source_job_id
+               JOIN provider_execution_checkpoints c ON c.job_id=s.job_id
+               WHERE j.job_id=? AND j.idempotency_key='preexecution-retry:'||s.job_id
+               AND t.expected_thread_id=? AND t.canonical_root=?
+               AND j.provider_session_id=t.expected_thread_id
+               AND c.provider_thread_id=t.expected_thread_id AND c.project_root=t.canonical_root
+               AND s.session_id=t.session_id AND j.session_id=t.session_id
+               AND s.session_generation=t.session_generation AND j.session_generation=t.session_generation
+               AND s.agent_id=j.agent_id AND s.topic_id=j.topic_id
+               AND s.status='failed' AND s.error_class='pre_execution' AND s.error_code=?""",
+            (child, native, root, REFUSED),
+        ).fetchone()
+        return link is not None and not any(
+            self.contradicts_refusal(job_id, "claude") for job_id in (child, link[0])
+        )
+
     def failure_notice(
         self,
         row: sqlite3.Row,
@@ -257,6 +283,11 @@ class PreexecutionRetryState:
         controller: bool = False,
     ) -> sqlite3.Row:
         claude = provider_runtime == "claude" and claude_config is not None
+        if provider_runtime == "claude" and not claude:
+            raise PreparationRetryRefused(
+                "Сообщение retry не запускает Claude. Для безопасного повтора используйте кнопку "
+                "«Повторить задание», если она есть под уведомлением."
+            )
         if provider_runtime != "codex" and not claude:
             raise PreparationRetryRefused(
                 "Saved-task retry is unavailable for this runtime; no new task was started."

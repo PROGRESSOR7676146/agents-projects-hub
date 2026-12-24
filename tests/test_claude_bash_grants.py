@@ -67,6 +67,9 @@ class BashGrantTests(unittest.TestCase):
         self.fixture.peer.decision = "deny"
         self.assertEqual(self.command(), "deny")
         self.assertEqual(len(self.fixture.peer.requests), 2)
+        self.grant()
+        self.assertEqual(self.command(), "allow")
+        self.assertEqual(len(self.fixture.peer.requests), 3)
 
     def test_allow_once_and_deny_never_create_grant(self):
         for decision in ("allow", "deny", "allow"):

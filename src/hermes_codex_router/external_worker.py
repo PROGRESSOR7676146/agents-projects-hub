@@ -774,14 +774,22 @@ class ExternalQueueWorker:
             else:
                 self._execute_external(executing, token, project, topic, summary)
         except Exception as exc:
-            self._record_failure(executing, token, Path(project.root), exc)
+            self._record_failure(
+                executing, token, Path(project.root), exc, has_rotation_note=bool(summary)
+            )
         finally:
             heartbeat_stop.set()
             heartbeat.join(timeout=2)
             self._cleanup_incoming_material_staging(Path(project.root), executing.job_id)
 
     def _record_failure(
-        self, executing: ProviderJobRecord, token: str, project_root: Path, exc: Exception
+        self,
+        executing: ProviderJobRecord,
+        token: str,
+        project_root: Path,
+        exc: Exception,
+        *,
+        has_rotation_note: bool,
     ) -> None:
         """Commit the durable outcome of a failed execution; never raises.
 
@@ -864,7 +872,7 @@ class ExternalQueueWorker:
                     error_code=failure.error_code,
                     provider_runtime=self.agent.runtime,
                     preparation_retry=ClaudeRetryBinding(project_root, self.config)
-                    if type(exc) is ClaudeLaunchRefused
+                    if type(exc) is ClaudeLaunchRefused and not has_rotation_note
                     else None,
                     sender_agent_id=self.agent.agent_id,
                     telegram_html=not_started_notice(

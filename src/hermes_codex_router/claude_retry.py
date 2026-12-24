@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .state import HubState
 
 REFUSED = "claude_launch_temporarily_refused"
+BINDING_REFUSED = "claude_retry_binding_refused"
 PREFIX = "cr:"
 NOTICE = (
     "Claude не запущен из-за временного сбоя. Текст задания сохранён.\n"
@@ -94,17 +95,24 @@ def retry_route(
            WHERE c.job_id=? AND c.claude_material_notice IS NULL AND c.codex_permission_profile IS NULL""",
         (source,),
     ).fetchone()
+    if checkpoint is None:
+        return None
     settings = config.claude_file_permissions
     profile = settings.profile if settings else "editor"
     home = settings.provider_home / native if settings else text_session_store(root)
     try:
-        home_pin = session_home_digest(home, profile)
+        # The Controller has its own HOME. Match the worker's persisted store
+        # pin to the immutable ticket there, then check the live store at dispatch.
+        home_pin = (
+            checkpoint["home_digest"]
+            if controller and not settings
+            else session_home_digest(home, profile)
+        )
         project = config.project_for_chat(job.chat_id)
     except (OSError, RuntimeError, KeyError):
         return None
     if (
         project.project_id != topic.project_id
-        or checkpoint is None
         or tuple(checkpoint)
         != (
             native,

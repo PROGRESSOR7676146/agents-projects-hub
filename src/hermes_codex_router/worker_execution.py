@@ -18,6 +18,7 @@ from .claude_host_profile import HOST_TURN_SECONDS, ClaudeHostConfig
 from .claude_image_input import VerifiedClaudeImage
 from .claude_permission_wait import PermissionWaitClock
 from .claude_quota_observation import QuotaObservationCallback
+from .claude_retry import BINDING_REFUSED
 from .claude_stream import ClaudeStreamError, ClaudeTerminalFailure, VisibleAssistantCallback
 from .claude_usage import usage_footer_details, usage_metadata_json
 from .codex_appserver import CodexAppServerClient, CodexThread, RateLimits, TurnResult
@@ -197,7 +198,11 @@ def classify_worker_failure(
         )
     if isinstance(error, CodexRetryBindingError):
         return WorkerFailureClassification(
-            "failed", "pre_execution", type(error).__name__, False, "retry_binding"
+            "failed",
+            "pre_execution",
+            BINDING_REFUSED if runtime == "claude" else type(error).__name__,
+            False,
+            "retry_binding",
         )
     if isinstance(error, CodexPreparationError):
         return WorkerFailureClassification(

@@ -88,6 +88,7 @@ class PermissionServer:
         self.permission_wait = PermissionWaitClock()
         self.stop = threading.Event()
         self.inflight: threading.Thread | None = None
+        self._fresh_bash_launch: str | None = None
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.listener.bind(str(path))
         path.chmod(0o600)
@@ -184,8 +185,9 @@ class PermissionServer:
                 self.launch.generation,
                 job.lease_owner,
             )
-            granted = not job.idempotency_key.startswith(
-                "preexecution-retry:"
+            granted = (
+                not job.idempotency_key.startswith("preexecution-retry:")
+                or self._fresh_bash_launch == self.launch.epoch
             ) and BASH_GRANTS.allows(scope, capability.epoch)
         options = {"notify_wait": False} if granted else {}
         payload = journal.prepare(
@@ -225,6 +227,7 @@ class PermissionServer:
             # Publish process-memory authority only after the exact human decision
             # passes the current binding checks and commits successfully.
             BASH_GRANTS.remember(scope, capability.epoch)
+            self._fresh_bash_launch = self.launch.epoch
         return decision
 
     def _serve(self) -> None:

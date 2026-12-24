@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .claude_correction_state import ClaudeCorrectionState
+from .claude_retry import BINDING_REFUSED, REFUSED
 from .codex_failure import MAX_PARTIAL_TEXT
 from .diagnostic_log import survived
 from .hub_config import AgentDefinition
@@ -22,7 +23,8 @@ CLAUDE_PRE_INVOCATION_ERROR_CODES = frozenset(
         "claude_cpa_credential_ambiguous",
         "claude_subscription_route_unverified",
         "claude_cli_unavailable",
-        "claude_launch_temporarily_refused",
+        REFUSED,
+        BINDING_REFUSED,
         "claude_cli_capabilities_unverified",
         "claude_image_input_unverified",
         "claude_image_configuration_conflict",
@@ -128,7 +130,7 @@ class ExecutionJournal:
                 if not claude_session_root_matches(self.connection, session, root):
                     raise StateError("Claude session root provenance is missing or conflicting")
                 prior = self.connection.execute(
-                    "SELECT prior.status,prior.error_class,prior.error_code,checkpoint.job_id,"
+                    "SELECT prior.job_id AS prior_id,prior.status,prior.error_class,prior.error_code,checkpoint.job_id,"
                     "checkpoint.provider_turn_id,checkpoint.completed_text,"
                     "EXISTS(SELECT 1 FROM provider_visible_items items "
                     "WHERE items.job_id=prior.job_id) AS has_visible "
@@ -149,16 +151,24 @@ class ExecutionJournal:
                         current,
                     ),
                 ).fetchall()
-                # Missing historical checkpoints cannot prove that an allocated
-                # UUID was never invoked, even if later attempts failed to launch.
+                from .preexecution_retry_state import PreexecutionRetryState
+
+                # A missing checkpoint remains ambiguous except for a newly
+                # journaled retry refusal with exact parent and child proof.
                 is_new = bool(prior) and all(
-                    row["job_id"] is not None
-                    and row["status"] == "failed"
+                    row["status"] == "failed"
                     and row["error_class"] == "pre_execution"
                     and row["error_code"] in CLAUDE_PRE_INVOCATION_ERROR_CODES
                     and row["provider_turn_id"] is None
                     and row["completed_text"] is None
                     and not row["has_visible"]
+                    and (
+                        PreexecutionRetryState(self.state).unstarted_claude_child(
+                            row["prior_id"], current, root
+                        )
+                        if row["error_code"] == BINDING_REFUSED
+                        else row["job_id"] is not None
+                    )
                     for row in prior
                 )
             identifier = current if current is not None else str(uuid.uuid4())
