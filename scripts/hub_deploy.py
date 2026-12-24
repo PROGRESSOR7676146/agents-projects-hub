@@ -2351,16 +2351,55 @@ def _require_supervised_receipt(window, rows):
     )
 
 
+def _archive_hold_hint(path: Path, suffix: str) -> str:
+    """Best-effort diagnosis only. The presence of the path already blocks installation."""
+    fallback = "inspect the archive hold with its owner"
+    limit = 64 * 1024
+    try:
+        # Do not follow links, wait on a pipe or read unbounded data for a diagnostic.
+        if path.resolve() != path or not path.is_file():
+            return fallback
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_nlink != 1
+            ):
+                return fallback
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            return fallback
+        record = _config_object(raw)
+    except (OSError, ValueError, RuntimeError, decimal.InvalidOperation):
+        return fallback
+    state = record.get("state")
+    if state == "personal":
+        return "use the personal window supervisor to reconcile this operation"
+    if state == "worker_window":
+        return "use the worker window supervisor to reconcile this operation"
+    observation = record.get("observation")
+    if (
+        state in ("attempted", "stale_identity", "check_failed", "refused", "unconfirmed")
+        and isinstance(observation, dict)
+        and set(observation) == {"git_sha", "manifest_path", "manifest_sha256"}
+        and isinstance(record.get("consumer"), str)
+    ):
+        return "resolve it with scripts/hub_archive_gate.py verify" + suffix
+    return fallback
+
+
 def _unfinished(
     installation: dict[str, Any], input_path: str | None = None, *, hold: bool = True
 ) -> None:
     suffix = "" if input_path is None else " --installation " + shlex.quote(input_path)
     # ADR 0127: an unconfirmed archive consumer hold pauses every writer but rollback.
     # An archive capture writes nothing in Hub and is what the consumer needs (ADR 0130).
-    if hold and os.path.lexists(Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / "hold.json"):
-        raise Refused(
-            "archive consumer hold; resolve it with scripts/hub_archive_gate.py verify" + suffix
-        )
+    hold_path = Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / "hold.json"
+    if hold and os.path.lexists(hold_path):
+        raise Refused("archive consumer hold; " + _archive_hold_hint(hold_path, suffix))
     for path in sorted(Path(installation["ops_dir"]).glob("window-*")):
         rows = _journal_rows(path / "journal.jsonl")
         if not rows or rows[-1]["phase"] not in WINDOW_DONE:

@@ -539,6 +539,28 @@ class HoldTests(GateFixture):
                 load=lambda: 0,
             )
 
+    def test_only_an_ordinary_hold_suggests_archive_verification(self):
+        self.respond("adopt", 2, "")
+        self.adopt()
+        with self.assertRaisesRegex(hub_deploy.Refused, "hub_archive_gate.py verify"):
+            hub_deploy._unfinished(self.install)
+        path = self.ops / hub_deploy.ARCHIVE_GATE_DIR / "hold.json"
+        for raw in (
+            b"{",
+            b'{"state":"personal","state":"attempted"}',
+            b'{"state":"unknown","observation":{}}',
+            b'{"state":"refused","consumer":"x","observation":{}}',
+            b'{"state":[]}',
+            b'{"state":"personal"}' + b" " * 65536,
+            b'{"state":"worker_window"}',
+        ):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                with self.assertRaisesRegex(hub_deploy.Refused, "archive consumer hold") as error:
+                    hub_deploy._unfinished(self.install)
+                self.assertNotIn("verify", str(error.exception))
+                self.assertEqual(path.read_bytes(), raw)
+
     def test_a_dangling_hold_link_is_still_a_hold(self):
         directory = self.ops / hub_deploy.ARCHIVE_GATE_DIR
         directory.mkdir(mode=0o700)
