@@ -189,6 +189,11 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 
 ## Live-acceptance backlog
 
+- [Claude corrections](../testing/CLAUDE_STREAM_INPUT.md) await installed Telegram
+  checks for a running command, a late correction, stop and saved-result recovery.
+  Preserve FIFO for further inputs. Qualify restricted profiles separately
+  before any CLI change that introduces new built-in plugins.
+
 - [Claude retry](../decisions/0148-claude-preparation-retry.md#installed-check)
   awaits installation and the duplicate-press check.
 

@@ -74,6 +74,63 @@ class ClaudeCorrectionTests(unittest.TestCase):
         self.assertIn("Correction answer", parsed.text)
         self.assertIn(("receipt", self.child.uuid, 2), self.events)
 
+    def lifecycle(self, frame: ClaudeInputFrame, state: str) -> dict[str, object]:
+        return {
+            "type": "command_lifecycle",
+            "session_id": SESSION,
+            "command_uuid": frame.uuid,
+            "uuid": str(uuid.uuid4()),
+            "state": state,
+            "written_at": "2026-04-01T12:00:00.123Z",
+        }
+
+    def test_timestamped_lifecycle_keeps_native_correction_boundaries(self) -> None:
+        for late in (False, True):
+            with self.subTest(late=late):
+                self.setUp()
+                self.host_reader()
+                parent = self.channel.initial
+                self.feed(self.lifecycle(parent, "queued"))
+                self.feed(self.lifecycle(parent, "started"))
+                self.assertEqual(self.channel.poll(), self.child.encode())
+                self.feed(self.lifecycle(self.child, "queued"))
+                self.assertEqual(self.events, [("prepare", parent.uuid)])
+                self.feed(self.echo(parent))
+                if late:
+                    self.feed(self.result("First"))
+                    self.feed(self.lifecycle(parent, "completed"))
+                    self.assertFalse(self.reader.terminal_seen)
+                    self.feed(self.lifecycle(self.child, "started"))
+                self.feed(self.echo(self.child))
+                if not late:
+                    self.feed(self.lifecycle(self.child, "started"))
+                    self.feed(self.lifecycle(self.child, "completed"))
+                self.feed(self.result("Updated"))
+                self.feed(self.lifecycle(self.child if late else parent, "completed"))
+                parsed = parse_claude_stream(self.reader.finish(), expected_session_id=SESSION)
+                self.assertEqual(parsed.text, "First\n\nUpdated" if late else "Updated")
+                self.assertIn(("receipt", self.child.uuid, 2 if late else 1), self.events)
+
+    def test_lifecycle_time_cannot_mask_malformed_or_foreign_events(self) -> None:
+        for change in (
+            {"written_at": None},
+            {"written_at": 123},
+            {"written_at": "Example private data"},
+            {"written_at": "2026-02-30T12:00:00.000Z"},
+            {"written_at": "2026-04-01T12:00:00.123+01:00"},
+            {"command_uuid": str(uuid.uuid4())},
+            {"extra": True},
+            {"state": "started"},
+        ):
+            with self.subTest(change=change):
+                self.setUp()
+                event = self.lifecycle(self.channel.initial, "queued")
+                with self.assertRaises(ClaudeStreamError) as raised:
+                    self.feed({**event, **change})
+                self.assertIn("written_at", str(raised.exception))
+                self.assertNotIn("private", str(raised.exception))
+                self.assertEqual(self.events, [("prepare", self.channel.initial.uuid)])
+
     def test_write_and_echo_do_not_prove_completion(self) -> None:
         self.feed(self.echo(self.channel.initial))
         self.channel.poll()

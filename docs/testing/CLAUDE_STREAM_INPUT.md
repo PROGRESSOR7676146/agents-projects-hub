@@ -7,7 +7,9 @@ fictional server. Neither is live Telegram acceptance. Owning behavior remains
 
 ## Reproduce
 
-Supply the standalone native Claude 2.1.296 binary and its exact SHA-256:
+Use a standalone Claude Code binary, its exact SHA-256 and its matching version
+string. The fixture recognizes 2.1.296, 2.1.316 and 2.1.357. It never infers
+the expected version from the executable.
 
 The host also needs `/usr/bin/bwrap`, permitted unprivileged user/PID/network
 namespaces and `/usr/bin/python3` at least 3.10 inside the fixture. The ordinary
@@ -19,7 +21,8 @@ skip the native run; the require flag turns that absence into a failure.
 ```bash
 HUB_NATIVE_CLAUDE_FIXTURE_EXECUTABLE=/home/example/tools/claude \
 HUB_NATIVE_CLAUDE_FIXTURE_SHA256=EXACT_BINARY_SHA256 \
-HUB_NATIVE_CLAUDE_FIXTURE_VERSION='2.1.296 (Claude Code)' \
+HUB_NATIVE_CLAUDE_FIXTURE_VERSION='2.1.357 (Claude Code)' \
+HUB_NATIVE_CLAUDE_FIXTURE_INPUT_MODE=host-policy \
 HUB_REQUIRE_NATIVE_CLAUDE_STREAM_INPUT_TESTS=1 \
 PYTHONPATH=src:tests python -m unittest -v tests.test_claude_native_stream_input
 ```
@@ -30,7 +33,7 @@ and fictional local Messages server. Real credentials, provider routes, Hub
 state, Telegram and installed services are absent. The server permits two model
 requests per scenario, with retries disabled; there is no remote inference.
 
-Both cases send the correction after the first model request reaches the server
+The two original scenarios send the correction after the first model request reaches the server
 and before its scripted response is released. The first case returns a Read
 tool call; the second returns a final text answer. Stdin remains open until the
 expected one or two terminal records have actually been read; only then does
@@ -41,44 +44,38 @@ consumption: its position is established by the resulting receipt/request trace.
 | --- | --- |
 | Tool loop | Second request includes original input, correction and successful Read content; correction echo precedes the only terminal result |
 | Final answer | Two native terminal results occur in the same session; the first precedes the correction echo and request two includes the correction |
+| Running command (explicit `host-policy` only) | A fixed Bash command signals that it started, waits for the complete correction write, then returns the seed. Request two contains both the seed and the correction before the only terminal result. |
 
-Both require exact ordered input UUIDs/content, matching session, successful
+All scenarios require exact ordered input UUIDs/content, matching session, successful
 process/results, request bounds (including unsupported methods, parser errors
 and unhandled connections at shutdown)
 and independent host-file/loopback exclusion.
 An echo, successful pipe write or exit code alone does not prove consumption
-within the original turn. The fixture does not test injection during a running
-Bash command, corrections sent after the first result, idle behavior with an
+within the original turn. The fixture does not test writes after the first result, idle behavior with an
 indefinitely open pipe, native interruption, permissions, model comprehension or billing.
 
-## Functional source increment
+## Native evidence and scope
 
-`--input-format stream-json --replay-user-messages` is a usable native input
-channel. It is not an expected-active-turn precondition like Codex `turn/steer`.
-The default Hub runner closes stdin and accepts one terminal result; merely
-leaving its pipe open would neither preserve durable child ownership nor support
-the observed second terminal result.
+The default `owned` fixture checks the text-only policy on the final-answer
+path. The explicit `host-policy` fixture uses the product host event parser
+inside the same isolated namespace. It adds one fixed command under
+`dontAsk`. The fictional server checks the tool list with tool search disabled.
+These modes test the product pipe and receipts. They do not grant access to
+the host or exercise a production permission host.
 
-Before enabling it, bind every admitted correction durably before writing,
-verify its exact processed-input receipt and distinguish consumption before
-the original result from a subsequent native turn. Preserve pending messages,
-same-root exclusion and uncertainty through stop, EOF, restart and failed
-receipt/result persistence. Do not automatically interrupt tools or interpret
-an echoed input as completed work. Late input must retain FIFO semantics;
-unknown submission must not be replayed. Keep existing profiles and extensions
-unchanged. Source review and separately authorized live acceptance remain open.
+Claude Code 2.1.316 passed both modes. Version 2.1.357 passed all three
+`host-policy` scenarios. Its command records include `written_at` in UTC
+with milliseconds. The parser checks the optional field and still uses
+stream order for the result boundary. The text-only guard refused new
+built-in plugin metadata on 2.1.357. Keep that guard in place and qualify
+the restricted profile separately before using this version there.
 
-[ADR 0083](../decisions/0083-durable-claude-corrections.md) adds a default-off
-functional candidate. `tests.test_claude_correction_worker` exercises actual
-owned fictional processes through the worker, SQLite and result/outbox commit,
-including failed receipt persistence, stop and saved-result recovery. The
-state/config/migration fixtures cover admission refusal, reservation rollback,
-capacity, immutable records and schema54-to55 backup/DDL faults.
-The additional opt-in native method runs the actual product pipe reader in the
-empty namespace with the supplied binary, two scripted requests, no credentials
-or inference. It verifies native receipt/result order for both scenarios. Its
-fictional Read policy does not exercise the protected permission host, productive
-Bash, real Telegram, billing, comprehension or installed restart acceptance.
+[ADR 0083](../decisions/0083-durable-claude-corrections.md) owns the opt-in
+worker behavior. The fictional processes in `tests.test_claude_correction_worker`
+exercise SQLite reservation, stop, receipt faults, one final delivery and
+saved-result recovery. Native tests exercise no Telegram transport or Hub
+state. [Installed acceptance](../operations/STABILIZATION_PLAN.md#live-acceptance-backlog)
+remains separate.
 
 ## Provider refusal and resized Read image
 

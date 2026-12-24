@@ -21,52 +21,93 @@ CORRECTION = "example-mid-turn-correction"
 SESSION = "00000000-0000-4000-8000-000000000001"
 INPUT_IDS = ("00000000-0000-4000-8000-000000000001", "019abcde-1234-7fff-8fff-0123456789ab")
 SCENARIOS = ("tool-loop", "text-final")
+TOOLS = {"tool-loop": "Read", "running-tool": "Bash", "text-final": ""}
+COMMAND = "python3 /project/wait_for_correction.py"
+WAIT_FOR_CORRECTION = """import time
+from pathlib import Path
+
+Path("running").touch(exist_ok=False)
+for _ in range(200):
+    if Path("written").is_file():
+        Path("done").touch(exist_ok=False)
+        print("example-fictional-seed")
+        break
+    time.sleep(0.05)
+else:
+    raise SystemExit(1)
+"""
+ORIGINAL_VERSION = "2.1.296 (Claude Code)"
+INPUT_VERSIONS = (ORIGINAL_VERSION, "2.1.316 (Claude Code)", "2.1.357 (Claude Code)")
 
 
-def validate_observation(report: dict[str, Any], scenario: str) -> None:
+def scenarios_for(mode: str) -> tuple[str, ...]:
+    if mode == "host-policy":
+        return (*SCENARIOS, "running-tool")
+    return SCENARIOS if mode in ("characterize", "owned") else ()
+
+
+def validate_observation(
+    report: dict[str, Any],
+    scenario: str,
+    version: str = ORIGINAL_VERSION,
+    mode: str = "characterize",
+) -> None:
     """A successful process or an echo alone cannot prove same-turn consumption."""
+    tool = scenario != "text-final"
     expected = {
         "scenario": scenario,
+        "mode": mode,
         "exit_code": 0,
         "posts": 2,
         "violations": 0,
         "correction_in_requests": [False, True],
         "initial_in_requests": [True, True],
-        "tool_result_in_requests": [False, scenario == "tool-loop"],
-        "successful_read_in_requests": [False, scenario == "tool-loop"],
+        "tool_result_in_requests": [False, tool],
+        "successful_tool_in_requests": [False, tool],
         "stdin_open_until_results": True,
-        "results": 1 if scenario == "tool-loop" else 2,
-        "successes": [True] if scenario == "tool-loop" else [True, True],
+        "results": 1 if tool else 2,
+        "successes": [True] if tool else [True, True],
         "echoed_ids": list(INPUT_IDS),
         "exact_echoes": True,
-        "correction_before_first_result": scenario == "tool-loop",
+        "correction_before_first_result": tool,
         "same_session": True,
         "stderr_bytes": 0,
-        "native_version": "2.1.296 (Claude Code)",
+        "native_version": version,
         "host_files_hidden": True,
         "host_loopback_blocked": True,
     }
-    if scenario not in SCENARIOS or any(
-        type(report.get(key)) is not type(value) or report.get(key) != value
-        for key, value in expected.items()
+    if (
+        version not in INPUT_VERSIONS
+        or scenario not in scenarios_for(mode)
+        or any(
+            type(report.get(key)) is not type(value) or report.get(key) != value
+            for key, value in expected.items()
+        )
     ):
         raise ValueError("example_native_input_observation_unproven")
 
 
 def run_native_input(
-    executable: Path, digest: str, scenario: str, *, owned_runner: bool = False
+    executable: Path,
+    digest: str,
+    scenario: str,
+    *,
+    version: str = ORIGINAL_VERSION,
+    mode: str = "characterize",
 ) -> dict[str, Any]:
     from tests.claude_native_transport_fixture import _copy_native_binary
     from tests.native_process_capture import capture_owned_process
     from tests.native_runtime_mounts import native_runtime_mounts
 
-    if scenario not in SCENARIOS:
-        raise ValueError("example_native_input_scenario_invalid")
+    if version not in INPUT_VERSIONS or scenario not in scenarios_for(mode):
+        raise ValueError("example_native_input_selection_invalid")
     with tempfile.TemporaryDirectory(prefix="example-native-input-") as directory:
         temporary = Path(directory)
         project = temporary / "project"
         project.mkdir()
         (project / "seed.txt").write_text("example-fictional-seed\n")
+        if scenario == "running-tool":
+            (project / "wait_for_correction.py").write_text(WAIT_FOR_CORRECTION)
         sentinel = temporary / "host-sentinel"
         sentinel.touch()
         binary = temporary / "claude"
@@ -108,7 +149,7 @@ def run_native_input(
                         str(Path(__file__).resolve().parents[1] / "src" / "hermes_codex_router"),
                         "/opt/example/source/hermes_codex_router",
                     ]
-                    if owned_runner
+                    if mode != "characterize"
                     else []
                 ),
                 "--proc",
@@ -124,7 +165,8 @@ def run_native_input(
                 scenario,
                 str(sentinel),
                 str(listener.getsockname()[1]),
-                *(["owned"] if owned_runner else []),
+                version,
+                mode,
             ]
             code, raw = capture_owned_process(
                 argv,
@@ -136,19 +178,24 @@ def run_native_input(
         if code != 0:
             failure = json.loads(raw)
             raise ValueError("example_native_input_actor_failed: " + str(failure))
+        if scenario == "running-tool" and not all(
+            (project / marker).is_file() for marker in ("running", "written", "done")
+        ):
+            raise ValueError("example_native_input_tool_timing_unproven")
         report = json.loads(raw)
-        validate_observation(report, scenario)
+        validate_observation(report, scenario, version, mode)
         return report
 
 
-def _response(tool: bool) -> bytes:
+def _response(tool: str) -> bytes:
+    arguments = {"command": COMMAND} if tool == "Bash" else {"file_path": "/project/seed.txt"}
     block = (
-        {"type": "tool_use", "id": "toolu_example", "name": "Read", "input": {}}
+        {"type": "tool_use", "id": "toolu_example", "name": tool, "input": {}}
         if tool
         else {"type": "text", "text": ""}
     )
     delta = (
-        {"type": "input_json_delta", "partial_json": '{"file_path":"/project/seed.txt"}'}
+        {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
         if tool
         else {"type": "text_delta", "text": "example-complete"}
     )
@@ -337,7 +384,7 @@ def _make_server(
                 self.respond(400)
                 return
             body = json.loads(raw)
-            tools = {"Read"} if scenario == "tool-loop" else set()
+            tools = {TOOLS[scenario]} if TOOLS[scenario] else set()
             if (
                 body.get("model") != "claude-opus-5-5"
                 or body.get("stream") is not True
@@ -350,12 +397,12 @@ def _make_server(
                 requests.append(body)
             if ordinal == 1:
                 first.set()
-                if not release.wait(10):
+                if scenario != "running-tool" and not release.wait(10):
                     self.violation()
                     self.respond(400)
                     return
             self.respond(
-                200, _response(scenario == "tool-loop" and ordinal == 1), "text/event-stream"
+                200, _response(TOOLS[scenario] if ordinal == 1 else ""), "text/event-stream"
             )
 
     return Server(("127.0.0.1", 0), Handler)
@@ -383,7 +430,7 @@ def _stop_server(
             raise ValueError("example_native_input_server_cleanup_failed")
 
 
-def _successful_read(request: dict[str, Any]) -> bool:
+def _successful_tool(request: dict[str, Any]) -> bool:
     for message in request.get("messages", []):
         content = message.get("content", [])
         if isinstance(content, list) and any(
@@ -397,7 +444,9 @@ def _successful_read(request: dict[str, Any]) -> bool:
     return False
 
 
-def actor(scenario: str, sentinel: str, port: str, mode: str = "characterize") -> dict[str, Any]:
+def actor(
+    scenario: str, sentinel: str, port: str, expected_version: str, mode: str
+) -> dict[str, Any]:
     sys.path.insert(0, "/opt/example")
     from native_process_capture import capture_owned_process
 
@@ -429,6 +478,8 @@ def actor(scenario: str, sentinel: str, port: str, mode: str = "characterize") -
         "CLAUDE_CODE_MAX_RETRIES": "0",
         "CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES": "0",
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "1024",
+        # Keep the fictional tool list exact on newer CLI versions.
+        "ENABLE_TOOL_SEARCH": "false",
     }
     argv = [
         "/opt/example/claude",
@@ -454,7 +505,8 @@ def actor(scenario: str, sentinel: str, port: str, mode: str = "characterize") -
         "--permission-prompts",
         "none",
         "--tools",
-        "Read" if scenario == "tool-loop" else "",
+        TOOLS[scenario],
+        *(["--allowedTools", f"Bash({COMMAND})"] if scenario == "running-tool" else []),
         "--model",
         "claude-opus-5-5",
         "--effort",
@@ -469,13 +521,13 @@ def actor(scenario: str, sentinel: str, port: str, mode: str = "characterize") -
         code, version = capture_owned_process(
             [argv[0], "--version"], environment, timeout=10, stdout_limit=1024, stderr_limit=4096
         )
-        if code != 0 or version.decode().strip() != "2.1.296 (Claude Code)":
+        if code != 0 or version.decode().strip() != expected_version:
             raise ValueError("example_native_input_version_mismatch")
-        if mode == "owned":
+        if mode in ("owned", "host-policy"):
             from claude_owned_input_fixture import capture_owned_input
 
             code, frames, stderr_bytes, open_until_results = capture_owned_input(
-                argv, environment, first, release, scenario
+                argv, environment, first, release, scenario, host_policy=mode == "host-policy"
             )
         else:
             code, frames, stderr_bytes, open_until_results = _capture(
@@ -494,13 +546,14 @@ def actor(scenario: str, sentinel: str, port: str, mode: str = "characterize") -
     messages = [json.dumps(r.get("messages")) for r in requests]
     return {
         "scenario": scenario,
+        "mode": mode,
         "exit_code": code,
         "posts": counts["posts"],
         "violations": counts["violations"],
         "correction_in_requests": [CORRECTION in m for m in messages],
         "initial_in_requests": [INITIAL in m for m in messages],
         "tool_result_in_requests": ['"tool_result"' in m for m in messages],
-        "successful_read_in_requests": [_successful_read(r) for r in requests],
+        "successful_tool_in_requests": [_successful_tool(r) for r in requests],
         "stdin_open_until_results": open_until_results,
         "results": len(terminals),
         "successes": [
@@ -527,7 +580,7 @@ def actor(scenario: str, sentinel: str, port: str, mode: str = "characterize") -
 if __name__ == "__main__":
     try:
         observation = actor(*sys.argv[1:])
-        validate_observation(observation, sys.argv[1])
+        validate_observation(observation, sys.argv[1], sys.argv[4], sys.argv[5])
         print(json.dumps(observation))
     except Exception as error:
         print(
