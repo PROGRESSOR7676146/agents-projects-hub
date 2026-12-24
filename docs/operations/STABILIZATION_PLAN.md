@@ -195,7 +195,9 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
   notice and an unchanged next turn. Include a conversion refusal and verify
   that recovery preserves the saved notice without another provider call.
 
-- [ACP canary](../decisions/0145-antigravity-acp-queue.md) awaits opt-in. Check title refusal,
+- [ACP canary](../decisions/0145-antigravity-acp-queue.md) awaits installed opt-in. Use the
+  [isolated lab](../testing/ACCEPTANCE_LAB.md) for changed boundaries first.
+  Check title refusal,
   two ordered corrections, one final, print/local continuity, stop, scope cleanup, loss without
   replay and rollback. For [forms](../decisions/0146-acp-native-questions.md) check a button and
   a text Reply in separate turns, one job each, retained unrelated text and stale taps after stop.
