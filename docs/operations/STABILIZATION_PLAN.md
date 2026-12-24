@@ -97,11 +97,11 @@ copy and qualify the archive reader. After installation check an actual
 owner press, duplicate refusal and, where Telegram rejects a reversible
 destination, reopening without provider replay. Keep working topics intact.
 
-[Topic part recovery](../decisions/0136-topic-part-recovery.md) is a separate
-schema-64 change. Follow the [rollback qualification](IMMUTABLE_RELEASES.md#schema-64-rollback-qualification)
-and qualify archive compatibility before a separately authorized live test of same-topic recovery,
-late receipts, one-click duplicate protection and queue continuation. Close
-only after the installed sender and Controller pass that check.
+[Topic recovery](../decisions/0136-topic-part-recovery.md) needs
+[rollback qualification](IMMUTABLE_RELEASES.md#schema-64-rollback-qualification)
+and archive compatibility. For [warning actions](../decisions/0147-delivery-warning-actions.md)
+qualify a schema-67 pair. Installed checks remain open for both choices,
+late receipts, duplicates, the next handoff and owner review of the wording.
 
 Current checkpoint, 2026-10-27: minimal developer goal closed; Bash consent/card
 settlement published at `16694c3`, live acceptance pending. Active goal:

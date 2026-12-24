@@ -1,4 +1,4 @@
-"""Read-only guard for the schema-63 through schema-66 handoff transitions (ADR 0131–0134, 0137).
+"""Read-only guard for the schema-63 through schema-67 handoff transitions (ADR 0131–0134, 0137).
 
 Standalone: a stopped or broken candidate cannot be our state inspector.
 No provider input, session text or deployment path is returned to the journal.
@@ -80,7 +80,7 @@ def _require_clear(
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
-            if db.execute("PRAGMA user_version").fetchone() in ((63,), (64,), (65,), (66,)):
+            if db.execute("PRAGMA user_version").fetchone() in ((63,), (64,), (65,), (66,), (67,)):
                 if _clear(db, legacy=legacy, project_entry=project_entry, returning=returning):
                     return
     except (sqlite3.Error, TypeError, ValueError, OverflowError):

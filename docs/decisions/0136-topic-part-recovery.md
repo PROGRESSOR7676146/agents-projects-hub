@@ -76,3 +76,9 @@ consumer and sender/Controller pair together. A schema-63 binary cannot open
 schema 64. Do not restore the migration backup over newer writes. Verify the
 warning, same-topic file, tail, queue and status edit on a disposable forum
 topic only under separate live authority.
+
+## Amendment for new warning buttons
+
+[ADR 0147](0147-delivery-warning-actions.md) governs the new per-message
+actions and their immediate effect on queue and session checks. Legacy
+controls and recorded decisions keep their existing scope.

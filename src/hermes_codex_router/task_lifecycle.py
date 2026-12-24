@@ -11,7 +11,7 @@ from typing import Callable
 
 from .claude_activity_binding import claude_activity_notice_is_current
 from .claude_permission_binding import permission_notice_is_current
-from .delivery_wait import delivery_wait_notice_is_current
+from .delivery_wait import delivery_wait_notice_is_current, queued_delivery_target
 from .preacceptance_binding import preacceptance_notice_is_current
 from .task_activity_binding import activity_notice_is_current
 
@@ -276,6 +276,10 @@ class TaskLifecycleState:
             }.get(notice.kind)
             obsolete = False
             if notice.attempt_count == 0 and notice.stop_request_id is None:
+                if notice.kind == "queued" and notice.event_key.endswith(
+                    ":queued:delivery_unknown"
+                ):
+                    obsolete = queued_delivery_target(self.db, notice.job_id) is None
                 if notice.kind == "delivery_wait":
                     obsolete = not delivery_wait_notice_is_current(
                         self.db,

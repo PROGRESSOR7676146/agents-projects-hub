@@ -44,6 +44,7 @@ from .schema_outcome_assessments import OUTCOME_ASSESSMENT_SCHEMA as MIGRATION_4
 from .schema_preacceptance_approvals import PREACCEPTANCE_APPROVAL_SCHEMA as MIGRATION_40
 from .schema_preexecution_retry import PREEXECUTION_RETRY_SCHEMA as MIGRATION_41
 from .schema_private_turn_widgets import PRIVATE_WIDGET_SCHEMA as MIGRATION_62
+from .schema_recovery_cards import RECOVERY_CARDS_SCHEMA as MIGRATION_67
 from .schema_task_activity import TASK_ACTIVITY_SCHEMA as MIGRATION_37
 from .schema_task_lifecycle import MIGRATION_36
 from .schema_telegram_ingress import TELEGRAM_INGRESS_SCHEMA as MIGRATION_49
@@ -1513,6 +1514,7 @@ def migrate_connection(connection: sqlite3.Connection) -> tuple[int, int]:
         MIGRATION_64,
         MIGRATION_65,
         MIGRATION_66,
+        MIGRATION_67,
     )
     if previous < LATEST_SCHEMA_VERSION:
         try:

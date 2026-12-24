@@ -140,6 +140,7 @@ def legacy_selection_columns(path: Path):
 def remove_delivery_receipts_schema(connection: sqlite3.Connection) -> None:
     """Remove only empty schema54 proof from fictional historical fixtures."""
     for table in (
+        "telegram_recovery_cards",
         "telegram_recovery_outcomes",
         "telegram_recovery_attempts",
         "telegram_topic_recoveries",

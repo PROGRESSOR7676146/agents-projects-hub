@@ -12,6 +12,7 @@ from typing import Any, Callable
 from .delivery_hold_predicates import job_blocks_topic_fifo
 from .delivery_hold_state import DeliveryHoldState
 from .delivery_receipts import DeliveryReceipts
+from .recovery_cards import Offer, RecoveryCards
 from .reply_choices import session_binding
 from .state_errors import StateError
 
@@ -46,6 +47,7 @@ class TopicRecovery:
         self.db, self.transaction, self.error = db, transaction, error
         self.holds = DeliveryHoldState(db, error)
         self.receipts = DeliveryReceipts(db, error)
+        self.cards = RecoveryCards(self)
         self._cursor = 0
         self._action_cursor = 0
 
@@ -97,7 +99,7 @@ class TopicRecovery:
 
     def initial_offer(
         self, notice: str, outbox: str, bot: int, owners: tuple[int, ...], now: datetime
-    ) -> str | None:
+    ) -> Offer | None:
         with self.transaction():
             latest = self.db.execute(
                 """SELECT attempt_id FROM telegram_send_attempts
@@ -105,22 +107,25 @@ class TopicRecovery:
                 (outbox,),
             ).fetchone()
             snap = self._snapshot(outbox, latest[0]) if latest else None
-            if snap is None or snap[4]:
+            warning = self.cards.warning(outbox)
+            if snap is None or snap[4] or not warning:
                 return None
-            # Record a provisional token before the warning goes on the wire.
-            # Its NULL message cannot authorize anything, even if HTTP times out.
-            self._register(snap, latest[0], outbox, notice, None, bot, owners, now)
+            self._register(snap, latest[0], outbox, warning[0], warning[1], bot, owners, now)
             row = self._read(latest[0])
             if (
-                row["notice_id"] == notice
-                and row["bot"] == bot
-                and row["owners"] == owners_key(owners)
-                and row["snapshot"] == snap[1]
-                and row["state"] == "offer"
-                and row["message_id"] is None
+                row["bot"] != bot
+                or row["owners"] != owners_key(owners)
+                or row["snapshot"] != snap[1]
             ):
-                return row["token"]
-            return None
+                return None
+            return self.cards.offer(row, notice, now)
+
+    def edit_offer(self, row: sqlite3.Row, notice: str, now: datetime) -> Offer | None:
+        with self.transaction():
+            current = self._read(row["source"])
+            if current["token"] != row["token"] or not self._valid(current) or self._late(current):
+                return None
+            return self.cards.offer(current, notice, now)
 
     def discover(self, bot: int, owners: tuple[int, ...], now: datetime) -> None:
         # Bind even if a late final receipt settled while the warning was
@@ -258,7 +263,9 @@ class TopicRecovery:
             (row["notice_id"], row["message_id"], row["outbox_id"]),
         ).fetchone()
         snap = self._snapshot(row["outbox_id"], row["source"])
-        return bool(notice and snap and snap[1] == row["snapshot"])
+        return bool(
+            (notice or self.cards.received(row["source"])) and snap and snap[1] == row["snapshot"]
+        )
 
     def accept(
         self,
@@ -273,32 +280,58 @@ class TopicRecovery:
         project: str,
         scope: str,
         now: datetime,
-    ) -> bool:
-        if actor not in owners:
+        action: str = "legacy",
+    ) -> bool | tuple[str, str, bool]:
+        if actor not in owners or action not in ("legacy", "continue", "resend", "private"):
             return False
         with self.transaction():
-            row = self.db.execute(
-                """SELECT * FROM telegram_topic_recoveries WHERE token=?
-              AND state='offer' AND expires>? AND bot=? AND owners=? AND chat_id=? AND thread_id=?
-              AND message_id=? AND project_id=? AND scope=?""",
-                (
-                    token,
-                    now.isoformat(),
-                    bot,
-                    owners_key(owners),
-                    chat,
-                    thread,
-                    message,
-                    project,
-                    scope,
-                ),
-            ).fetchone()
-            if row is None or not self._valid(row) or self._late(row):
+            if action == "legacy":
+                row = self.db.execute(
+                    "SELECT * FROM telegram_topic_recoveries WHERE token=? AND message_id=?",
+                    (token, message),
+                ).fetchone()
+            else:
+                row = self.cards.resolve(token, message)
+            if (
+                row is None
+                or row["state"] != "offer"
+                or row["actor"] is not None
+                or row["expires"] <= now.isoformat()
+                or row["bot"] != bot
+                or row["owners"] != owners_key(owners)
+                or row["chat_id"] != chat
+                or row["thread_id"] != thread
+                or row["project_id"] != project
+                or row["scope"] != scope
+                or not self._valid(row)
+                or self._late(row)
+            ):
                 return False
+            if action == "private":
+                _, target = self.holds._target(row["outbox_id"])
+                title = self.db.execute(
+                    "SELECT title FROM topics WHERE topic_id=?", (row["topic_id"],)
+                ).fetchone()
+                text = target["result"]["visible_response"]
+                if not text.strip() or not title:
+                    return False
+                return text, str(title[0]), any(p["part_type"] != "text" for p in target["parts"])
+            if action != "legacy":
+                self.db.execute(
+                    "UPDATE telegram_recovery_cards SET decision=?,message_id=? WHERE token=?",
+                    (action, message, token),
+                )
             self.db.execute(
                 """UPDATE telegram_topic_recoveries SET actor=?,authorized_at=?,
-              state='ready',due=?,dirty=1,edits=0 WHERE source=?""",
-                (actor, now.isoformat(), now.isoformat(), row["source"]),
+              state=?,due=?,dirty=1,edits=0,edit_due=? WHERE source=?""",
+                (
+                    actor,
+                    now.isoformat(),
+                    "obsolete" if action == "continue" else "ready",
+                    now.isoformat(),
+                    now.isoformat(),
+                    row["source"],
+                ),
             )
             return True
 
@@ -330,7 +363,14 @@ class TopicRecovery:
         candidate = self.db.execute(
             """SELECT tr.rowid AS position, tr.* FROM telegram_topic_recoveries tr
             JOIN telegram_outbox o USING(outbox_id)
-            WHERE tr.message_id IS NOT NULL AND ((tr.state='ready' AND tr.due<=?)
+            WHERE (tr.message_id IS NOT NULL OR EXISTS (
+                SELECT 1 FROM telegram_recovery_cards rc JOIN task_lifecycle_notices n USING(notice_id)
+                WHERE rc.source=tr.source AND n.status='delivered' AND n.telegram_message_id>0))
+              AND ((tr.state='ready' AND tr.due<=?)
+               OR EXISTS (SELECT 1 FROM telegram_recovery_cards rc
+                   JOIN task_lifecycle_notices n USING(notice_id)
+                   WHERE rc.source=tr.source AND rc.dirty=1 AND rc.edits<5 AND rc.edit_due<=?
+                     AND n.status='delivered' AND n.telegram_message_id>0)
                OR (tr.dirty=1 AND tr.edit_due<=? AND tr.edits<5)
                OR (tr.state='offer' AND (tr.expires<=? OR o.status!='unknown'
                     OR o.send_started_at IS NOT (SELECT started_at FROM telegram_send_attempts WHERE attempt_id=tr.source)))
@@ -338,7 +378,7 @@ class TopicRecovery:
                     AND EXISTS(SELECT 1 FROM telegram_send_receipts WHERE attempt_id=tr.source))
                OR (tr.state='original' AND o.status IN ('delivered','failed','unknown')))
             ORDER BY (tr.rowid<=?),tr.rowid LIMIT 1""",
-            (now.isoformat(),) * 3 + (self._action_cursor,),
+            (now.isoformat(),) * 4 + (self._action_cursor,),
         ).fetchone()
         if candidate is not None:
             self._action_cursor = candidate["position"]

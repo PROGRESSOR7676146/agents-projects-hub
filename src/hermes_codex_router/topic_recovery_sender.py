@@ -11,10 +11,12 @@ from typing import Any, Mapping
 from .artifacts import artifact_spool_root, verify_spooled_artifact
 from .delivery_receipts import DeliveryReceipts
 from .delivery_retry import delivery_failure_phase, delivery_retry_delay
+from .delivery_wait import delivery_wait_explanation
 from .diagnostic_log import survived
 from .hub_config import HubConfig
 from .project_resolution import ProjectResolutionError, resolve_project_context
 from .receipt_commit import commit_receipt
+from .recovery_cards import Offer
 from .reply_choices import CHOICE_PROMPT_HTML, keyboard, parse_choice_part
 from .session_handoff import parse_handoff_part
 from .state import HubState
@@ -26,7 +28,7 @@ from .uncertain_decision import parse_prompt_part
 EXPIRED = "Действие больше недоступно. При необходимости ответьте в этой теме текстом."
 _LABEL = "Копия\n"
 _STATUS = {
-    "offer": "Telegram не подтвердил доставку части ответа. Возможен дубль этой части. Отправим одну помеченную копию и дошлём оставшиеся части.",
+    "offer": "Предупреждение больше не действует.",
     "ready": "Восстанавливаю ответ в этой теме.",
     "unknown": "Доставка части ответа не подтверждена. Автоматического повтора не будет.",
     "failed": "Не удалось доставить часть ответа. Повтор остановлен.",
@@ -37,30 +39,80 @@ _STATUS = {
 }
 
 
-def _offer(state: HubState, job_id: str, token: str) -> tuple[str, dict[str, Any]]:
-    text = _STATUS["offer"]
-    text += " Очередь ждёт." if state.delivery.recovery.blocked(job_id) else " Работа продолжается."
-    return text, {
+def _offer(offer: Offer) -> tuple[str, dict[str, Any]]:
+    lines = ["⏳ Запросы в этой теме ждут." if offer.blocked else "Работа в теме продолжается."]
+    if offer.text_prefix:
+        lines.append("Текст доставлен.")
+    elif offer.first > 1:
+        lines.append(f"Подтверждено частей — {offer.first - 1} из {offer.last}.")
+    part = "вложения" if offer.document else "части ответа"
+    lines.append(f"Telegram не подтвердил доставку {part} ({offer.first} из {offer.last}).")
+    if offer.handoff_tail:
+        lines.append("Кнопка новой сессии не отправлена. Старая кнопка не будет активирована.")
+    elif offer.last > offer.first:
+        lines.append(f"Ещё не отправлено частей — {offer.last - offer.first}.")
+    lines.append(
+        "Продолжить или дослать — оба варианта сразу снимают эту блокировку очереди и смены сессии. "
+        "Задачу заново не запускаем."
+    )
+    lines.append(
+        "При досылке отправим одну помеченную копию. Возможен дубль."
+        + (
+            " После подтверждения дошлём остаток."
+            if offer.last > offer.first and not offer.handoff_tail
+            else ""
+        )
+    )
+    actions = [
+        ("continue", "▶️ Продолжить без повтора"),
+        ("resend", "📤 Дослать с возможным дублем"),
+    ]
+    if offer.private:
+        lines.append(
+            "Личная копия — только текст, без вложений. На очередь и смену сессии не влияет."
+        )
+        actions.append(("private", "Текст в личные сообщения"))
+    return "\n".join(lines), {
         "inline_keyboard": [
-            [{"text": "Повторить отправку и продолжить", "callback_data": PREFIX + token}]
+            [{"text": label, "callback_data": PREFIX + action + ":" + offer.token}]
+            for action, label in actions
         ]
     }
 
 
 def send_warning(state: HubState, config: HubConfig, hub: Any, notice: TaskLifecycleNotice) -> int:
-    """Attach the action to the initial warning. No edit is needed to use it."""
+    """Render both the warning and successor notices using the sender's actual capabilities."""
     bot = config.hub_bot
+    recovery = state.delivery.recovery
+    queued = notice.kind == "queued"
     text, markup = notice.telegram_html, None
+    if queued:
+        text = delivery_wait_explanation(hub_owner_recovery_enabled=False)
     if config.hub_delivery_hold_recovery_enabled and bot and bot.telegram_user_id and notice.job_id:
-        token = state.delivery.recovery.initial_offer(
-            notice.notice_id,
-            notice.event_key.removeprefix("delivery-repair:"),
-            bot.telegram_user_id,
-            config.owner_user_ids,
-            datetime.fromisoformat(notice.updated_at),
+        now = datetime.fromisoformat(notice.updated_at)
+        outbox = notice.event_key.removeprefix("delivery-repair:")
+        if queued:
+            target = recovery.cards.target(notice.job_id)
+            outbox = target["outbox_id"] if target else ""
+            if target and not recovery.cards.warning(outbox):
+                state.delivery.prepare_delivery_wait_notices(
+                    state.task_notices,
+                    sender_agent_ids=(target["sender_agent_id"],),
+                    now=now,
+                    hub_owner_recovery_enabled=True,
+                )
+            warning = recovery.cards.warning(outbox)
+            chat = str(notice.chat_id)
+            text = "Запрос ждёт решения о доставке. Для этого ответа быстрые действия недоступны."
+            if warning and warning[1] and chat.startswith("-100") and chat[4:].isdigit():
+                text += f' <a href="https://t.me/c/{chat[4:]}/{warning[1]}">Открыть управление</a> и ответить /delivery.'
+            else:
+                text += " Проверьте состояние очереди через /status."
+        offer = recovery.initial_offer(
+            notice.notice_id, outbox, bot.telegram_user_id, config.owner_user_ids, now
         )
-        if token:
-            text, markup = _offer(state, notice.job_id, token)
+        if offer:
+            text, markup = _offer(offer)
     return hub.send_html(
         notice.chat_id,
         notice.thread_id,
@@ -72,34 +124,47 @@ def send_warning(state: HubState, config: HubConfig, hub: Any, notice: TaskLifec
 
 def _edit(state: HubState, hub: Any, row: sqlite3.Row, now: datetime) -> bool:
     recovery = state.delivery.recovery
+    card = None
     if not recovery.reserve_edit(row, now):
-        return False
+        card = recovery.cards.reserve(row, now)
+        if card is None:
+            return False
+    message = card["telegram_message_id"] if card else row["message_id"]
+    if message is None:
+        recovery.finish_edit(row, now)
+        return True
     text = _STATUS[row["state"]]
+    decision = recovery.cards.decision(row["source"])
+    if decision == "continue":
+        text = "Продолжаем без повтора. Доставка остаётся неподтверждённой."
+    if decision:
+        text += " Эта доставка больше не блокирует очередь и смену сессии."
     markup: dict[str, Any] = {"inline_keyboard": []}
     if row["state"] == "offer":
-        text, markup = _offer(state, row["job_id"], row["token"])
+        notice = card["notice_id"] if card else row["notice_id"]
+        offer = recovery.edit_offer(row, notice, now)
+        if offer:
+            text, markup = _offer(offer)
+    retry = False
+    due = now
     try:
         hub.call(
             "editMessageText",
             chat_id=row["chat_id"],
-            message_id=row["message_id"],
+            message_id=message,
             text=text,
             reply_markup=json.dumps(markup, ensure_ascii=False),
         )
     except Exception as error:
-        # Replacing text and markup on the same message is idempotent. An
-        # expired edit reservation retries that edit only, never a result send.
-        if isinstance(error, TelegramError) and error.message_not_modified:
-            recovery.finish_edit(row, now)
-        else:
-            recovery.finish_edit(
-                row,
-                now + timedelta(seconds=delivery_retry_delay(error, row["edits"] + 1)),
-                retry=True,
-            )
+        if not isinstance(error, TelegramError) or not error.message_not_modified:
+            retry = True
+            edits = card["edits"] if card else row["edits"]
+            due = now + timedelta(seconds=delivery_retry_delay(error, edits + 1))
             survived("topic_recovery.edit", error)
+    if card:
+        recovery.cards.finish(card, due, retry)
     else:
-        recovery.finish_edit(row, now)
+        recovery.finish_edit(row, due, retry=retry)
     return True
 
 
