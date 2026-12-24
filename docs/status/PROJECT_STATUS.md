@@ -1,7 +1,7 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.77
+Release: v0.11.78
 
 The release tag identifies the schema-66 maintenance build. Development
 includes [schema 67](../decisions/0147-delivery-warning-actions.md) and
