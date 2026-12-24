@@ -117,6 +117,14 @@ class AcpQueue:
         self.renew_at = 0
         return text
 
+    def stopping(self, session: str) -> bool:
+        job_id = self.job.job_id
+        return (
+            pending_stop_for_job(self.state._connection, job_id) is not None
+            and _owned_parent(self.state, job_id, self.token, session, datetime.now(timezone.utc))
+            is not None
+        )
+
     def tick(self) -> None:
         if self.pending and time.monotonic() >= self.renew_at:
             self.state.heartbeat_provider_job(*self.pending)
@@ -165,6 +173,13 @@ def for_turn(
 
 
 def live_parent(state: HubState, job_id: str, token: str, session: str, now: datetime):
+    parent = _owned_parent(state, job_id, token, session, now)
+    if parent is None or pending_stop_for_job(state._connection, job_id) is not None:
+        return None
+    return parent
+
+
+def _owned_parent(state: HubState, job_id: str, token: str, session: str, now: datetime):
     db = state._connection
     parent = db.execute(
         """SELECT j.* FROM provider_jobs j JOIN agent_sessions s ON j.session_id=s.session_id
@@ -181,7 +196,6 @@ def live_parent(state: HubState, job_id: str, token: str, session: str, now: dat
         or getattr(state.active_session(parent["topic_id"]), "session_id", None)
         != parent["session_id"]
         or control_owner_for_topic(db, parent["topic_id"]) is not None
-        or pending_stop_for_job(db, job_id) is not None
     ):
         return None
     return parent
