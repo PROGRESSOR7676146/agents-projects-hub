@@ -210,6 +210,8 @@ to retire that fence.
   receives no writer permit and runs outside the deploy lock. Keep the
   backup exclusion through final readback, including after lock loss and
   recovery. Reacquire the locks and obtain fresh evidence before resuming.
+  Measure the entire readback against the poll freshness limit during
+  qualification. A timeout retains the hold and requires fresh observations.
   The deployer rechecks all three snapshots for a submitted handoff, both
   files, the current window, processes and recent polls before unlinking.
   A cancellation before handoff has no submitted snapshot set.
@@ -234,12 +236,15 @@ inspection within its deadline. Escalate unresolved contention through the
 same independent notification channel. The inspection takes the normal lock
 and can initialize its private state directory. It never advances the window.
 
-A new boot or a changed reader after opening ends automatic recovery, even
+A reboot after reservation or a reader change after opening ends automatic recovery, even
 when the result is already recorded. Keep the hold, preserve all evidence and
 request separate requalification. Do not weaken the identity check or use a
 generic override. The hold type is recorded separately before publication
 so damaged contents cannot turn a personal hold into an ordinary one.
-The type tag alone has no admission authority. The emergency release rollback
+A tag without a hold blocks writers and requires inspection. Only after
+held verification may the supervisor remove the tag, then the native hold.
+A crash between those removals leaves the decision recorded and requires
+another read of the same evidence. The emergency release rollback
 exception in ADR 0127 still applies to a prior ordinary window before a
 personal window exists. Such an intervention invalidates the original baseline
 and requires separate reconciliation. It does not authorize another install.

@@ -698,6 +698,92 @@ class PersonalWindows(WindowFixture):
         receipt.write_bytes(original)
         d._unfinished(self.install)
 
+    def test_missing_hold_before_held_verification_never_admits_writers(self):
+        key = self.prepare_confirmation()
+        self.stage_confirmation()
+        with (
+            patch.object(self.host, "verify_held", return_value=False),
+            self.assertRaises(d.Refused),
+        ):
+            self.confirm(**key)
+        pending = gate._hold_path(self.install)
+        raw = pending.read_bytes()
+        pending.unlink()
+        with self.assertRaises(d.Refused):
+            d._unfinished(self.install)
+        self.assertEqual(
+            confirmation.check_completion(self.install, self.host, **key)["state"], "unknown"
+        )
+        with self.assertRaises(d.Refused):
+            gate._write_hold(self.install, {"state": "other"})
+        d._atomic_file(pending, raw, 0o600)
+        clear = d._atomic_file
+
+        def cut(path, data, mode):
+            if path == pending:
+                raise Cut
+            clear(path, data, mode)
+
+        with patch.object(d, "_atomic_file", side_effect=cut), self.assertRaises(Cut):
+            self.confirm(**key)
+        self.assertEqual(pending.read_bytes(), raw)
+        self.assertEqual(confirmation.inspect(self.install, **key)["state"], "recorded")
+        with self.assertRaises(d.Refused):
+            d._unfinished(self.install)
+        self.assertEqual(self.confirm(**key), "applied")
+        d._unfinished(self.install)
+
+    def test_new_boot_stops_both_outcomes_before_opening(self):
+        with patch.object(transaction, "_boot_id", return_value="prior"):
+            handoff = self.change()
+        before = gate._hold_path(self.install).read_bytes()
+        for outcome in ("applied", "cancelled"):
+            self.host.outcome = outcome
+            self.identity = (
+                handoff["request"]["target"]
+                if outcome == "applied"
+                else handoff["request"]["reservation"]["request"]["source"]
+            )
+            with self.assertRaisesRegex(d.Refused, "boot changed"):
+                self.settle()
+            self.assertEqual(gate._hold_path(self.install).read_bytes(), before)
+            self.assertNotIn("recovery", self.host.events)
+
+    def test_damaged_hold_after_recording_alerts_instead_of_reporting_success(self):
+        key = self.prepare_confirmation()
+        self.stage_confirmation()
+        with patch.object(gate, "_clear_hold", side_effect=Cut), self.assertRaises(Cut):
+            self.confirm(**key)
+        pending = gate._hold_path(self.install)
+        original = pending.read_bytes()
+        for damaged in (b"{}", b'{"state":"generic"}', original + b" "):
+            pending.write_bytes(damaged)
+            self.assertEqual(
+                confirmation.check_completion(self.install, self.host, **key)["state"], "unknown"
+            )
+            self.assertIn((key["operation"], key["generation"], "unknown"), self.host.alerts)
+            with self.assertRaises(d.Refused):
+                d._unfinished(self.install)
+        pending.write_bytes(original)
+        self.assertEqual(self.confirm(**key), "applied")
+
+    def test_cancellation_rejects_changed_or_missing_snapshot_before_recovery(self):
+        handoff = self.change()
+        self.host.outcome = "cancelled"
+        root = Path(self.install["ops_dir"]) / handoff["request"]["target"]["window"]
+        snapshot = root / "state.db"
+        raw = snapshot.read_bytes()
+        snapshot.write_bytes(raw + b"changed")
+        for missing in (False, True):
+            if missing:
+                snapshot.unlink()
+            with self.assertRaises((d.Refused, OSError)):
+                self.settle()
+            self.assertNotIn("recovery", self.host.events)
+            self.assertFalse(confirmation.inspect(self.install, **self.key())["opened"])
+        d._atomic_file(snapshot, raw, 0o600)
+        self.assertEqual(self.settle(), "cancelled")
+
     def test_every_reserved_snapshot_must_survive_until_release(self):
         key = self.prepare_confirmation()
         self.stage_confirmation()

@@ -44,12 +44,17 @@ def inspect(installation, *, operation, generation):
                 opened="opening" in hold,
             )
         result = d._personal_receipt(installation, operation, generation)
+        tag = gate._hold_path(installation).with_name("personal-hold.kind")
+        if os.path.lexists(tag):
+            need(hold and hold.get("state") == "personal", "missing personal hold")
+        if hold is not None:
+            need(hold and hold.get("state") != "unreadable", "unreadable archive hold")
         if hold and hold.get("state") == "personal":
+            _held_bytes(installation, hold)
             if hold["reservation"]["request"]["operation"] == operation:
                 _match(hold, operation, generation)
                 need(result["hold_sha256"] == _hash(hold), "different held personal decision")
                 return dict(result, state="recorded")
-        need(not hold or hold.get("state") != "unreadable", "unreadable archive hold")
         return dict(result, state="confirmed")
 
 
@@ -112,8 +117,7 @@ def _bound(path, pair, observer, consumer, hold, inst):
         and proof["hold_sha256"] == _hash(original)
         and proof["sealed"] is True
         and proof["exclusive"] is True
-        and d._same(opening["window"], d.last_window(inst))
-        and request["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        and d._same(opening["window"], d.last_window(inst)),
         "personal opening changed",
     )
     if proof["outcome"] == "applied":
@@ -151,6 +155,10 @@ def _recheck(path, pair, observer, consumer, hold, inst, observation):
         need(window._snapshots_match(root, hold), "personal snapshots changed")
     _bound(path, pair, observer, consumer, hold, inst)
     _polls(opening, observation)
+    return _held_bytes(inst, hold)
+
+
+def _held_bytes(inst, hold):
     raw = d.canonical_document(hold) + b"\n"
     pending = gate._hold_path(inst)
     need(
