@@ -42,6 +42,7 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
         )
         with self.state._immediate_transaction():
             self.store.prepare(self.parent_id, self.token, self.initial, str(self.fixture.root))
+            self.store.receipt(self.parent_id, self.token, self.initial.uuid, 1)
         self.child_id = self.fixture.enqueue(2)
 
     # Fixture: the parent finishes with its confirmed follow-up ------------------
@@ -51,7 +52,6 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
             frame = self.store.claim(self.parent_id, self.token)
         assert frame
         with self.state._immediate_transaction():
-            self.store.receipt(self.parent_id, self.token, self.initial.uuid, 1)
             self.store.result(self.parent_id, self.token, 1)
             if confirm_child:
                 self.store.receipt(self.parent_id, self.token, frame.uuid, 2)
@@ -103,6 +103,22 @@ class AbsorbedClaudeInputTests(unittest.TestCase):
             self.state.get_provider_job(self.parent_id).topic_sequence,
         )
         self.assertFalse(self.later())
+
+    def test_every_serial_correction_needs_its_own_receipt_for_handoff(self) -> None:
+        last = self.fixture.enqueue(3)
+        with self.state._immediate_transaction():
+            first = self.store.claim(self.parent_id, self.token)
+            assert first
+            self.store.receipt(self.parent_id, self.token, first.uuid, 1)
+        self.finish_parent()
+        self.assertEqual(self.state.get_provider_job(last).status, "completed")
+        self.assertFalse(self.later())
+        self.force("DROP TRIGGER claude_input_child_binding")
+        self.force(
+            "UPDATE claude_input_children SET receipt_terminal=NULL WHERE child_job_id=?",
+            self.child_id,
+        )
+        self.assertTrue(self.later())
 
     def test_admission_without_the_source_job_keeps_the_strict_rule(self) -> None:
         self.finish_parent()

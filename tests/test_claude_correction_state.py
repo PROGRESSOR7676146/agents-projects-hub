@@ -36,11 +36,64 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
         )
         with self.state._immediate_transaction():
             self.store.prepare(self.parent_id, self.token, self.initial, str(self.fixture.root))
+            self.store.receipt(self.parent_id, self.token, self.initial.uuid, 1)
         self.child_id = self.fixture.enqueue(2)
 
     def claim(self):
         with self.state._immediate_transaction():
             return self.store.claim(self.parent_id, self.token)
+
+    def batch(self) -> list[str]:
+        jobs = [self.child_id, self.fixture.enqueue(3), self.fixture.enqueue(4)]
+        for child in jobs:
+            frame = self.claim()
+            assert frame
+            self.assertEqual(self.state.get_provider_job(child).status, "executing")
+            self.assertIsNone(self.claim())
+            with self.state._immediate_transaction():
+                self.store.receipt(self.parent_id, self.token, frame.uuid, 1)
+        return jobs
+
+    def test_serial_reservations_cover_one_slot_and_never_skip_incompatible_head(self) -> None:
+        jobs = self.batch()
+        blocked, tail = self.fixture.enqueue(5), self.fixture.enqueue(6)
+        db = self.state._connection
+        with db:
+            db.execute("UPDATE provider_jobs SET payload_text='/help' WHERE job_id=?", (blocked,))
+        self.assertIsNone(self.claim())
+        self.assertEqual(self.state.get_provider_job(tail).attempt_count, 0)
+        capacity = read_queue_capacity(db, QueueCapacityConfig(2), now=datetime.now(timezone.utc))
+        self.assertEqual((capacity.busy_agents, capacity.occupied_roots), ({"claude": 1}, 1))
+        self.state.heartbeat_provider_job(self.parent_id, self.token, lease_seconds=120)
+        for job in jobs:
+            self.assertEqual(
+                self.state.get_provider_job(job).lease_expires_at,
+                self.state.get_provider_job(self.parent_id).lease_expires_at,
+            )
+        with self.state._immediate_transaction():
+            self.store.result(self.parent_id, self.token, 1)
+            with self.assertRaises(StateError):
+                self.store.result(self.parent_id, self.token, 2)
+
+    def test_later_child_lease_conflict_rolls_back_settlement_of_entire_batch(self) -> None:
+        jobs = self.batch()
+        with self.state._connection:
+            self.state._connection.execute(
+                "UPDATE provider_jobs SET lease_token='changed' WHERE job_id=?", (jobs[-1],)
+            )
+        with self.assertRaises(StateError):
+            self.state.cancel_active_provider_job(self.parent_id, self.token, complete_stops=True)
+        for job in [self.parent_id, *jobs]:
+            self.assertEqual(self.state.get_provider_job(job).status, "executing")
+
+    def test_bound_enforced_in_ledger_even_without_stream_guard(self) -> None:
+        for i in range(8):
+            self.fixture.enqueue(3 + i)
+            frame = self.claim()
+            assert frame
+            with self.state._immediate_transaction():
+                self.store.receipt(self.parent_id, self.token, frame.uuid, 1)
+        self.assertIsNone(self.claim())
 
     def test_submission_is_committed_before_caller_can_write_and_claims_once(self) -> None:
         frame = self.claim()
@@ -48,7 +101,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
         self.assertEqual(self.state.get_provider_job(self.child_id).status, "executing")
         self.assertIsNone(self.claim())
         self.assertEqual(self.state.get_provider_job(self.child_id).attempt_count, 1)
-        saved_child = self.store.child(self.parent_id)
+        saved_child = self.store.children(self.parent_id)[0]
         assert saved_child is not None
         self.assertEqual(saved_child["input_uuid"], frame.uuid)
         capacity = read_queue_capacity(
@@ -69,7 +122,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
                             "UPDATE provider_jobs SET payload_text=? WHERE job_id=?",
                             ("x" * size, self.child_id),
                         )
-                    self.assertIsNone(self.store.child(self.parent_id))
+                    self.assertEqual(self.store.children(self.parent_id), [])
                     self.assertEqual(self.state.get_provider_job(self.child_id).status, "queued")
                     continue
                 with self.state._connection:
@@ -90,7 +143,6 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
             self.state._connection.execute("UPDATE agent_sessions SET model='other-model'")
         self.assertIsNone(self.claim())
         with self.state._immediate_transaction():
-            self.store.receipt(self.parent_id, self.token, self.initial.uuid, 1)
             self.store.result(self.parent_id, self.token, 1)
         self.journal.record_claude_completion(
             self.parent_id,
@@ -118,6 +170,37 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
             ):
                 self.state._connection.execute(sql)
 
+    def test_ignored_ledger_write_cannot_admit_or_acknowledge_a_correction(self) -> None:
+        db = self.state._connection
+        with db:
+            db.execute(
+                "CREATE TRIGGER skip_insert BEFORE INSERT ON claude_input_children BEGIN SELECT RAISE(IGNORE); END"
+            )
+        with self.assertRaises(StateError):
+            self.claim()
+        self.assertEqual(self.state.get_provider_job(self.child_id).status, "queued")
+        with db:
+            db.execute("DROP TRIGGER skip_insert")
+            db.execute(
+                "CREATE TRIGGER skip_receipt BEFORE UPDATE ON claude_input_children BEGIN SELECT RAISE(IGNORE); END"
+            )
+        frame = self.claim()
+        assert frame
+        with self.assertRaises(StateError), self.state._immediate_transaction():
+            self.store.receipt(self.parent_id, self.token, frame.uuid, 1)
+        self.assertIsNotNone(self.store.pending_child(self.parent_id))
+
+    def test_pending_binding_cannot_be_displaced_by_a_different_child(self) -> None:
+        frame = self.claim()
+        assert frame
+        other = self.fixture.enqueue(3)
+        with self.assertRaises(sqlite3.IntegrityError), self.state._immediate_transaction():
+            self.state._connection.execute(
+                "INSERT OR REPLACE INTO claude_input_children SELECT parent_job_id, ?, child_lease_token, ?, input_digest, NULL FROM claude_input_children",
+                (other, str(uuid.uuid4())),
+            )
+        self.assertEqual(self.store.children(self.parent_id)[0]["input_uuid"], frame.uuid)
+
     def test_claim_rollback_preserves_original_queue_position(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "Example commit failure"):
             with self.state._immediate_transaction():
@@ -125,7 +208,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
                 raise RuntimeError("Example commit failure")
         self.assertEqual(self.state.get_provider_job(self.child_id).status, "queued")
         self.assertEqual(self.state.get_provider_job(self.child_id).attempt_count, 0)
-        self.assertIsNone(self.store.child(self.parent_id))
+        self.assertEqual(self.store.children(self.parent_id), [])
 
     def test_uuid_collision_and_ignored_child_update_do_not_reserve_input(self) -> None:
         with patch(
@@ -140,7 +223,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
             )
         with self.assertRaises(StateError):
             self.claim()
-        self.assertIsNone(self.store.child(self.parent_id))
+        self.assertEqual(self.store.children(self.parent_id), [])
         self.assertEqual(self.state.get_provider_job(self.child_id).status, "queued")
 
     def test_child_queue_notices_follow_execution_and_terminal_status(self) -> None:
@@ -166,8 +249,8 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
             0,
         )
 
-    def test_bulk_stale_recovery_does_not_orphan_submitted_child(self) -> None:
-        self.claim()
+    def test_bulk_stale_recovery_does_not_orphan_submitted_children(self) -> None:
+        jobs = self.batch()
         with self.state._connection:
             self.state._connection.execute(
                 "UPDATE provider_jobs SET lease_expires_at=? WHERE status='executing'",
@@ -175,7 +258,8 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
             )
         self.state.recover_stale_provider_jobs(agent_id="claude")
         self.assertEqual(self.state.get_provider_job(self.parent_id).status, "indeterminate")
-        self.assertEqual(self.state.get_provider_job(self.child_id).status, "indeterminate")
+        for job in jobs:
+            self.assertEqual(self.state.get_provider_job(job).status, "indeterminate")
 
     def test_stop_hold_material_context_and_changed_selection_leave_fifo(self) -> None:
         for reason in ("stop", "hold", "context", "model", "generation", "ingress"):
@@ -253,7 +337,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
                 self.assertIsNone(self.claim())
                 child = self.state.get_provider_job(self.child_id)
                 self.assertEqual((child.status, child.attempt_count), ("queued", 0))
-                self.assertIsNone(self.store.child(self.parent_id))
+                self.assertEqual(self.store.children(self.parent_id), [])
         self.setUp()
         with self.state._connection:
             self.state._connection.execute(
@@ -266,7 +350,6 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
         frame = self.claim()
         assert frame
         with self.state._immediate_transaction():
-            self.store.receipt(self.parent_id, self.token, self.initial.uuid, 1)
             self.store.receipt(self.parent_id, self.token, frame.uuid, 1)
             with self.assertRaises(StateError):
                 self.store.validate_completion(self.parent_id)
@@ -279,7 +362,6 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
         frame = self.claim()
         assert frame
         with self.state._immediate_transaction():
-            self.store.receipt(self.parent_id, self.token, self.initial.uuid, 1)
             self.store.result(self.parent_id, self.token, 1)
             self.store.receipt(self.parent_id, self.token, frame.uuid, 2)
             self.store.result(self.parent_id, self.token, 2)
@@ -303,7 +385,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(self.state.get_provider_job(self.child_id).status, "completed")
         self.assertIsNone(self.journal.read(self.child_id))
-        saved_child = self.store.child(self.parent_id)
+        saved_child = self.store.children(self.parent_id)[0]
         assert saved_child is not None
         self.assertEqual(saved_child["receipt_terminal"], 2)
 

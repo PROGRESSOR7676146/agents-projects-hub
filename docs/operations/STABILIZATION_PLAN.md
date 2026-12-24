@@ -100,7 +100,7 @@ destination, reopening without provider replay. Keep working topics intact.
 [Topic recovery](../decisions/0136-topic-part-recovery.md) needs
 [rollback qualification](IMMUTABLE_RELEASES.md#schema-64-rollback-qualification)
 and archive compatibility. For [warning actions](../decisions/0147-delivery-warning-actions.md)
-qualify a schema-67 pair. Installed checks remain open for both choices,
+qualify both readers on the target schema. Installed checks remain open for both choices,
 late receipts, duplicates, the next handoff and owner review of the wording.
 
 Current checkpoint, 2026-10-27: minimal developer goal closed; Bash consent/card
@@ -190,7 +190,10 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 ## Live-acceptance backlog
 
 - [Claude corrections](../testing/CLAUDE_STREAM_INPUT.md) await installed Telegram
-  checks for a running command, a late correction, stop and saved-result recovery.
+  checks for two distinct corrections during tools, a late final correction, one
+  delivery, stop and saved-result recovery without replay. First qualify the
+  [schema-68 rollback](../decisions/0149-serial-claude-corrections.md#acceptance-and-rollback)
+  and archive reader.
   Preserve FIFO for further inputs. Qualify restricted profiles separately
   before any CLI change that introduces new built-in plugins.
 
