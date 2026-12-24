@@ -55,7 +55,7 @@ Use a Linux checkout with the project virtual environment active, Git and
 a standalone Python installation. Run the following command from the root.
 
 ```bash
-bash scripts/acp_lab/run.sh /home/example/bin/agy worker worker-loss worker-tool
+bash scripts/acp_lab/run.sh /home/example/bin/agy worker worker-loss worker-tool worker-question worker-custom
 ```
 
 These additional scenarios run the [queued implementation](../decisions/0145-antigravity-acp-queue.md).
@@ -67,3 +67,9 @@ then a fresh worker resuming the same native history. A tool-first follow-up che
 the first stream after a correction is reserved. Verify one upstream request,
 two uncertain jobs and an untouched queued tail. The fixture runs outside a
 service manager and cannot prove deployed scope cleanup or live routing.
+
+The two question exercises enable [ADR 0146](../decisions/0146-acp-native-questions.md)
+for the fictional Hub bot. A recording sender captures the actual keyboard.
+The Controller processes a numbered callback or the custom button and a
+text Reply. The next model request must contain the expected tool response.
+Each exercise requires the original job to complete with one final delivery.

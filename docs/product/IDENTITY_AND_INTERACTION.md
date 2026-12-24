@@ -142,6 +142,10 @@ addressing (ADR 0111).
   followed by a last «Свой вариант» button that Hub adds when the provider did not. A press of
   «Свой вариант» MUST NOT start model work: Hub asks the owner to type the variant, and the next
   text is ordinary input.
+  - For an explicitly enabled active Antigravity ACP form, Hub MUST bind a single choice or
+    text Reply to its original Hub card and waiting invocation. «Свой вариант» only explains
+    how to reply to that card. Unrelated text MUST retain normal routing. An old or duplicate
+    answer MUST NOT start work or grant permission. See [ADR 0146](../decisions/0146-acp-native-questions.md).
 - **REQ-UX-007 (Planned):** Complex reversible work MAY offer a durable 60-second
   Start/Clarify/Cancel grace period after explaining its approach; simple work starts immediately.
   Timer expiry MUST NOT authorize destruction or new authority, and restart, correction and stop

@@ -458,6 +458,14 @@ class TelegramOutboxSender:
             if deliveries[position](now=now):
                 self._delivery_class_cursor = (position + 1) % len(deliveries)
                 return True
+        if self.config.hub_bot is not None:
+            from .acp_questions import deliver_question
+
+            try:
+                if deliver_question(self):
+                    return True
+            except Exception as error:
+                survived("outbox_sender.acp_question", error)
         if self._sync_onboarded_project_commands():
             return True
         progress_start = self._progress_cursor % len(self.provider_agent_ids)
