@@ -192,7 +192,7 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 - [Claude corrections](../testing/CLAUDE_STREAM_INPUT.md) await installed Telegram
   checks for two distinct corrections during tools, a late final correction, one
   delivery, stop and saved-result recovery without replay. First qualify the
-  [schema-68 rollback](../decisions/0149-serial-claude-corrections.md#acceptance-and-rollback)
+  [schema-68 rollback](../decisions/0150-serial-claude-corrections.md#acceptance-and-rollback)
   and archive reader.
   Preserve FIFO for further inputs. Qualify restricted profiles separately
   before any CLI change that introduces new built-in plugins.

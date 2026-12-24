@@ -1,6 +1,6 @@
 # Claude corrections: compatible runtime rollback
 
-For schema 68 follow [ADR 0149](../decisions/0149-serial-claude-corrections.md#acceptance-and-rollback).
+For schema 68 follow [ADR 0150](../decisions/0150-serial-claude-corrections.md#acceptance-and-rollback).
 The historical pair below cannot read that ledger. Do not use the additive
 rollback generator for this table rebuild.
 

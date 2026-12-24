@@ -5,7 +5,7 @@ Release: v0.11.78
 
 The release tag identifies the schema-66 maintenance build. Development
 includes [schema 67](../decisions/0147-delivery-warning-actions.md) and
-[schema 68](../decisions/0149-serial-claude-corrections.md). It
+[schema 68](../decisions/0150-serial-claude-corrections.md). It
 needs a new install and rollback pair before promotion.
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries
@@ -19,8 +19,8 @@ Offline evidence only; live checks: [backlog](../operations/STABILIZATION_PLAN.m
 
 | Capability | Repository state | Live acceptance | Contract |
 | --- | --- | --- | --- |
-| Persistent private workspaces | Opt-in with the external queue. Controller, worker and sender tested with fake transports. [Four-bot transitions](../operations/PERSONAL_CHATS.md#four-bot-window) have offline coverage with simulated services and archive. | Pending per installation, including file backup | [REQ-ID-008](../product/IDENTITY_AND_INTERACTION.md), [ADR 0143](../decisions/0143-personal-chats.md) |
-| Claude corrections during execution | Opt-in, up to eight serial corrections. [Offline native tests](../testing/CLAUDE_STREAM_INPUT.md) verified the host parser with two corrections across tool calls, a running command and a late input on Claude Code 2.1.316 and 2.1.357. Restricted 2.1.357 qualification remains open. | Pending | [REQ-ROUTE-010](../product/IDENTITY_AND_INTERACTION.md), [ADR 0149](../decisions/0149-serial-claude-corrections.md) |
+| Persistent private workspaces | Opt-in with the external queue. Controller, worker and sender tested with fake transports. [Four-bot transitions](../operations/PERSONAL_CHATS.md#four-bot-window) and [independent confirmation](../decisions/0149-personal-window-confirmation.md) have offline coverage with simulated services and archive. | Pending per installation, including file backup | [REQ-ID-008](../product/IDENTITY_AND_INTERACTION.md), [ADR 0143](../decisions/0143-personal-chats.md) |
+| Claude corrections during execution | Opt-in, up to eight serial corrections. [Offline native tests](../testing/CLAUDE_STREAM_INPUT.md) verified the host parser with two corrections across tool calls, a running command and a late input on Claude Code 2.1.316 and 2.1.357. Restricted 2.1.357 qualification remains open. | Pending | [REQ-ROUTE-010](../product/IDENTITY_AND_INTERACTION.md), [ADR 0150](../decisions/0150-serial-claude-corrections.md) |
 | Multiple Codex worker slots | Implemented | Pending (three projects) | [REQ-QUEUE-002](../product/DURABLE_QUEUE_AND_CONTROL.md), [ADR 0038](../decisions/0038-multiple-codex-worker-slots.md) |
 | Claude Code CPA worker | Text-only default; opt-in developer and workstation implemented; confined linked worktrees; subscription route: ADR 0082 | Bounded ordinary-root developer acceptance complete; workstation live-accepted on 0.11.5; linked-worktree productive acceptance and full parity remain separate | [REQ-AUTH-009/SEC-008](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0067](../decisions/0067-claude-editor-first.md) |
 | Managed Codex permission-profile continuity | External queue slice and immutable schema-39 snapshots; native offline adapter coverage | Pending scoped live checks; global helper/admin isolation not claimed; unsupported local boundaries remain refused | [REQ-SEC-001](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0055](../decisions/0055-managed-codex-profile-continuity.md) |

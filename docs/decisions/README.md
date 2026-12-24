@@ -172,4 +172,5 @@ introduces a durable trade-off whose rationale must outlive its implementation.
 - [0143. Persistent personal chats](0143-personal-chats.md) — scope private work by receiving bot and owner.
 - [0147. Decide a disputed delivery from any current warning](0147-delivery-warning-actions.md) — one owner choice clears the matching queue and session wait.
 - [0148. One owner retry before Claude starts](0148-claude-preparation-retry.md) — bind the delivered button to a proven temporary launch refusal.
-- [0149. Serial Claude corrections](0149-serial-claude-corrections.md) — wait for the previous correction receipt and settle the ordered group together.
+- [0149. Independent personal window confirmation](0149-personal-window-confirmation.md) — keep later writers out until the original decision is durable.
+- [0150. Serial Claude corrections](0150-serial-claude-corrections.md) — wait for the previous correction receipt and settle the ordered group together.

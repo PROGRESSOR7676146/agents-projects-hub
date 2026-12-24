@@ -43,7 +43,7 @@ payload cap close it. A batch never overrides topic selection.
 
 Socket Codex uses `turn/steer`; rejection returns FIFO, ambiguity is
 `indeterminate`. Opt-in Claude accepts serial corrections with exact
-receipts under [ADR 0149](../decisions/0149-serial-claude-corrections.md). Leading-`/` text stays FIFO and Claude-topic `/goal` is refused;
+receipts under [ADR 0150](../decisions/0150-serial-claude-corrections.md). Leading-`/` text stays FIFO and Claude-topic `/goal` is refused;
 other runtimes retain FIFO.
 
 ### REQ-UX-003

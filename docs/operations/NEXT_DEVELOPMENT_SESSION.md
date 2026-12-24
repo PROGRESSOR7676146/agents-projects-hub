@@ -73,7 +73,7 @@ Recovered and non-Claude uncertainty keep the local command.
 
 ## Current goal and order
 
-[Serial Claude corrections](../decisions/0149-serial-claude-corrections.md)
+[Serial Claude corrections](../decisions/0150-serial-claude-corrections.md)
 extend the original [one-child implementation](../decisions/0083-durable-claude-corrections.md)
 and the native checks at `96748d3`. Owner and sole writer are the primary
 development agent. Offline checks cover two corrections during one invocation.

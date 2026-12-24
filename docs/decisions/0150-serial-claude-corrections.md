@@ -1,4 +1,4 @@
-# ADR 0149. Serial Claude corrections in one invocation
+# ADR 0150. Serial Claude corrections in one invocation
 
 Accepted 2026-12-24. Amends the single-correction limit in
 [ADR 0083](0083-durable-claude-corrections.md). The contract remains

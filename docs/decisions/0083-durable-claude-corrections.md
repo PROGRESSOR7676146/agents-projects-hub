@@ -1,6 +1,6 @@
 # ADR 0083: Durable Claude corrections in one owned process
 
-The [serial input amendment](0149-serial-claude-corrections.md) supersedes
+The [serial input amendment](0150-serial-claude-corrections.md) supersedes
 the one-child limit and schema-55 activation guidance below.
 
 Status: implemented offline; activation and native/Telegram acceptance pending.

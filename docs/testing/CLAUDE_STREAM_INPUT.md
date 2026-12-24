@@ -71,7 +71,7 @@ stream order for the result boundary. The text-only guard refused new
 built-in plugin metadata on 2.1.357. Keep that guard in place and qualify
 the restricted profile separately before using this version there.
 
-[ADR 0149](../decisions/0149-serial-claude-corrections.md) owns the opt-in
+[ADR 0150](../decisions/0150-serial-claude-corrections.md) owns the opt-in
 worker behavior. The fictional processes in `tests.test_claude_correction_worker`
 exercise SQLite reservation, stop, receipt faults, one final delivery and
 saved-result recovery. Native tests exercise no Telegram transport or Hub
