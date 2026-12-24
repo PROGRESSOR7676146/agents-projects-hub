@@ -196,6 +196,25 @@ to retire that fence.
   Require a poll after release and within 60 seconds for every process.
   Verify the boot, clean runtime and released descriptors independently.
   No observer callback may start a poll or change the archive.
+* While the native hold still excludes old installers, confirmation calls
+  `observer.verify_held(operation, generation, hold_sha256, receipt_sha256)`.
+  The archive adapter must independently read the original reservation,
+  generation, sealed binding, observations and both files under continuous
+  backup and writer exclusion. Compare both SHA-256 values against the
+  complete private file bytes. The canonical hold has one trailing LF and
+  the canonical `personal-confirmed-<operation>.json` decision has none.
+  The nested `hold_sha256` in the decision hashes the canonical object
+  without LF. Never reconstruct or reissue a receipt. Refuse pending work,
+  changed pins, unverified observations and temporary files. Only literal
+  `True` permits the final local recheck. This callback is read-only,
+  receives no writer permit and runs outside the deploy lock. Keep the
+  backup exclusion through final readback, including after lock loss and
+  recovery. Reacquire the locks and obtain fresh evidence before resuming.
+  Measure the entire readback against the poll freshness limit during
+  qualification. A timeout retains the hold and requires fresh observations.
+  The deployer rechecks all three snapshots for a submitted handoff, both
+  files, the current window, processes and recent polls before unlinking.
+  A cancellation before handoff has no submitted snapshot set.
 * After a loss, call `inspect(installation, operation=..., generation=...)`
   under its own deploy lock. A pending record with no opening requires the
   original recovery procedure. With an opening, inspect actual barrier
@@ -217,12 +236,15 @@ inspection within its deadline. Escalate unresolved contention through the
 same independent notification channel. The inspection takes the normal lock
 and can initialize its private state directory. It never advances the window.
 
-A new boot or a changed reader after opening ends automatic recovery, even
+A reboot after reservation or a reader change after opening ends automatic recovery, even
 when the result is already recorded. Keep the hold, preserve all evidence and
 request separate requalification. Do not weaken the identity check or use a
 generic override. The hold type is recorded separately before publication
 so damaged contents cannot turn a personal hold into an ordinary one.
-The type tag alone has no admission authority. The emergency release rollback
+A tag without a hold blocks writers and requires inspection. Only after
+held verification may the supervisor remove the tag, then the native hold.
+A crash between those removals leaves the decision recorded and requires
+another read of the same evidence. The emergency release rollback
 exception in ADR 0127 still applies to a prior ordinary window before a
 personal window exists. Such an intervention invalidates the original baseline
 and requires separate reconciliation. It does not authorize another install.

@@ -2453,6 +2453,8 @@ def _unfinished(
     hold_path = Path(installation["ops_dir"]) / ARCHIVE_GATE_DIR / "hold.json"
     if hold and os.path.lexists(hold_path):
         raise Refused("archive consumer hold; " + _archive_hold_hint(hold_path, suffix))
+    if hold and os.path.lexists(hold_path.with_name("personal-hold.kind")):
+        raise Refused("missing personal hold; use the personal window supervisor")
     for path in sorted(Path(installation["ops_dir"]).glob("window-*")):
         rows = _journal_rows(path / "journal.jsonl")
         if not rows or rows[-1]["phase"] not in WINDOW_DONE:

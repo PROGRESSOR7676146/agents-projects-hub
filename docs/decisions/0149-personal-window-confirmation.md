@@ -26,6 +26,9 @@ Read-only archive capture continues through its existing exception. Generic
 archive resolution and administrative supersession cannot authorize a
 personal transition. Old tooling can see the hold but cannot supervise or
 recover these windows. Never mix tool versions during a transition.
+Exclude all older administrative commands, including `supersede` from
+earlier releases. They can remove a hold without checking its type.
+A compatible rescue runtime does not qualify its installer or utilities.
 
 The deployer keeps a small standalone receipt reader beside its existing
 nightly admission check so recovery kits need no new import. Observation,
