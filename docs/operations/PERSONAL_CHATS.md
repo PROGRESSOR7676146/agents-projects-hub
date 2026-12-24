@@ -153,18 +153,61 @@ and the [restart procedure](HUB_RESTART.ru.md).
    `external-ingress-codex-dm` separately. A Controller heartbeat or local
    cursor is insufficient. Older readers without that evidence require
    independent proof before qualification. Only the archive owner can close
-   the reservation after checking this evidence. Its closure permits
-   ordinary archive work. Hub still blocks the next installation until
-   its personal window supervisor completes `finish`. If interrupted here,
-   read the existing closure for this operation and recheck the same
-   opening and every reader. Missing evidence keeps the Hub hold in place.
-   Resume through the supervisor once the evidence is available. Never
-   repeat the handoff or use the generic archive `verify` for this hold.
-   Inspect the first regular state and workspace archives and recover a
-   draft in isolation.
+   the reservation after checking this evidence. Keep delayed writers fenced.
+   Follow [independent confirmation](#independent-confirmation) before
+   allowing another change. Inspect the first regular state and workspace
+   archives and recover a draft in isolation.
 
 An accepted enable or disable is a new installation baseline. Reverse it
 using the same pinned pair and a fresh operation on the latest accepted
 window. A cancelled attempt with a rolled-back window needs explicit
 requalification before another change. Do not bypass this fence, rewrite
 journals, restore SQLite or use the generic release rollback.
+
+### Independent confirmation
+
+Use one qualified version throughout, including
+`scripts/hub_personal_confirmation.py` and both observers' adapters.
+Do not upgrade tooling mid-operation. Keep the independent alert path armed
+before reservation until the final read. The archive must prevent ordinary
+adoption, competing changes and every delayed writer across both decisions.
+Read-only checks and capture of the verified inventory remain available.
+The first regular copy must not be a prerequisite for releasing its own
+writer fence. Only a read of the exact final Hub decision allows the archive
+to retire that fence.
+
+* Before opening, `settle` pins the unit map from `host.cohort(side)`.
+  Each exact reader unit has a distinct positive integer `pid` and a
+  distinct 32-character lowercase hex process start `marker`. Persist the
+  opening independently, along with the operation and reservation generation.
+* After release, `finish` reads the sealed archive closure using
+  `host.closed(opening)`. This callback must be read-only, returning the
+  same document on every read. The result `awaiting_confirmation` means
+  closure is staged in the original hold. It never grants admission.
+* An independent supervisor calls
+  `confirm(path, pair, observer, consumer, operation=..., generation=...)`
+  in the confirmation module. Supply independently retained arguments.
+  The observer rechecks the closed document, the opening and the exact
+  running processes. Its `observe(opening)` returns operation, generation,
+  `opening_sha256` over the canonical opening, `released_ns` at final
+  barrier release, and `polls` keyed by the same units. Each reader adds
+  `success_ns` to its pinned PID and marker. Use actual Unix nanoseconds
+  from the verified post-release polling evidence, never callback time.
+  Require a poll after release and within 60 seconds for every process.
+  Verify the boot, clean runtime and released descriptors independently.
+  No observer callback may start a poll or change the archive.
+* After a loss, call `inspect(installation, operation=..., generation=...)`
+  under its own deploy lock. A pending record with no opening requires the
+  original recovery procedure. With an opening, inspect actual barrier
+  and closure evidence before staging any missing closure. When staged,
+  proceed only to confirmation. For `recorded`, the hold still excludes
+  writers. Recheck via `confirm` to release that same hold without rewriting
+  the decision. For `confirmed`, consume the saved result, never replay.
+  A historical result cannot authorize changes to a newer window.
+* At the independent deadline or after executor loss, `check_completion`
+  uses the same arguments plus the observer. It calls the host's durable
+  `alert_once(operation, generation, state)` for pending, recorded or unknown
+  outcomes. The host retains delivery evidence and handles observer loss.
+  Never repeat a notification with unknown delivery. Keep unknown results
+  closed for inspection. Neither generic `verify` nor `supersede` is a
+  recovery path. Retain the private operation receipt with its journal.

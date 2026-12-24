@@ -575,6 +575,10 @@ def verify(
     with _gate_lock(installation):
         hold = _read_hold(installation)
         need(
+            not hold or (hold.get("state") != "personal" and "reservation" not in hold),
+            "use the personal window supervisor",
+        )
+        need(
             hold is None or hold.get("observation") == observation,
             "the hold belongs to another observation",
         )
@@ -599,6 +603,10 @@ def supersede(installation: dict[str, Any], note: str) -> dict[str, Any]:
     with _gate_lock(installation):
         hold = _read_hold(installation)
         need(hold is not None, "there is no hold")
+        need(
+            hold.get("state") != "personal" and "reservation" not in hold,
+            "use the personal window supervisor",
+        )
         receipt = _receipt(installation, "supersede", {"note": note, "superseded_hold": hold})
         _clear_hold(installation)
     return {"outcome": "SUPERSEDED", "receipt": receipt}
