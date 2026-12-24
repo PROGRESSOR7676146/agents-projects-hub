@@ -247,6 +247,10 @@ timers, which stay model-free.
   explicitly through the service manager.
 - Background monitors, health checks, cron jobs, recovery probes, and scheduled timers MUST NEVER invoke live LLM inference endpoints or pass `--live` flags. Telemetry, quota status, and provider health must always be read passively from local cached files (`quota-cache.json`, logs, response headers). Live probes run ONLY in an interactive session: on the owner's request, or as a technical live check of an assigned agent session within the bounds of ADR 0121.
 
+For changes to provider dialogue, Telegram input, stop or local transfer,
+use the [acceptance lab guide](docs/testing/ACCEPTANCE_LAB.md)
+to choose relevant checks. Look for an existing lab in the private handoff.
+
 Use test-first development for router behavior. Live bot changes, new service
 installation and credential changes require an explicit deployment task;
 routine deployment of a released revision follows

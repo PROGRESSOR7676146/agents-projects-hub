@@ -718,6 +718,8 @@ runner, dependency service, or network will remain available, and Git's
 explicit `--no-verify` option can bypass a local hook. Exact-SHA hosted checks
 remain the publication evidence.
 
+For provider and Telegram changes, choose [isolated lab checks](ACCEPTANCE_LAB.md) first.
+
 ## Dedicated acceptance user
 
 Telegram bots never receive messages sent by other bots, so a service bot cannot

@@ -1,7 +1,11 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.76
+Release: v0.11.77
+
+The release tag identifies the schema-66 maintenance build. Development
+includes [schema 67](../decisions/0147-delivery-warning-actions.md) and
+needs a new install and rollback pair before promotion.
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries
 are historical. The PR/tag own combined source gates; live acceptance is separate.
@@ -406,7 +410,10 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
 - [Queued Antigravity ACP](../decisions/0145-antigravity-acp-queue.md) is opt-in. The offline
   worker exercise covers two corrections, a single final delivery, native resume and stream loss.
   [Native questions](../decisions/0146-acp-native-questions.md) add optional Hub buttons
-  and a free-text Reply within the same invocation. Telegram and live model acceptance remain open.
+  and a free-text Reply within the same invocation. The isolated single-bot
+  exercise at `5fb44d4` covered both with a live model, unrelated input, stop,
+  stream loss and native return with a simulated local exchange. Installed
+  multi-bot acceptance remains open.
 - Sandboxed Antigravity `accept-edits` with scoped execution, bounded streaming, optional
   additional workers and native file paths for verified images, PDF and XLSX. Source only.
   See [ADR 0142](../decisions/0142-antigravity-turns.md) for rollout and acceptance limits.
