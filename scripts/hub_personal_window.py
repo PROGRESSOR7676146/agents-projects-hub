@@ -55,6 +55,18 @@ def _backup_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _snapshots_match(window, hold):
+    expected = hold["handoff"]["request"]["backups"]
+    return all(
+        _backup_digest(window / name) == expected[key]
+        for key, name in (
+            ("shared", "state.db"),
+            ("antigravity-dm", "antigravity-dm.db"),
+            ("opencode-dm", "opencode-dm.db"),
+        )
+    )
+
+
 def _backup(window, old, run, fault):
     inst = old["installation"]
     db = Path(inst["state_db"])
@@ -461,14 +473,7 @@ def settle(path, pair, host, consumer, run, sleep, *, fault=None):
             if result == "applied":
                 need(
                     gate.window_identity(side.read()["installation"]) == identity
-                    and all(
-                        _backup_digest(window / name) == hold["handoff"]["request"]["backups"][key]
-                        for key, name in (
-                            ("shared", "state.db"),
-                            ("antigravity-dm", "antigravity-dm.db"),
-                            ("opencode-dm", "opencode-dm.db"),
-                        )
-                    ),
+                    and _snapshots_match(window, hold),
                     "archive inputs changed",
                 )
             need(host.check("confirmed", side) is True, "personal services or hold changed")

@@ -196,6 +196,23 @@ to retire that fence.
   Require a poll after release and within 60 seconds for every process.
   Verify the boot, clean runtime and released descriptors independently.
   No observer callback may start a poll or change the archive.
+* While the native hold still excludes old installers, confirmation calls
+  `observer.verify_held(operation, generation, hold_sha256, receipt_sha256)`.
+  The archive adapter must independently read the original reservation,
+  generation, sealed binding, observations and both files under continuous
+  backup and writer exclusion. Compare both SHA-256 values against the
+  complete private file bytes. The canonical hold has one trailing LF and
+  the canonical `personal-confirmed-<operation>.json` decision has none.
+  The nested `hold_sha256` in the decision hashes the canonical object
+  without LF. Never reconstruct or reissue a receipt. Refuse pending work,
+  changed pins, unverified observations and temporary files. Only literal
+  `True` permits the final local recheck. This callback is read-only,
+  receives no writer permit and runs outside the deploy lock. Keep the
+  backup exclusion through final readback, including after lock loss and
+  recovery. Reacquire the locks and obtain fresh evidence before resuming.
+  The deployer rechecks all three snapshots for a submitted handoff, both
+  files, the current window, processes and recent polls before unlinking.
+  A cancellation before handoff has no submitted snapshot set.
 * After a loss, call `inspect(installation, operation=..., generation=...)`
   under its own deploy lock. A pending record with no opening requires the
   original recovery procedure. With an opening, inspect actual barrier
