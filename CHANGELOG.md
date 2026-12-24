@@ -7,7 +7,14 @@ and releases use semantic versioning while the public API is still evolving.
 
 - Offer delivery choices on queue reminders as well as the first warning.
   This requires schema 67, a compatible rollback build and archive support.
-  The 0.11.78 release stays on schema 66.
+  The 0.11.79 release stays on schema 66.
+
+## [0.11.79] - 2026-12-25
+
+- Keep installers blocked after an attended personal chat switch until an
+  independent observer and the archive verify the same held decision.
+  Recheck snapshots and polling before release. Schema 66 is unchanged.
+  Activation still requires a qualified supervisor and archive adapter.
 
 ## [0.11.78] - 2026-12-24
 
