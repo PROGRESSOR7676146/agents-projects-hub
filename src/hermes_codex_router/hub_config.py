@@ -67,6 +67,8 @@ class AgentDefinition:
     # Codex/Antigravity: private loopback route file whose model list the menu
     # is checked against (ADR 0120). Absent: the menu is not route-checked.
     catalog_route_environment: Path | None = None
+    acp_route_environment: Path | None = None
+    acp_executable: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -772,6 +774,16 @@ def _parse_agent(
         catalog_route_environment = _absolute_path(
             catalog_route_value, f"catalog_route_environment for {agent_id}", must_exist=False
         )
+    acp_route = acp_binary = None
+    if "acp_route_environment" in data or "acp_executable" in data:
+        if runtime != "antigravity" or not runtime_home:
+            raise HubConfigError("ACP requires Antigravity and a private runtime_home")
+        acp_route = _absolute_path(
+            data.get("acp_route_environment"), "acp_route_environment", must_exist=False
+        )
+        acp_binary = _absolute_path(data.get("acp_executable"), "acp_executable", must_exist=False)
+        if catalog_route_environment and catalog_route_environment != acp_route:
+            raise HubConfigError("ACP and catalog must use the same local route")
     service_unit = data.get("service_unit")
     if service_unit is not None and (
         not isinstance(service_unit, str) or not SERVICE_UNIT.fullmatch(service_unit)
@@ -794,6 +806,8 @@ def _parse_agent(
         auth_route=auth_route,
         subscription_token_by_project=tuple(sorted(token_map.items())),
         catalog_route_environment=catalog_route_environment,
+        acp_route_environment=acp_route,
+        acp_executable=acp_binary,
     )
 
 

@@ -403,6 +403,9 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   unit, and independently healthy runtime evidence remains visible alongside
   it. Token-bearing tlive dashboard URLs are neither returned nor logged by the
   probe.
+- [Queued Antigravity ACP](../decisions/0145-antigravity-acp-queue.md) is opt-in. The offline
+  worker exercise covers two corrections, a single final delivery, native resume and stream loss.
+  Telegram and live model acceptance remain open.
 - Sandboxed Antigravity `accept-edits` with scoped execution, bounded streaming, optional
   additional workers and native file paths for verified images, PDF and XLSX. Source only.
   See [ADR 0142](../decisions/0142-antigravity-turns.md) for rollout and acceptance limits.

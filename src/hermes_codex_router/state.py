@@ -1348,6 +1348,7 @@ class HubState(HubStateFacade):
         *,
         parent_job_id: str,
         provider_turn_id: str,
+        parent_lease_token: str | None = None,
     ) -> None:
         """Record that one queued input was accepted into an active provider turn."""
         self._provider_job_state.complete_steered(
@@ -1355,6 +1356,7 @@ class HubState(HubStateFacade):
             lease_token,
             parent_job_id=parent_job_id,
             provider_turn_id=provider_turn_id,
+            parent_lease_token=parent_lease_token,
         )
 
     def mark_provider_job_executing(

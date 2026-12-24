@@ -1,8 +1,14 @@
-"""One experimental Antigravity ACP turn. No transport, permissions or Hub state."""
+"""Antigravity 1.6.2 protocol state shared with the offline ACP lab."""
+
+import hashlib
 
 MODEL = "gemini-3.8-flash"
 MODE = "accept-edits"
 LEVEL = "low"
+
+
+def fingerprint(text: str) -> bytes:
+    return hashlib.sha256(text.strip().encode()).digest()
 
 
 class ProtocolError(Exception):
@@ -34,6 +40,9 @@ class Dialogue:
         self.message = None
         self.buffer = ""
         self.progress: list[str] = []
+        self.earlier: list[str] = []
+        self.covered_message: str | None = None
+        self.public_size = 0
         self.final: str | None = None
         self.form_id = None
         self.seen: set[str] = set()
@@ -51,7 +60,11 @@ class Dialogue:
         return self._prompt(text)
 
     def _prompt(self, text):
-        require(text.strip() and len(text) <= 4096 and self.number < 42)
+        require(
+            text.strip()
+            and len(text) <= (200000 if self.number == 10 else 4352)
+            and self.number < 42
+        )
         number = self.number
         self.number += 1
         self.pending.add(number)
@@ -73,7 +86,7 @@ class Dialogue:
             self.state = "uncertain"
             self.form_id = self.question = None
 
-    def receive(self, packet):
+    def receive(self, packet, *, preceding_answer: bytes | None = None):
         try:
             require(self.state in {"running", "stopping"} and packet["jsonrpc"] == "2.0")
             if "method" not in packet:
@@ -86,7 +99,7 @@ class Dialogue:
                 self._form(packet["id"], params)
             else:
                 require(packet["method"] == "session/update" and "id" not in packet)
-                self._update(params["update"])
+                self._update(params["update"], preceding_answer)
         except (ProtocolError, KeyError, ValueError, TypeError, AttributeError) as exc:
             self.disconnect()
             raise ProtocolError("invalid ACP turn") from exc
@@ -104,12 +117,27 @@ class Dialogue:
                 self.state = "cancelled"
             return
         require(reason == "end_turn")
+        if self.pending and self.buffer.strip():
+            self.covered_message = self.message
         if not self.pending:
             require(self.question is None and self.buffer.strip())
             self.final = self.buffer.strip()
             self.state = "completed"
 
-    def _update(self, update):
+    def visible_result(self) -> str:
+        """Only the last answer can carry a trailing Telegram control."""
+        if not self.final:
+            raise ProtocolError("no terminal answer")
+        if not self.earlier:
+            return self.final
+        earlier = "\n\n".join(self.earlier)
+        visible = (
+            f"Ранее в этом ходе (ответ мог измениться)\n{earlier}\n\nПоследний ответ\n{self.final}"
+        )
+        require(len(visible) <= 200_000)
+        return visible
+
+    def _update(self, update, preceding_answer: bytes | None):
         kind = update["sessionUpdate"]
         if kind == "current_mode_update":
             require(update["currentModeId"] == MODE)
@@ -120,13 +148,23 @@ class Dialogue:
             mid = update["messageId"]
             require(part["type"] == "text" and isinstance(mid, str) and mid)
             if mid != self.message:
-                # Steering can replace a draft without an intervening tool.
+                # A new prompt can be an independent question. Keep earlier
+                # public replies distinct from the terminal answer and tools.
+                if self.number > 11 and self.buffer.strip():
+                    self.earlier.append(self.buffer.strip())
+                self.covered_message = None
                 self.message, self.buffer = mid, ""
+            self.public_size += len(part["text"])
+            require(self.public_size <= 200_000)
             self.buffer += part["text"]
-            require(len(self.buffer) <= 65536)
         elif self.state == "running" and kind == "tool_call" and self.buffer.strip():
-            require(len(self.progress) < 32)
-            self.progress.append(self.buffer.strip())
+            # A later prompt may start with a tool. Its tool cannot turn an
+            # earlier answer into lossy progress. Only ACP public text is shown.
+            if self.covered_message == self.message or preceding_answer == fingerprint(self.buffer):
+                self.earlier.append(self.buffer.strip())
+            elif len(self.progress) < 32:
+                self.progress.append(self.buffer.strip())
+            self.covered_message = None
             self.buffer = ""
 
     def _form(self, number, params):

@@ -70,13 +70,18 @@ addressing (ADR 0111).
     queued tail while a prior turn in that session is leased or executing. Expiry of the
     collection window MUST NOT delay dispatch again. Holds, albums, passive forwards and
     already claimed work MUST NOT gain this extension. Each input retains its own identity.
-- **REQ-ROUTE-010 (Implemented for socket-backed Codex; opt-in Claude source, live acceptance
+- **REQ-ROUTE-010 (Implemented for socket-backed Codex; opt-in Claude and Antigravity ACP source, live acceptance
   pending; deterministic fallback elsewhere):** Later Codex input SHOULD use safe native steering;
   explicit rejection returns it to FIFO and ambiguity MUST remain uncertain. Unsupported steering
   MUST produce a later FIFO turn without loss or simulation.
   - Explicit local Codex `full` MAY steer compatible queued Telegram text into the exact running
     socket turn. Missing pre-send proof MUST leave the text in FIFO. A mismatched turn receipt
     MUST prevent replay. A correction never grants approval or creates a second writer.
+  - Opt-in queued Antigravity ACP MAY steer compatible Telegram text on Gemini 3.8 Flash low.
+    Each input MUST be reserved durably before transmission. Only an exact selected-route
+    receipt MAY absorb it. Unconfirmed writes MUST remain uncertain. Unsent input keeps FIFO.
+    Unselected models, materials and explicit context retain the print path. Native forms and
+    permission requests MUST NOT receive automatic replies. See [ADR 0145](../decisions/0145-antigravity-acp-queue.md).
   - Explicit default-off Claude streamed input MAY deliver one compatible text-only FIFO successor
     through the same owned external process, without images; later, material, explicit-context,
     handoff, retry and leading-`/` inputs MUST retain ordinary FIFO, because the native CLI runs
