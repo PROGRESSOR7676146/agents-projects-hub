@@ -347,6 +347,35 @@ class HistoryScanBatchTests(unittest.TestCase):
                 [f"{size_rule} in historical blob {changed[:12]}"],
             )
 
+    def test_second_plan_review_binds_size_bytes_path_and_history(self) -> None:
+        name = "docs/operations/STABILIZATION_PLAN.md"
+        data = b"x" * 50_026
+        rule = "oversized documentation requires review"
+        self.commit({name: data}, "Merged plan")
+        with patch(
+            "hermes_codex_router.privacy_scan._MERGED_PLAN_SHA256",
+            hashlib.sha256(data).hexdigest(),
+        ):
+            self.assertEqual(scan_history(self.root, jobs=1), [])
+            self.assertEqual([item.rule for item in scan_repository(self.root)], [rule])
+            for path, payload in ((name, b"y" + data[1:]), ("docs/other.md", data)):
+                blob = self.git("hash-object", "--stdin", input_data=payload)
+                findings = _scan_history_chunk([(blob, "blob", path, payload)])
+                self.assertEqual(
+                    [f.rule for f in findings], [f"{rule} in historical blob {blob[:12]}"]
+                )
+        for payload in (data[:-1], data[: -len(PERSON_EMAIL) - 1] + b"\n" + PERSON_EMAIL.encode()):
+            with patch(
+                "hermes_codex_router.privacy_scan._MERGED_PLAN_SHA256",
+                hashlib.sha256(payload).hexdigest(),
+            ):
+                blob = self.git("hash-object", "--stdin", input_data=payload)
+                findings = _scan_history_chunk([(blob, "blob", name, payload)])
+                expected = rule if len(payload) != len(data) else "non-example email address"
+                self.assertEqual(
+                    [f.rule for f in findings], [f"{expected} in historical blob {blob[:12]}"]
+                )
+
     def test_historical_size_review_keeps_content_checks(self) -> None:
         name = "docs/operations/STABILIZATION_PLAN.md"
         for suffix, rule in (

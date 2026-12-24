@@ -198,6 +198,9 @@ def _candidate_paths(root: Path) -> list[Path]:
 # Merge 733ff58 combined two in-limit edits. Only its size has been reviewed.
 _REVIEWED_PLAN_SHA256 = "171053a8c5ec1408d9c7a2b54460ff2163bf70ec76cbb38725b3a53456bdf204"
 
+# Merge ed32ed4 also combined two in-limit edits. Content checks still apply.
+_MERGED_PLAN_SHA256 = "49999d4ed65d9e4c10e48ef9d317dd79bc86f7941770f48835c77f2846e487b4"
+
 
 def _scan_blob(path: Path, data: bytes, *, historical: bool = False) -> list[PrivacyFinding]:
     forbidden_files = {
@@ -224,8 +227,8 @@ def _scan_blob(path: Path, data: bytes, *, historical: bool = False) -> list[Pri
         and not (
             historical
             and path == Path("docs/operations/STABILIZATION_PLAN.md")
-            and len(data) == 50_001
-            and hashlib.sha256(data).hexdigest() == _REVIEWED_PLAN_SHA256
+            and (len(data), hashlib.sha256(data).hexdigest())
+            in {(50_001, _REVIEWED_PLAN_SHA256), (50_026, _MERGED_PLAN_SHA256)}
         )
     ):
         return [PrivacyFinding(path, 1, "oversized documentation requires review")]
