@@ -129,10 +129,16 @@ class TopicRecovery:
 
     def discover(self, bot: int, owners: tuple[int, ...], now: datetime) -> None:
         # Bind even if a late final receipt settled while the warning was
-        # in flight. The UI still needs to retire that exact keyboard.
+        # in flight. Only the latest gap rendered on a retried warning can
+        # own the receipt. Older provisional rows must never edit that message.
         confirm = """SELECT tr.source,n.telegram_message_id FROM telegram_topic_recoveries tr
             JOIN task_lifecycle_notices n USING(notice_id)
             WHERE tr.message_id IS NULL AND n.status='delivered' AND n.telegram_message_id>0
+              AND NOT EXISTS (
+                SELECT 1 FROM telegram_topic_recoveries newer
+                JOIN telegram_send_attempts later ON later.attempt_id=newer.source
+                JOIN telegram_send_attempts old ON old.attempt_id=tr.source
+                WHERE newer.notice_id=tr.notice_id AND later.sequence>old.sequence)
               AND n.job_id=tr.job_id AND n.chat_id=tr.chat_id AND n.thread_id=tr.thread_id
             LIMIT 32"""
         if self.db.execute(confirm).fetchone():

@@ -342,6 +342,59 @@ class TopicRecoveryTests(RecoveryFixture):
         self.assertFalse(self.state.delivery.recovery.blocked(self.job.job_id))
         self.assertEqual([e["message_id"] for e in self.edits()].count(self.message), 1)
 
+    def test_rejected_primary_then_new_gap_keeps_its_keyboard(self):
+        self.primary_retry_with_late_receipt(delay_tail=False)
+
+    def test_rejected_primary_can_serve_a_later_gap_after_suppression(self):
+        self.primary_retry_with_late_receipt(delay_tail=True)
+
+    def primary_retry_with_late_receipt(self, *, delay_tail):
+        self.bot.send_document.side_effect = TimeoutError()
+        self.assertTrue(self.sender._deliver_one("codex", now=self.now))
+        self.control.send_html.side_effect = TelegramError(
+            "pause", failure_class="api_http", status_code=429, retry_after=15
+        )
+        self.cycle(1)
+        self.attempt = self.db.execute("SELECT source FROM telegram_topic_recoveries").fetchone()[0]
+        self.late()
+        if delay_tail:
+            self.control.send_html.side_effect = TelegramError(
+                "pause", failure_class="api_http", status_code=429, retry_after=120
+            )
+            self.assertTrue(self.sender._deliver_one("codex", now=self.now))
+            self.now += timedelta(seconds=45)
+            self.assertTrue(self.sender._deliver_task_notice_one(now=self.now))
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT status FROM task_lifecycle_notices WHERE kind='delivery_wait'"
+                ).fetchone()[0],
+                "superseded",
+            )
+        self.now += timedelta(minutes=3)
+        self.control.send_html.side_effect = TimeoutError()
+        self.assertTrue(self.sender._deliver_one("codex", now=self.now))
+        self.assertEqual(self.original().status, "unknown")
+        self.control.send_html.side_effect = range(917, 930)
+        self.sender.close()
+        self.sender = self.start()
+        self.cycle()
+        self.assertEqual(
+            self.db.execute(
+                "SELECT attempt_count,telegram_message_id FROM task_lifecycle_notices WHERE kind='delivery_wait'"
+            ).fetchone()[:],
+            (2, 917),
+        )
+        self.assertNotIn(917, [e["message_id"] for e in self.edits()])
+        self.message = 917
+        self.data = self.control.send_html.call_args.kwargs["reply_markup"]["inline_keyboard"][0][
+            0
+        ]["callback_data"]
+        self.click()
+        self.cycle()
+        self.assertFalse(self.state.delivery.recovery.blocked(self.job.job_id))
+        self.assertEqual(self.bot.send_document.call_count, 1)
+        self.assertEqual([e["message_id"] for e in self.edits()], [917])
+
     def reminder_first(self, phase):
         self.bot.send_document.side_effect = TimeoutError()
         self.sender._deliver_one("codex", now=self.now)
