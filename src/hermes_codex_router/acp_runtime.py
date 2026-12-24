@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from .acp_dialogue import LEVEL, MODE, MODEL, Dialogue, check_config, request, require
 from .acp_guard import ModelGuard
-from .acp_questions import Question
+from .acp_questions import Question, QuestionStopped
 from .antigravity_stream import MAX_FRAME, AntigravityProcess, Progress, StreamError
 from .claude_local import read_route_environment
 
@@ -262,7 +262,12 @@ def invoke(
     try:
         result = asyncio.run(_run(owner, argv, env, queue, prompt, expected, timeout, progress))
         return subprocess.CompletedProcess(argv, 0, json.dumps(result), "")
-    except Exception:
+    except Exception as exc:
+        # A card can observe the stop before the independent monitor. Follow
+        # the same interrupt path. The worker still requires owned scope exit
+        # and a pending stop for this job before it can record cancellation.
+        if isinstance(exc, QuestionStopped) and owner.reaped:
+            owner.stopped.set()
         if owner.stopped.is_set() and owner.reaped:
             return subprocess.CompletedProcess(argv, 1, "", "")
         raise StreamError("ACP outcome unverified") from None

@@ -107,6 +107,10 @@ def receipt(chat: int, message: int) -> str:
     return f"acp-question:{chat}:{message}"
 
 
+class QuestionStopped(StateError):
+    """The worker observed a covering stop while it still owned the question turn."""
+
+
 class Question:
     def __init__(self, queue: AcpQueue, native: str):
         self.queue = queue
@@ -176,8 +180,13 @@ class Question:
             )
             old = load(self.path)
             if not current(q.config, q.state, card) or (old and current(q.config, q.state, old)):
-                raise StateError("inactive or overlapping ACP question")
+                raise self._inactive("inactive or overlapping ACP question")
             store(self.path, card)
+
+    def _inactive(self, message: str) -> StateError:
+        if self.queue.stopping(self.native):
+            return QuestionStopped(message)
+        return StateError(message)
 
     def poll(self) -> dict[str, str] | None:
         q = self.queue
@@ -188,7 +197,7 @@ class Question:
             or not current(q.config, q.state, card)
             or card["phase"] == "failed"
         ):
-            raise StateError("inactive ACP question")
+            raise self._inactive("inactive ACP question")
         if card["phase"] != "answered":
             return None
         with q.state._immediate_transaction():
@@ -199,7 +208,7 @@ class Question:
                 or card["phase"] != "answered"
                 or not current(q.config, q.state, card)
             ):
-                raise StateError("expired ACP answer")
+                raise self._inactive("expired ACP answer")
             self.path.unlink()
             self.key = ""
             if "text" in card:

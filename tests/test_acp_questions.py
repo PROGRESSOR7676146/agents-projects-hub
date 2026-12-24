@@ -3,6 +3,7 @@
 import unittest
 from dataclasses import replace
 from typing import Any
+from unittest.mock import patch
 
 from tests import test_acp_worker
 from tests.fault_matrix_support import OWNER_ID, RecordingBot
@@ -131,6 +132,58 @@ class FormTests(unittest.TestCase):
 
         self.run_job(exercise)
         self.assertEqual(self.statuses(), ["result_ready"])
+
+    def stop_during_form(self, *, scope=True, reaped=True, stop=True, stale=False):
+        from hermes_codex_router.external_runtime import ExternalCliAdapter
+
+        self.configure()
+        adapter = ExternalCliAdapter("antigravity", executable="/missing-print")
+        worker = self.h.worker("antigravity", adapter)
+        self.addCleanup(worker.close)
+        scopes = adapter._agy.scopes
+        scopes.last_unit = "example.scope"
+        observed = []
+
+        async def exchange(owner, argv, env, queue, *args):
+            form = self.open(queue)
+            try:
+                if stop:
+                    self.enqueue("/stop")
+                else:
+                    form.path.unlink()
+                if stale:
+                    queue.token = "stale"
+                observed.append(owner.stopped.is_set())
+                form.poll()
+            finally:
+                form.close()
+                owner.reaped = reaped
+
+        # The card reader sees the durable stop before the monitor gets a turn.
+        with (
+            patch.object(worker, "_monitor_external_stop", return_value=None),
+            patch.object(scopes, "confirm_ended", return_value=scope),
+            patch("hermes_codex_router.acp_runtime._run", new=exchange),
+        ):
+            self.assertTrue(worker.run_cycle())
+        self.assertEqual(observed, [False])
+        self.press(0)
+        return self.statuses()
+
+    def test_form_sees_stop_before_monitor(self):
+        self.assertEqual(self.stop_during_form(), ["cancelled"])
+
+    def test_form_stop_without_scope_proof_is_uncertain(self):
+        self.assertEqual(self.stop_during_form(scope=False), ["indeterminate"])
+
+    def test_form_stop_without_process_exit_is_uncertain(self):
+        self.assertEqual(self.stop_during_form(reaped=False), ["indeterminate"])
+
+    def test_missing_form_without_stop_is_uncertain(self):
+        self.assertEqual(self.stop_during_form(stop=False), ["indeterminate"])
+
+    def test_stale_form_owner_cannot_confirm_stop(self):
+        self.assertEqual(self.stop_during_form(stale=True), ["indeterminate"])
 
     def test_lease_loss_invalidates_card(self):
         self.configure()
