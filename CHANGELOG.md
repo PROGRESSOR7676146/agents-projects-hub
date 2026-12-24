@@ -5,7 +5,15 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.78] - 2026-12-24
+
+- Include the 0.11.77 candidate changes below. Record the exact historical
+  size review after two plan edits merged. Preserve all content checks and
+  the current document limit. The runtime lock includes Pillow.
+
 ## [0.11.77] - 2026-12-24
+
+This candidate stopped before publication. Use 0.11.78 for schema 66.
 
 - On schema 66, optionally answer native Gemini questions in Telegram and
   send corrections within a running turn. Both features require local opt-in.
