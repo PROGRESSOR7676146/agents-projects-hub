@@ -1,7 +1,7 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.78
+Release: v0.11.79
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries
 are historical. The PR/tag own combined source gates; live acceptance is separate.
@@ -14,7 +14,7 @@ Offline evidence only; live checks: [backlog](../operations/STABILIZATION_PLAN.m
 
 | Capability | Repository state | Live acceptance | Contract |
 | --- | --- | --- | --- |
-| Persistent private workspaces | Opt-in with the external queue. Controller, worker and sender tested with fake transports. [Four-bot transitions](../operations/PERSONAL_CHATS.md#four-bot-window) have offline coverage with simulated services and archive. | Pending per installation, including file backup | [REQ-ID-008](../product/IDENTITY_AND_INTERACTION.md), [ADR 0143](../decisions/0143-personal-chats.md) |
+| Persistent private workspaces | Opt-in with the external queue. Controller, worker and sender tested with fake transports. [Four-bot transitions](../operations/PERSONAL_CHATS.md#four-bot-window) and [independent confirmation](../decisions/0149-personal-window-confirmation.md) have offline coverage with simulated services and archive. | Pending per installation, including file backup | [REQ-ID-008](../product/IDENTITY_AND_INTERACTION.md), [ADR 0143](../decisions/0143-personal-chats.md) |
 | Claude corrections during execution | Opt-in bounded implementation (schema55); offline tests and native source review at `99f0416`; `host` branch and interim progress covered offline (2026-11-11) | Pending | [REQ-ROUTE-010](../product/IDENTITY_AND_INTERACTION.md), [ADR 0083](../decisions/0083-durable-claude-corrections.md) |
 | Multiple Codex worker slots | Implemented | Pending (three projects) | [REQ-QUEUE-002](../product/DURABLE_QUEUE_AND_CONTROL.md), [ADR 0038](../decisions/0038-multiple-codex-worker-slots.md) |
 | Claude Code CPA worker | Text-only default; opt-in developer and workstation implemented; confined linked worktrees; subscription route: ADR 0082 | Bounded ordinary-root developer acceptance complete; workstation live-accepted on 0.11.5; linked-worktree productive acceptance and full parity remain separate | [REQ-AUTH-009/SEC-008](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0067](../decisions/0067-claude-editor-first.md) |

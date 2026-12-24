@@ -5,6 +5,13 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.79] - 2026-12-25
+
+- Keep installers blocked after an attended personal chat switch until an
+  independent observer and the archive verify the same held decision.
+  Recheck snapshots and polling before release. Schema 66 is unchanged.
+  Activation still requires a qualified supervisor and archive adapter.
+
 ## [0.11.78] - 2026-12-24
 
 - Include the 0.11.77 candidate changes below. Record the exact historical

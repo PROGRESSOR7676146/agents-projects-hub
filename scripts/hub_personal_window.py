@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import secrets
 import sqlite3
 import stat
@@ -52,6 +53,18 @@ def _backup_digest(path):
     )
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _snapshots_match(window, hold):
+    expected = hold["handoff"]["request"]["backups"]
+    return all(
+        _backup_digest(window / name) == expected[key]
+        for key, name in (
+            ("shared", "state.db"),
+            ("antigravity-dm", "antigravity-dm.db"),
+            ("opencode-dm", "opencode-dm.db"),
+        )
+    )
 
 
 def _backup(window, old, run, fault):
@@ -182,6 +195,45 @@ def _drain(window, host, side, fault):
     )
 
 
+def _binding(reservation):
+    request = reservation["request"]
+    generation = reservation["generation"]
+    need(
+        type(generation) is int
+        and type(request["archive"]["generation"]) is int
+        and generation == request["archive"]["generation"] + 1
+        and reservation["exclusive"] is True
+        and reservation["before"] == request["archive"]["before"],
+        "invalid personal reservation",
+    )
+    return dict(
+        operation=request["operation"],
+        generation=generation,
+        reservation_sha256=digest(d.canonical_document(reservation)),
+    )
+
+
+def _cohort(host, side, path):
+    readers = host.cohort(side)
+    need(
+        isinstance(readers, dict) and set(readers) == set(side.binding(path)["readers"]),
+        "incomplete personal cohort",
+    )
+    for row in readers.values():
+        need(
+            isinstance(row, dict)
+            and set(row) == {"pid", "marker"}
+            and type(row["pid"]) is int
+            and row["pid"] > 0
+            and isinstance(row["marker"], str)
+            and re.fullmatch("[a-f0-9]{32}", row["marker"]),
+            "invalid personal reader",
+        )
+    for key in ("pid", "marker"):
+        need(len({r[key] for r in readers.values()}) == len(readers), "duplicate personal reader")
+    return readers
+
+
 def change(
     path,
     pair,
@@ -263,7 +315,7 @@ def change(
             plan.verify_pair(path, pair)
             target.check(path)
             need(host.check("candidate", target) is True, "candidate verification failed")
-            d._journal(window, "ACCEPTED")
+            d._journal(window, "ACCEPTED", personal=_binding(reservation))
             observed = gate.window_identity(new["installation"])
             need(
                 observed["window"] == window.name and observed["manifest_sha256"] == bound,
@@ -334,6 +386,12 @@ def _bound(path, pair, consumer, hold, inst):
         and not d._amendments(window),
         "unbound personal window",
     )
+    if latest["state"] in ("ACCEPTED", "ROLLED_BACK"):
+        row = d._journal_rows(window / "journal.jsonl")[-1]
+        need(
+            d._same(row.get("personal"), _binding(hold["reservation"])),
+            "personal generation changed",
+        )
     return source, target, window, meta, latest["state"]
 
 
@@ -375,7 +433,7 @@ def settle(path, pair, host, consumer, run, sleep, *, fault=None):
                     _install(
                         path, window, target, source, host, run, sleep, meta["untouched"], fault
                     )
-                    d._journal(window, "ROLLED_BACK")
+                    d._journal(window, "ROLLED_BACK", personal=_binding(reservation))
             else:
                 handoff = hold.get("handoff")
                 need(
@@ -415,30 +473,31 @@ def settle(path, pair, host, consumer, run, sleep, *, fault=None):
             if result == "applied":
                 need(
                     gate.window_identity(side.read()["installation"]) == identity
-                    and all(
-                        _backup_digest(window / name) == hold["handoff"]["request"]["backups"][key]
-                        for key, name in (
-                            ("shared", "state.db"),
-                            ("antigravity-dm", "antigravity-dm.db"),
-                            ("opencode-dm", "opencode-dm.db"),
-                        )
-                    ),
+                    and _snapshots_match(window, hold),
                     "archive inputs changed",
                 )
             need(host.check("confirmed", side) is True, "personal services or hold changed")
             # The archive exclusion outlives ingress release. This receipt
             # authorizes inspection for opening, never an automatic retry.
-            opening = dict(proof=proof, identity=identity, window=latest)
+            opening = dict(
+                proof=proof,
+                identity=identity,
+                window=latest,
+                generation=reservation["generation"],
+                cohort=_cohort(host, side, path),
+                verified_ns=time.time_ns(),
+            )
             gate._write_hold(inst, dict(hold, opening=opening))
             return result
 
 
 def finish(path, pair, host, consumer):
-    """Read final closure after the supervisor verified every reopened poller."""
+    """Stage archive closure. Only independent confirmation can retire the hold."""
     inst = pair[0].read()["installation"]
     with gate._gate_lock(inst):
         hold = gate._read_hold(inst)
         need(hold and "opening" in hold, "no verified personal opening")
+        need("closure" not in hold, "personal closure already staged")
         opening = hold["opening"]
         proof = opening["proof"]
         original = {k: v for k, v in hold.items() if k != "opening"}
@@ -477,6 +536,6 @@ def finish(path, pair, host, consumer):
                 and host.check("opened", side) is True,
                 "open inventory changed",
             )
-            gate._receipt(inst, "personal", dict(hold=hold, closed=closed))
-            gate._clear_hold(inst)
-            return proof["outcome"]
+            need(d._same(_cohort(host, side, path), opening["cohort"]), "personal readers changed")
+            gate._write_hold(inst, dict(hold, closure=closed))
+            return "awaiting_confirmation"
