@@ -23,7 +23,11 @@ def corrections_for_turn(
     *,
     runtime: str,
 ) -> ClaudeCorrectionCallbacks | None:
-    if runtime != "claude" or not config.claude_stream_input:
+    if (
+        runtime != "claude"
+        or not config.claude_stream_input
+        or job.idempotency_key.startswith("preexecution-retry:")
+    ):
         return None
 
     def revalidate() -> None:

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Protocol
 
-from . import artifact_capabilities
+from . import artifact_capabilities, claude_retry
 from .artifacts import artifact_spool_root, remove_spooled_artifact, verify_spooled_artifact
 from .delivery_retry import delivery_retry_delay, retryable_delivery_failure
 from .paired_handoff import BRIDGE_NOTICE
@@ -160,6 +160,26 @@ def deliver_final_part(
                 prompt, markup = BRIDGE_NOTICE, None
             message_id = (choice_telegram or telegram).send_html(
                 outbox.chat_id, outbox.thread_id, prompt, reply_markup=markup
+            )
+        elif (
+            choice_telegram is not None
+            and part.telegram_html == claude_retry.NOTICE
+            and delivery.is_claude_retry_notice(outbox.outbox_id)
+        ):
+            message_id = choice_telegram.send_html(
+                outbox.chat_id,
+                outbox.thread_id,
+                part.telegram_html,
+                reply_markup={
+                    "inline_keyboard": [
+                        [
+                            {
+                                "text": "Повторить задание",
+                                "callback_data": claude_retry.PREFIX + outbox.job_id,
+                            }
+                        ]
+                    ]
+                },
             )
         elif (snapshot := parse_prompt_part(part.telegram_html)) is not None:
             # Only the Hub bot receives the press (ADR 0107).

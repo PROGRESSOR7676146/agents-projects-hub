@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from .claude_permission_binding import binding_digest, binding_snapshot, require_claude_host_binding
+from .claude_permission_binding import session_home_digest as session_home_digest
 from .claude_permission_protocol import ProtectedPayload, canonical_uuid
 from .claude_permission_wait import HUMAN_PERMISSION_SECONDS
 from .claude_tool_profiles import profile_tools
@@ -26,11 +27,6 @@ class ClaudeSessionModeError(StateError):
 
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-
-def session_home_digest(home: Path, profile: str) -> str:
-    store = str(home.resolve())
-    return _digest(store if profile == "editor" else f"hub.claude.session/{profile}/v1\x00" + store)
 
 
 def verify_local_host_binding(

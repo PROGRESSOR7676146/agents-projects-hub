@@ -22,6 +22,7 @@ CLAUDE_PRE_INVOCATION_ERROR_CODES = frozenset(
         "claude_cpa_credential_ambiguous",
         "claude_subscription_route_unverified",
         "claude_cli_unavailable",
+        "claude_launch_temporarily_refused",
         "claude_cli_capabilities_unverified",
         "claude_image_input_unverified",
         "claude_image_configuration_conflict",

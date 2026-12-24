@@ -23,7 +23,11 @@ from .claude_usage import usage_footer_details, usage_metadata_json
 from .codex_appserver import CodexAppServerClient, CodexThread, RateLimits, TurnResult
 from .codex_failure import CodexPreparationError, CodexRetryBindingError
 from .codex_permissions import CodexPermissionProfileError
-from .execution_journal import CLAUDE_PRE_INVOCATION_ERROR_CODES, ClaudeSessionBinding
+from .execution_journal import (
+    CLAUDE_PRE_INVOCATION_ERROR_CODES,
+    ClaudeSessionBinding,
+    ExecutionJournal,
+)
 from .external_runtime import (
     ClaudeProcessStopped,
     ExternalCliAdapter,
@@ -45,7 +49,7 @@ from .project_resolution import ProjectResolutionError, resolve_project_context
 from .registry import ExecutionRootError
 from .schema_claude_material_notice import MAX_CLAUDE_MATERIAL_NOTICE_CHARACTERS
 from .session_handoff import add_answer_notices
-from .state import HubState, ProviderJobRecord, TopicRecord
+from .state import HubState, ProviderJobRecord, StateError, TopicRecord
 from .telegram_interaction import (
     telegram_contract_version,
     telegram_turn_prompt,
@@ -363,6 +367,17 @@ def validate_codex_job_selection(
         raise CodexPermissionProfileError()
 
 
+def prepare_claude_execution(
+    state: HubState, config: HubConfig, job: ProviderJobRecord, token: str, root: Path
+) -> tuple[ExecutionJournal, ClaudeSessionBinding]:
+    """Reserve the native identity separately from productive execution."""
+    journal = ExecutionJournal(state, progress_enabled=config.outbox_runtime == "external")
+    try:
+        return journal, journal.prepare_claude_session(job.job_id, token, root)
+    except (StateError, OSError) as exc:
+        raise ProviderSessionPreparationError() from exc
+
+
 def validate_provider_worker_binding(
     state: HubState, job: ProviderJobRecord, config: HubConfig, root: Path
 ) -> None:
@@ -374,6 +389,7 @@ def validate_provider_worker_binding(
             root=root,
             model_provider=config.codex_model_provider,
             provider_runtime=runtime,
+            claude_config=config if runtime == "claude" else None,
         )
     except (PreparationRetryRefused, KeyError) as exc:
         raise CodexRetryBindingError() from exc

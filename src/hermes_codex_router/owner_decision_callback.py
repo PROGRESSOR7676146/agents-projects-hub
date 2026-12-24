@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from . import claude_retry
 from .agent_letter_callback import handle_letter_process
 from .agent_mail import LETTER_CALLBACK_PREFIX
 from .diagnostic_log import survived
@@ -21,7 +22,7 @@ from .telegram import TelegramError, TopicCallback
 from .uncertain_decision import DONE_CALLBACK, done_keyboard, parse_callback
 from .uncertain_decision_state import UncertainDecision, UncertainDecisionState
 
-OWNER_DECISION_PREFIXES = ("bh:", "ud:", LETTER_CALLBACK_PREFIX)
+OWNER_DECISION_PREFIXES = ("bh:", "ud:", LETTER_CALLBACK_PREFIX, claude_retry.PREFIX)
 
 
 def handle_owner_decision_callback(service: Any, callback: TopicCallback) -> bool:
@@ -35,11 +36,62 @@ def handle_owner_decision_callback(service: Any, callback: TopicCallback) -> boo
             else "Только владелец может решить судьбу задачи",
         )
         return True
+    if callback.data.startswith(claude_retry.PREFIX):
+        return _retry_claude(service, callback)
     if callback.data.startswith(LETTER_CALLBACK_PREFIX):
         return handle_letter_process(service, callback)
     if callback.data.startswith("bh:"):
         return _held(service, callback)
     return _uncertain(service, callback)
+
+
+def _retry_claude(service: Any, callback: TopicCallback) -> bool:
+    from .preexecution_retry_state import PreexecutionRetryState
+    from .topic_execution import ExecutionRootError, resolve_topic_execution_root
+
+    bot = service.config.hub_bot
+    if (
+        service.ingress_identity != "hub"
+        or bot is None
+        or not bot.telegram_user_id
+        or callback.message_sender_id != bot.telegram_user_id
+        or callback.chat_id >= 0
+    ):
+        _answer(service, callback, "Кнопка недоступна")
+        return True
+    source = callback.data.removeprefix(claude_retry.PREFIX)
+    try:
+        job = service.state.get_provider_job(source)
+        topic = service.state.get_topic(job.topic_id)
+        if (topic.chat_id, topic.thread_id) != (callback.chat_id, callback.thread_id):
+            raise StateError("wrong retry topic")
+        root = resolve_topic_execution_root(service.state, service.registry, topic)
+        _, created = PreexecutionRetryState(service.state).retry_from_notice(
+            source_job_id=source,
+            chat_id=callback.chat_id,
+            thread_id=callback.thread_id,
+            notice_message_id=callback.message_id,
+            reply_message_id=callback.message_id,
+            canonical_root=root,
+            model_provider=None,
+            provider_runtime=service.config.require_agent(job.agent_id).runtime,
+            telegram_ingress_identity="hub",
+            claude_config=service.config,
+        )
+    except (StateError, KeyError, ValueError, OSError, ExecutionRootError):
+        _answer(service, callback, "Повтор недоступен. Проверьте сессию и очередь в /status.")
+        return True
+    _answer(service, callback, "Задание поставлено в очередь" if created else "Повтор уже принят")
+    try:
+        service.telegram.call(
+            "editMessageReplyMarkup",
+            chat_id=callback.chat_id,
+            message_id=callback.message_id,
+            reply_markup='{"inline_keyboard":[]}',
+        )
+    except TelegramError as error:
+        survived("claude_retry.markup", error)
+    return True
 
 
 def _held(service: Any, callback: TopicCallback) -> bool:

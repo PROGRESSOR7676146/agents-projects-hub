@@ -88,6 +88,10 @@ class ClaudeCliUnavailableError(ClaudeCliCapabilityError):
     """The configured executable cannot be resolved before inspection."""
 
 
+class ClaudeHelpTimeout(ClaudeCliCapabilityError):
+    """The isolated --help inspection expired before productive launch."""
+
+
 class ClaudeCliCleanupError(ClaudeCliCapabilityError):
     """The owned help process did not establish successful cleanup."""
 
@@ -205,8 +209,10 @@ def _read_help(
                 os.set_blocking(pipe.fileno(), False)
                 selector.register(pipe, selectors.EVENT_READ)
             while selector.get_map():
-                if interrupted.is_set() or time.monotonic() >= deadline:
+                if interrupted.is_set():
                     raise ClaudeCliCapabilityError()
+                if time.monotonic() >= deadline:
+                    raise ClaudeHelpTimeout()
                 for key, _ in selector.select(min(0.05, deadline - time.monotonic())):
                     try:
                         chunk = os.read(key.fd, 65536)
@@ -223,8 +229,10 @@ def _read_help(
                         if diagnostic_bytes > _MAX_STDERR_BYTES:
                             raise ClaudeCliCapabilityError()
             while (exit_code := peek_exit_code(process)) is None:
-                if interrupted.is_set() or time.monotonic() >= deadline:
+                if interrupted.is_set():
                     raise ClaudeCliCapabilityError()
+                if time.monotonic() >= deadline:
+                    raise ClaudeHelpTimeout()
                 interrupted.wait(min(0.05, deadline - time.monotonic()))
         if interrupted.is_set() or time.monotonic() >= deadline or exit_code != 0:
             raise ClaudeCliCapabilityError()

@@ -48,6 +48,7 @@ SITES = frozenset(
         "claude_host_scope.cleanup",
         "external_worker.uncertain_decision_proof",
         "uncertain_decision.markup",
+        "claude_retry.markup",
         "claude_stream.quota_observation",
         "claude_stream.usage_summary",
         "claude_stream.interim_progress",

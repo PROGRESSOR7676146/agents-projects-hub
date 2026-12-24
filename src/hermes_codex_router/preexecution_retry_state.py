@@ -8,11 +8,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .claude_retry import NOTICE, REFUSED, ClaudeRetryBinding, has_claude_evidence, retry_route
 from .codex_retry_policy import PreparationRetryBinding
 from .provider_admission_state import ProviderAdmissionState
 from .state_errors import StateError
 
 if TYPE_CHECKING:
+    from .hub_config import HubConfig
     from .state import HubState, ProviderJobRecord
 
 
@@ -91,8 +93,47 @@ class PreexecutionRetryState:
             is not None
         )
 
+    def contradicts_refusal(self, job_id: str, runtime: str | None) -> bool:
+        return runtime in {"codex", "claude"} and (
+            self.has_execution_evidence(job_id)
+            or (runtime == "claude" and has_claude_evidence(self.connection, job_id))
+        )
+
+    def failure_notice(
+        self,
+        row: sqlite3.Row,
+        runtime: str | None,
+        code: str,
+        binding: PreparationRetryBinding | ClaudeRetryBinding | None,
+        timestamp: str,
+        html: str,
+    ) -> str:
+        if (
+            runtime == "codex"
+            and code == "CodexPreparationError"
+            and isinstance(binding, PreparationRetryBinding)
+        ):
+            return html + self.record_ticket_in_transaction(row, binding, timestamp)
+        if runtime == "claude" and code == REFUSED and isinstance(binding, ClaudeRetryBinding):
+            route = retry_route(self.state, row["job_id"], binding.canonical_root, binding.config)
+            if route is not None:
+                suffix = self.record_ticket_in_transaction(
+                    row,
+                    PreparationRetryBinding(binding.canonical_root, route),
+                    timestamp,
+                    claude=True,
+                )
+                if suffix == RETRY_OFFERED:
+                    return NOTICE
+        return html
+
     def record_ticket_in_transaction(
-        self, job: sqlite3.Row, binding: PreparationRetryBinding, timestamp: str
+        self,
+        job: sqlite3.Row,
+        binding: PreparationRetryBinding,
+        timestamp: str,
+        *,
+        claude: bool = False,
     ) -> str:
         if not self.connection.in_transaction:
             raise StateError("preparation retry ticket requires its failure transaction")
@@ -120,7 +161,7 @@ class PreexecutionRetryState:
             or not (
                 session.codex_permission_profile
                 == job["codex_permission_profile"]
-                == self.state.codex_permission_profile
+                == (None if claude else self.state.codex_permission_profile)
             )
             or (checkpoint is None and session.provider_session_id != job["provider_session_id"])
             or (
@@ -212,8 +253,11 @@ class PreexecutionRetryState:
         canonical_root: Path,
         model_provider: str | None,
         provider_runtime: str,
+        claude_config: HubConfig | None = None,
+        controller: bool = False,
     ) -> sqlite3.Row:
-        if provider_runtime != "codex":
+        claude = provider_runtime == "claude" and claude_config is not None
+        if provider_runtime != "codex" and not claude:
             raise PreparationRetryRefused(
                 "Saved-task retry is unavailable for this runtime; no new task was started."
             )
@@ -241,10 +285,22 @@ class PreexecutionRetryState:
                 "Retry unavailable: the project root cannot be verified. Inspect local registration; "
                 "no new task was started."
             ) from error
+        if claude and claude_config is not None:
+            route = retry_route(
+                self.state, source_id, Path(root), claude_config, controller=controller
+            )
+            saved = ticket["model_provider"]
+            if (
+                not route
+                or not saved
+                or not (saved.startswith(route) if controller else saved == route)
+            ):
+                raise PreparationRetryRefused("Привязка Claude изменилась. Повтор не запущен.")
+            model_provider = saved
         if (
             old.status != "failed"
             or old.error_class != "pre_execution"
-            or old.error_code != "CodexPreparationError"
+            or old.error_code != (REFUSED if claude else "CodexPreparationError")
             or self.has_execution_evidence(source_id)
             or root != ticket["canonical_root"]
             or topic.project_id != ticket["project_id"]
@@ -266,7 +322,7 @@ class PreexecutionRetryState:
                 old.codex_permission_profile
                 == ticket["codex_permission_profile"]
                 == session.codex_permission_profile
-                == self.state.codex_permission_profile
+                == (None if claude else self.state.codex_permission_profile)
             )
             or old.payload_text != ticket["payload_text"]
             or old.context_watermark != ticket["context_watermark"]
@@ -294,6 +350,7 @@ class PreexecutionRetryState:
         model_provider: str | None,
         provider_runtime: str,
         telegram_ingress_identity: str | None = None,
+        claude_config: HubConfig | None = None,
     ) -> tuple[ProviderJobRecord, bool]:
         with self.state._immediate_transaction():
             if (
@@ -303,6 +360,16 @@ class PreexecutionRetryState:
                 != source_job_id
             ):
                 raise StateError("preparation retry notice binding changed")
+            if claude_config is not None and (
+                provider_runtime != "claude"
+                or reply_message_id != notice_message_id
+                or not self.connection.execute(
+                    """SELECT 1 FROM telegram_outbox WHERE job_id=? AND purpose='execution_notice'
+                       AND telegram_html=? AND status='delivered' AND telegram_message_id=?""",
+                    (source_job_id, NOTICE, notice_message_id),
+                ).fetchone()
+            ):
+                raise StateError("missing delivered Claude retry notice")
             prior = self.connection.execute(
                 "SELECT child_job_id FROM provider_preexecution_retries WHERE source_job_id=?",
                 (source_job_id,),
@@ -317,6 +384,8 @@ class PreexecutionRetryState:
                 canonical_root=canonical_root,
                 model_provider=model_provider,
                 provider_runtime=provider_runtime,
+                claude_config=claude_config,
+                controller=True,
             )
             if self.state.message_already_observed(chat_id, reply_message_id):
                 raise StateError("preparation retry control was already consumed")
@@ -392,22 +461,45 @@ class PreexecutionRetryState:
         root: Path,
         model_provider: str | None,
         provider_runtime: str,
+        claude_config: HubConfig | None = None,
     ) -> None:
         link = self.connection.execute(
             "SELECT source_job_id FROM provider_preexecution_retries WHERE child_job_id=?",
             (job.job_id,),
         ).fetchone()
         if link is None:
+            if job.idempotency_key.startswith("preexecution-retry:"):
+                raise PreparationRetryRefused("Missing retry provenance.")
             return
         ticket = self._validate(
             link[0],
             canonical_root=root,
             model_provider=model_provider,
             provider_runtime=provider_runtime,
+            claude_config=claude_config,
         )
         source = self.state.get_provider_job(link[0])
+        if provider_runtime == "claude" and (
+            self.has_execution_evidence(job.job_id)
+            or has_claude_evidence(self.connection, job.job_id)
+            or not self.connection.execute(
+                """SELECT 1 FROM provider_preexecution_retry_controls c
+                   JOIN provider_job_inputs i ON i.chat_id=c.chat_id AND i.message_id=c.message_id
+                   JOIN provider_jobs j ON j.job_id=i.job_id
+                   JOIN topics t ON t.topic_id=j.topic_id AND t.thread_id=c.thread_id
+                   WHERE c.source_job_id=? AND c.message_id=c.notice_message_id
+                   AND j.job_id=? AND j.chat_id=c.chat_id AND j.message_id=c.message_id
+                   AND i.input_text='retry' AND i.part_index=1 AND j.max_attempts=1
+                   AND NOT EXISTS (SELECT 1 FROM provider_job_inputs extra
+                                   WHERE extra.job_id=j.job_id AND extra.part_index<>1)""",
+                (source.job_id, job.job_id),
+            ).fetchone()
+        ):
+            raise PreparationRetryRefused("Claude retry control or execution evidence changed.")
         if (
-            job.agent_id != source.agent_id
+            job.idempotency_key != "preexecution-retry:" + source.job_id
+            or job.chat_id != source.chat_id
+            or job.agent_id != source.agent_id
             or job.topic_id != source.topic_id
             or job.session_id != ticket["session_id"]
             or job.session_generation != ticket["session_generation"]

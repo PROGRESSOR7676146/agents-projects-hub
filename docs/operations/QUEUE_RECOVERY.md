@@ -235,8 +235,7 @@ fallback remain outside socket-only maintenance proof.
 
 ## Provider-job recovery
 
-Both queue consumers renew an existing invocation lease independently of provider
-work. SQLite `BUSY`/`LOCKED` during opening or renewal causes a one-second,
+Both consumers renew invocation leases independently of provider work. SQLite `BUSY`/`LOCKED` during opening or renewal causes a one-second,
 stop-aware retry against the same token, using the existing schema without
 migration. Renewal samples live time after acquiring the write transaction,
 so waiting for a writer cannot revive an expired lease. The ordinary renewal
@@ -245,6 +244,8 @@ another database error stops maintenance. This tolerates temporary writer
 contention without invoking the provider again. Contention lasting beyond the
 lease window still requires exact-turn recovery below; never clear uncertainty
 by reviving ownership or replaying a task.
+
+[Claude retry](../decisions/0148-claude-preparation-retry.md)
 
 ### Codex preparation notification overflow
 

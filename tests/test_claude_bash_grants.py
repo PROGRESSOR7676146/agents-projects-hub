@@ -56,6 +56,18 @@ class BashGrantTests(unittest.TestCase):
         ).fetchone()[0]
         self.assertEqual(count, 1)
 
+    def test_explicit_retry_cannot_inherit_cached_bash_consent(self):
+        self.grant()
+        self.next_launch()
+        with self.fixture.state._connection as db:
+            db.execute(
+                "UPDATE provider_jobs SET idempotency_key='preexecution-retry:example' WHERE job_id=?",
+                (self.fixture.server.launch.job_id,),
+            )
+        self.fixture.peer.decision = "deny"
+        self.assertEqual(self.command(), "deny")
+        self.assertEqual(len(self.fixture.peer.requests), 2)
+
     def test_allow_once_and_deny_never_create_grant(self):
         for decision in ("allow", "deny", "allow"):
             self.fixture.peer.decision = decision
