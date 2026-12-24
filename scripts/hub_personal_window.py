@@ -172,10 +172,14 @@ def _now():
     return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
 
 
+def _boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
 def _request(path, source, target, consumer, identity):
     return dict(
         operation=secrets.token_hex(32),
-        boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        boot_id=_boot_id(),
         consumer=gate.consumer_id(consumer),
         source=identity,
         previous=source.binding(path),
@@ -356,6 +360,7 @@ def change(
 def _bound(path, pair, consumer, hold, inst):
     need(hold and hold.get("state") == "personal", "no pending personal operation")
     request = hold["reservation"]["request"]
+    need(request["boot_id"] == _boot_id(), "personal boot changed")
     source, target = pair if request["candidate"]["enabled"] else pair[::-1]
     plan.verify_pair(path, pair)
     need(
@@ -422,6 +427,8 @@ def settle(path, pair, host, consumer, run, sleep, *, fault=None):
             )
             source, target, window, meta, state = bound
             if result == "cancelled":
+                if "handoff" in hold:
+                    need(_snapshots_match(window, hold), "personal snapshots changed")
                 need(proof["pin"] == reservation["before"], "wrong source pin")
                 identity = request["source"]
                 side = source
@@ -470,10 +477,11 @@ def settle(path, pair, host, consumer, run, sleep, *, fault=None):
                 == identity["manifest_sha256"],
                 "manifest changed during archive check",
             )
+            if "handoff" in hold:
+                need(_snapshots_match(window, hold), "personal snapshots changed")
             if result == "applied":
                 need(
-                    gate.window_identity(side.read()["installation"]) == identity
-                    and _snapshots_match(window, hold),
+                    gate.window_identity(side.read()["installation"]) == identity,
                     "archive inputs changed",
                 )
             need(host.check("confirmed", side) is True, "personal services or hold changed")

@@ -309,28 +309,28 @@ def _write_hold(installation: dict[str, Any], hold: dict[str, Any]) -> None:
         # Only classify the hold. This tag cannot grant admission or release
         # a writer. Publish before hold.json, including before a window exists.
         tag = path.with_name("personal-hold.kind")
+        need(not os.path.lexists(tag), "missing personal hold requires inspection")
         if hold.get("state") == "personal":
             deploy._atomic_file(tag, b"personal", 0o600)
-        elif os.path.lexists(tag):
-            deploy._atomic_file(tag, None, 0o600)
     deploy._atomic_file(path, deploy.canonical_document(hold) + b"\n", 0o600)
 
 
 def _clear_hold(installation: dict[str, Any]) -> None:
     path = _hold_path(installation)
-    deploy._atomic_file(path, None, 0o600)
     tag = path.with_name("personal-hold.kind")
     if os.path.lexists(tag):
+        # Only the verified personal path reaches this point with a tag.
+        # Leave the native hold visible to legacy readers until the last unlink.
         deploy._atomic_file(tag, None, 0o600)
+    deploy._atomic_file(path, None, 0o600)
 
 
 def _require_generic(installation, hold):
-    if hold is not None:
-        need(
-            hold.get("state") != "personal"
-            and not os.path.lexists(_hold_path(installation).with_name("personal-hold.kind")),
-            "use the personal window supervisor",
-        )
+    need(
+        (hold is None or hold.get("state") != "personal")
+        and not os.path.lexists(_hold_path(installation).with_name("personal-hold.kind")),
+        "use the personal window supervisor",
+    )
 
 
 def consumer_id(consumer: dict[str, Any]) -> str:
