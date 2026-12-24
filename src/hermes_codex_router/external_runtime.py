@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import pwd
@@ -25,6 +26,7 @@ from .claude_cli_capabilities import (
     ClaudeCliCapabilityError,
     ClaudeCliCleanupError,
     ClaudeCliUnavailableError,
+    ClaudeHelpTimeout,
 )
 from .claude_corrections import ClaudeCorrectionCallbacks, ClaudeCorrectionInput
 from .claude_environment import claude_environment_prompt
@@ -82,6 +84,16 @@ class ProviderUnavailableError(ExternalRuntimeError):
         super().__init__(public_message)
         self.code = code
         self.public_message = public_message
+
+
+class ClaudeLaunchRefused(ProviderUnavailableError):
+    """Positive proof from the owned runner, never inferred from CLI output."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "claude_launch_temporarily_refused",
+            "Временный сбой при подготовке Claude. Задание не запускалось.",
+        )
 
 
 class ExternalTurnInterrupted(ExternalRuntimeError):
@@ -1095,6 +1107,10 @@ class ExternalCliAdapter:
                 image_input=image_input,
                 **({"host": True} if host else {}),
             )
+        except ClaudeHelpTimeout as exc:
+            if self._interrupt_requested.is_set():
+                raise ExternalTurnInterrupted("claude turn interrupted by user") from None
+            raise ClaudeLaunchRefused() from exc
         except ClaudeCliUnavailableError:
             raise ProviderUnavailableError(
                 "claude_cli_unavailable", "Claude CLI could not be started."
@@ -1110,6 +1126,38 @@ class ExternalCliAdapter:
                 "Claude CLI isolation controls could not be verified. The productive turn was not started.",
             ) from None
         return (executable, *argv[1:])
+
+    @staticmethod
+    def _spawn_claude(
+        argv: tuple[str, ...],
+        cwd: Path,
+        environment: dict[str, str],
+        pass_fds: tuple[int, ...],
+        *,
+        pipe_input: bool,
+    ) -> subprocess.Popen[str]:
+        command = below_hub_priority(argv)
+        try:
+            return subprocess.Popen(
+                command,
+                cwd=cwd,
+                env=environment,
+                stdin=subprocess.PIPE if pipe_input else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+                close_fds=True,
+                pass_fds=pass_fds,
+            )
+        except OSError as exc:
+            # Only resource refusals at this spawn site. Nothing after a
+            # returned process, including a failed first write, can opt in.
+            if exc.errno in (errno.EAGAIN, errno.EMFILE, errno.ENFILE):
+                raise ClaudeLaunchRefused() from exc
+            raise ProviderUnavailableError(
+                "claude_cli_unavailable", "Claude CLI could not be started."
+            ) from exc
 
     def _run_claude_process(
         self,
@@ -1152,23 +1200,9 @@ class ExternalCliAdapter:
             correction_input=correction_input,
             on_usage_summary=self._usage_recorder(),
         )
-        try:
-            process = subprocess.Popen(
-                below_hub_priority(argv),
-                cwd=cwd,
-                env=environment,
-                stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
-                close_fds=True,
-                pass_fds=pass_fds,
-            )
-        except OSError as exc:
-            raise ProviderUnavailableError(
-                "claude_cli_unavailable", "Claude CLI could not be started."
-            ) from exc
+        process = self._spawn_claude(
+            argv, cwd, environment, pass_fds, pipe_input=input_data is not None
+        )
         with self._process_lock:
             self._active_process = process
         deadline = ProductiveDeadline(timeout, permission_wait)

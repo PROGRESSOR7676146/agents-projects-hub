@@ -53,7 +53,11 @@ def commit_worker_failure_notice(
 ) -> ProviderJobRecord:
     runtime = config.require_agent(job.agent_id).runtime
     if failure.notice == "retry_binding":
-        notice = codex_failure_notice(error)
+        notice = (
+            "Повтор не запущен. Не удалось подтвердить исходное задание, сессию или настройки Claude. Проверьте /status."
+            if runtime == "claude"
+            else codex_failure_notice(error)
+        )
     elif failure.notice == "incoming_material":
         notice = "Агент не запущен: вложение не прошло проверку целостности. Отправьте его заново."
     elif failure.notice == "checkpoint":

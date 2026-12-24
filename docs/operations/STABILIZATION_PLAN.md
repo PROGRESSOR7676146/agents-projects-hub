@@ -189,6 +189,9 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 
 ## Live-acceptance backlog
 
+- [Claude retry](../decisions/0148-claude-preparation-retry.md#installed-check)
+  awaits installation and the duplicate-press check.
+
 - [Claude image copies](../decisions/0144-claude-image-copies.md) await installation.
   On a route with images enabled, send a large screenshot as a document and a
   mixed album. Check the small labels, caption, image order, one visible copy

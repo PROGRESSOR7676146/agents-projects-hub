@@ -13,6 +13,7 @@ from pathlib import Path
 from .agent_letter_state import AgentLetterStore
 from .claude_quota_observation import QuotaObservationCallback
 from .claude_recovery import recover_claude_completion, recover_claude_job
+from .claude_retry import ClaudeRetryBinding
 from .claude_stream import ClaudeStreamError, ClaudeTerminalFailure, VisibleAssistantCallback
 from .codex_appserver import (
     CodexAppServerClient,
@@ -37,6 +38,7 @@ from .controller_result_publication import (
 from .diagnostic_log import survived
 from .execution_journal import ExecutionJournal
 from .external_runtime import (
+    ClaudeLaunchRefused,
     ExternalCliAdapter,
     ExternalRuntimeError,
     ProviderLimitError,
@@ -82,6 +84,7 @@ from .worker_execution import (
     external_provider_prompt,
     invoke_external_provider_turn,
     open_codex_provider_thread,
+    prepare_claude_execution,
     prepare_codex_worker_result,
     prepare_external_worker_result,
     prepare_worker_artifacts,
@@ -771,14 +774,22 @@ class ExternalQueueWorker:
             else:
                 self._execute_external(executing, token, project, topic, summary)
         except Exception as exc:
-            self._record_failure(executing, token, Path(project.root), exc)
+            self._record_failure(
+                executing, token, Path(project.root), exc, has_rotation_note=bool(summary)
+            )
         finally:
             heartbeat_stop.set()
             heartbeat.join(timeout=2)
             self._cleanup_incoming_material_staging(Path(project.root), executing.job_id)
 
     def _record_failure(
-        self, executing: ProviderJobRecord, token: str, project_root: Path, exc: Exception
+        self,
+        executing: ProviderJobRecord,
+        token: str,
+        project_root: Path,
+        exc: Exception,
+        *,
+        has_rotation_note: bool,
     ) -> None:
         """Commit the durable outcome of a failed execution; never raises.
 
@@ -860,6 +871,9 @@ class ExternalQueueWorker:
                     error_class=failure.error_class,
                     error_code=failure.error_code,
                     provider_runtime=self.agent.runtime,
+                    preparation_retry=ClaudeRetryBinding(project_root, self.config)
+                    if type(exc) is ClaudeLaunchRefused and not has_rotation_note
+                    else None,
                     sender_agent_id=self.agent.agent_id,
                     telegram_html=not_started_notice(
                         self.agent.display_name, failure.error_code, exc.public_message
@@ -1315,16 +1329,9 @@ class ExternalQueueWorker:
         on_visible_assistant: VisibleAssistantCallback | None = None
         on_quota_observation: QuotaObservationCallback | None = None
         if self.agent.runtime == "claude":
-            try:
-                claude_journal = ExecutionJournal(
-                    self.state, progress_enabled=self.config.outbox_runtime == "external"
-                )
-                claude_session_binding = claude_journal.prepare_claude_session(
-                    job.job_id, token, Path(project.root)
-                )
-            except (StateError, OSError) as exc:
-                raise ProviderSessionPreparationError() from exc
-
+            claude_journal, claude_session_binding = prepare_claude_execution(
+                self.state, self.config, job, token, Path(project.root)
+            )
             on_visible_assistant, on_quota_observation = claude_stream_observers(
                 claude_journal,
                 claude_session_binding,
@@ -1377,6 +1384,8 @@ class ExternalQueueWorker:
                     and self.config.outbox_runtime == "external",
                 ) as on_claude_process_started,
             ):
+                if claude_session_binding and job.idempotency_key.startswith("preexecution-retry:"):
+                    validate_provider_worker_binding(self.state, job, self.config, project.root)
                 result = invoke_external_provider_turn(
                     adapter,
                     job,

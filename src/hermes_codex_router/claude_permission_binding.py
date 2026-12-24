@@ -4,13 +4,29 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .state_errors import StateError
 
 if TYPE_CHECKING:
     from .state_sessions import SessionRecord
+
+
+def text_session_store(root: Path) -> Path:
+    store = Path(os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude"))
+    return store if store.is_absolute() else root / store
+
+
+def session_home_digest(home: Path, profile: str) -> str:
+    store = str(home.resolve())
+    return hashlib.sha256(
+        (store if profile == "editor" else f"hub.claude.session/{profile}/v1\x00" + store).encode(
+            "utf-8"
+        )
+    ).hexdigest()
 
 
 class ClaudeTransferMismatch(StateError):

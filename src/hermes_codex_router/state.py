@@ -16,6 +16,7 @@ from .artifacts import ValidatedArtifact
 from .assessment_inputs import OutcomeAssessmentInput
 from .batch_part_state import BatchPartState
 from .claude_correction_state import ClaudeCorrectionState
+from .claude_retry import ClaudeRetryBinding
 from .codex_failure import UNCERTAIN_PAUSE_NOTICE
 from .codex_ingress_assessments import CodexIngressAssessments
 from .codex_ingress_control import CodexIngressControl
@@ -1457,7 +1458,7 @@ class HubState(HubStateFacade):
         expected_status: str = "executing",
         error_detail: str | None = None,
         terminal_turn_status: str | None = None,
-        preparation_retry: PreparationRetryBinding | None = None,
+        preparation_retry: PreparationRetryBinding | ClaudeRetryBinding | None = None,
         provider_runtime: str | None = None,
         now: datetime | None = None,
         decision_prompt: bool = False,
@@ -1492,13 +1493,12 @@ class HubState(HubStateFacade):
             contradictory = (
                 status == "failed"
                 and failure_class == "pre_execution"
-                and provider_runtime == "codex"
-                and retry.has_execution_evidence(job_id)
+                and retry.contradicts_refusal(job_id, provider_runtime)
             )
             if contradictory:
                 status, failure_class = "indeterminate", "ambiguous_execution"
                 html = (
-                    "⚠️ Codex сообщил об ошибке подготовки, но запуск уже мог начаться.\n"
+                    f"⚠️ {'Claude' if provider_runtime == 'claude' else 'Codex'} сообщил об ошибке подготовки, но запуск уже мог начаться.\n"
                     "Итог неизвестен: файлы могли измениться. Автоповтора не будет.\n"
                     + UNCERTAIN_PAUSE_NOTICE
                 )
@@ -1517,13 +1517,10 @@ class HubState(HubStateFacade):
                 raise StateError("provider job lease is missing or invalid")
             if sender != str(row["agent_id"]):
                 raise StateError("Telegram outbox sender does not match provider job agent")
-            if (
-                status == "failed"
-                and failure_class == "pre_execution"
-                and provider_runtime == "codex"
-            ):
-                if preparation_retry is not None and code == "CodexPreparationError":
-                    html += retry.record_ticket_in_transaction(row, preparation_retry, timestamp)
+            if status == "failed" and failure_class == "pre_execution":
+                html = retry.failure_notice(
+                    row, provider_runtime, code, preparation_retry, timestamp, html
+                )
             if terminal_turn_status is not None:
                 checkpoint = self._connection.execute(
                     "SELECT provider_thread_id, provider_turn_id, project_root "

@@ -108,10 +108,16 @@ class ClaudeUnstartedIdentityTests(unittest.TestCase):
 
     def test_visible_evidence_disqualifies_even_claimed_preinvocation_failure(self) -> None:
         f, a, w = self.seed(("partial",))
-        f.enqueue(1)
+        first = f.enqueue(1)
         f.enqueue(2)
         w.run_cycle()
-        w.run_cycle()
+        self.assertEqual(w.state.get_provider_job(first).status, "indeterminate")
+        self.assertFalse(w.run_cycle())
+        self.assertEqual(len(a.calls), 1)
+        # Only explicit resolution releases unrelated FIFO work. The next
+        # request must still resume the session that produced the partial.
+        self.assertTrue(w.state.resolve_indeterminate_job(first, "acknowledged"))
+        self.assertTrue(w.run_cycle())
         self.assertEqual(a.calls[1]["session_id"], a.calls[0]["new_session_id"])
         self.assertIsNone(a.calls[1]["new_session_id"])
 

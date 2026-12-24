@@ -23,6 +23,7 @@ from .claude_local import (
     host_session_home,
     keep_session_transcripts,
 )
+from .claude_permission_binding import text_session_store
 from .claude_permission_protocol import (
     canonical_json,
     canonical_uuid,
@@ -87,6 +88,7 @@ class PermissionServer:
         self.permission_wait = PermissionWaitClock()
         self.stop = threading.Event()
         self.inflight: threading.Thread | None = None
+        self._fresh_bash_launch: str | None = None
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.listener.bind(str(path))
         path.chmod(0o600)
@@ -183,7 +185,10 @@ class PermissionServer:
                 self.launch.generation,
                 job.lease_owner,
             )
-            granted = BASH_GRANTS.allows(scope, capability.epoch)
+            granted = (
+                not job.idempotency_key.startswith("preexecution-retry:")
+                or self._fresh_bash_launch == self.launch.epoch
+            ) and BASH_GRANTS.allows(scope, capability.epoch)
         options = {"notify_wait": False} if granted else {}
         payload = journal.prepare(
             self.launch,
@@ -222,6 +227,7 @@ class PermissionServer:
             # Publish process-memory authority only after the exact human decision
             # passes the current binding checks and commits successfully.
             BASH_GRANTS.remember(scope, capability.epoch)
+            self._fresh_bash_launch = self.launch.epoch
         return decision
 
     def _serve(self) -> None:
@@ -320,11 +326,6 @@ class PermissionServer:
             raise StateError("Claude permission host cleanup is unconfirmed")
 
 
-def _text_session_store(root: Path) -> Path:
-    store = Path(os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude"))
-    return store if store.is_absolute() else root / store
-
-
 @contextmanager
 def _hosted_host_launch(
     settings: ClaudeFilePermissionsConfig,
@@ -406,7 +407,7 @@ def hosted_claude_launch(
             session_id,
             root,
             mode="text_only" if settings is None else "file_tools",
-            home=_text_session_store(root)
+            home=text_session_store(root)
             if settings is None
             else settings.provider_home / session_id,
             is_new=is_new,

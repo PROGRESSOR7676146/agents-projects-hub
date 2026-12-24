@@ -124,6 +124,20 @@ class DeliveryStateFacade:
         self.recovery = TopicRecovery(connection, transaction, state_error)
         self.rescue = TopicRescue(connection, transaction, state_error)
 
+    def is_claude_retry_notice(self, outbox_id: str) -> bool:
+        from .claude_retry import REFUSED
+
+        return (
+            self._connection.execute(
+                """SELECT 1 FROM telegram_outbox o JOIN provider_jobs j ON j.job_id=o.job_id
+               JOIN provider_preexecution_retry_tickets t ON t.source_job_id=j.job_id
+               WHERE o.outbox_id=? AND o.purpose='execution_notice'
+               AND j.status='failed' AND j.error_class='pre_execution' AND j.error_code=?""",
+                (outbox_id, REFUSED),
+            ).fetchone()
+            is not None
+        )
+
     def choice_is_current(self, job_id: str, binding: str) -> bool:
         return current_choice(self._connection, job_id, binding)
 
