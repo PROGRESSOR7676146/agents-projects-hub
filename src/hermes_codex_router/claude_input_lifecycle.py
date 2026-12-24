@@ -5,10 +5,29 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Collection
+from datetime import datetime
 
 from .claude_stream import ClaudeStreamError
 
 _ERROR_TYPE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_COMMAND_KEYS = {"type", "state", "session_id", "command_uuid", "uuid"}
+
+
+def _command_shape(event: dict[str, object]) -> bool:
+    # Claude Code 2.1.357 adds a UTC timestamp. Only stream order and exact
+    # command IDs establish the boundary between a correction and a later turn.
+    if event.keys() == _COMMAND_KEYS:
+        return True
+    stamp = event.get("written_at")
+    if event.keys() != _COMMAND_KEYS | {"written_at"} or not isinstance(stamp, str):
+        return False
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", stamp):
+        return False
+    try:
+        datetime.fromisoformat(stamp[:-1])
+    except ValueError:
+        return False
+    return True
 
 
 def is_event_uuid(value: object) -> bool:
@@ -39,7 +58,7 @@ class ClaudeInputLifecycle:
     ) -> None:
         command, identity, state = (event.get(k) for k in ("command_uuid", "uuid", "state"))
         if (
-            set(event) != {"type", "state", "session_id", "command_uuid", "uuid"}
+            not _command_shape(event)
             or event.get("session_id") != self.session_id
             or not isinstance(state, str)
             or not isinstance(command, str)

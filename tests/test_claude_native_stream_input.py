@@ -14,10 +14,12 @@ from pathlib import Path
 
 from tests.claude_native_stream_input_fixture import (
     INPUT_IDS,
+    INPUT_VERSIONS,
     SCENARIOS,
     _make_server,
     _stop_server,
     run_native_input,
+    scenarios_for,
     validate_observation,
 )
 
@@ -27,13 +29,14 @@ class StreamInputObservationTests(unittest.TestCase):
         tool = scenario == "tool-loop"
         return {
             "scenario": scenario,
+            "mode": "characterize",
             "exit_code": 0,
             "posts": 2,
             "violations": 0,
             "correction_in_requests": [False, True],
             "initial_in_requests": [True, True],
             "tool_result_in_requests": [False, tool],
-            "successful_read_in_requests": [False, tool],
+            "successful_tool_in_requests": [False, tool],
             "stdin_open_until_results": True,
             "results": 1 if tool else 2,
             "successes": [True] if tool else [True, True],
@@ -51,12 +54,26 @@ class StreamInputObservationTests(unittest.TestCase):
         for scenario in SCENARIOS:
             validate_observation(self.report(scenario), scenario)
 
+    def test_evidence_must_match_the_exact_binary_version_and_runner(self):
+        report = {**self.report(), "native_version": INPUT_VERSIONS[-1], "mode": "host-policy"}
+        validate_observation(report, "tool-loop", INPUT_VERSIONS[-1], "host-policy")
+        with self.assertRaises(ValueError):
+            validate_observation(report, "tool-loop", INPUT_VERSIONS[1], "host-policy")
+        with self.assertRaises(ValueError):
+            validate_observation(report, "tool-loop", INPUT_VERSIONS[-1], "owned")
+
+    def test_running_command_requires_explicit_host_policy_fixture(self):
+        report = {**self.report(), "scenario": "running-tool"}
+        for mode in ("owned", "characterize"):
+            with self.assertRaises(ValueError):
+                validate_observation({**report, "mode": mode}, "running-tool", mode=mode)
+
     def test_echo_or_process_success_alone_cannot_prove_consumption(self):
         changes = {
             "correction_in_requests": [False, False],
             "initial_in_requests": [True, False],
             "tool_result_in_requests": [False, False],
-            "successful_read_in_requests": [False, False],
+            "successful_tool_in_requests": [False, False],
             "stdin_open_until_results": False,
             "results": 0,
             "successes": [False],
@@ -176,19 +193,7 @@ class StreamInputObservationTests(unittest.TestCase):
 
 
 class NativeClaudeStreamInputTests(unittest.TestCase):
-    def test_owned_product_runner_consumes_current_and_next_result(self):
-        executable = os.environ.get("HUB_NATIVE_CLAUDE_FIXTURE_EXECUTABLE")
-        if not executable:
-            self.skipTest("explicit offline native input executable is unavailable")
-        digest = os.environ.get("HUB_NATIVE_CLAUDE_FIXTURE_SHA256")
-        self.assertTrue(digest)
-        assert digest
-        for scenario in SCENARIOS:
-            with self.subTest(scenario=scenario):
-                report = run_native_input(Path(executable), digest, scenario, owned_runner=True)
-                print("offline_owned_stream_input=" + str(report))
-
-    def test_mid_tool_correction_and_terminal_boundary(self):
+    def run_scenarios(self, mode):
         executable = os.environ.get("HUB_NATIVE_CLAUDE_FIXTURE_EXECUTABLE")
         if not executable:
             if os.environ.get("HUB_REQUIRE_NATIVE_CLAUDE_STREAM_INPUT_TESTS") == "1":
@@ -196,11 +201,20 @@ class NativeClaudeStreamInputTests(unittest.TestCase):
             self.skipTest("explicit offline native input executable is unavailable")
         digest = os.environ.get("HUB_NATIVE_CLAUDE_FIXTURE_SHA256")
         self.assertTrue(digest, "native input evidence requires a binary SHA256")
-        self.assertEqual(
-            os.environ.get("HUB_NATIVE_CLAUDE_FIXTURE_VERSION"), "2.1.296 (Claude Code)"
-        )
-        assert executable and digest
-        for scenario in SCENARIOS:
-            with self.subTest(scenario=scenario):
-                report = run_native_input(Path(executable), digest, scenario)
+        version = os.environ.get("HUB_NATIVE_CLAUDE_FIXTURE_VERSION")
+        self.assertIn(version, INPUT_VERSIONS)
+        assert digest and version
+        for scenario in scenarios_for(mode):
+            with self.subTest(scenario=scenario, mode=mode):
+                report = run_native_input(
+                    Path(executable), digest, scenario, version=version, mode=mode
+                )
                 print("offline_native_stream_input=" + str(report))
+
+    def test_owned_product_runner_consumes_current_and_next_result(self):
+        mode = os.environ.get("HUB_NATIVE_CLAUDE_FIXTURE_INPUT_MODE", "owned")
+        self.assertIn(mode, ("owned", "host-policy"))
+        self.run_scenarios(mode)
+
+    def test_mid_tool_correction_and_terminal_boundary(self):
+        self.run_scenarios("characterize")

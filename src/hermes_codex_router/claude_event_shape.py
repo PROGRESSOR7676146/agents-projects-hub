@@ -132,6 +132,7 @@ _KEYS = frozenset(
         "usage",
         "user_message_uuids",
         "uuid",
+        "written_at",
     }
 )
 
