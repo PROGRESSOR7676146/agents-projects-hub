@@ -36,7 +36,8 @@ _MIN_RECEIPT_SCHEMA = 54
 # document still requires the original spool file (ADR 0140).
 # Schema 66 widens the incoming material kind only. Outbound receipts are unchanged.
 # Schema 67 binds warning decisions only. It neither adds files nor retires them.
-_MAX_SCHEMA = 67
+# Schema 68 changes Claude text input ownership only, with no spool or receipt changes.
+_MAX_SCHEMA = 68
 
 Availability = Literal[
     "present_required",

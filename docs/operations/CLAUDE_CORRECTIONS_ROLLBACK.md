@@ -1,5 +1,11 @@
 # Claude corrections: compatible runtime rollback
 
+For schema 68 follow [ADR 0150](../decisions/0150-serial-claude-corrections.md#acceptance-and-rollback).
+The historical pair below cannot read that ledger. Do not use the additive
+rollback generator for this table rebuild.
+
+## Historical schema-55 pair
+
 The streamed-input producer 0.10.0 requires the separately retained consumer
 0.9.1 as its runtime rollback. That consumer keeps the previous single-input
 Claude invocation while consuming retained schema55 work. Rollback preserves

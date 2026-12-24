@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tests.claude_native_stream_input_fixture import (
+    ADDITIONAL_ID,
     INPUT_IDS,
     INPUT_VERSIONS,
     SCENARIOS,
@@ -67,6 +68,32 @@ class StreamInputObservationTests(unittest.TestCase):
         for mode in ("owned", "characterize"):
             with self.assertRaises(ValueError):
                 validate_observation({**report, "mode": mode}, "running-tool", mode=mode)
+
+    def test_serial_evidence_requires_distinct_echoes_and_model_requests(self):
+        report = dict(
+            self.report(),
+            mode="host-policy",
+            scenario="serial-tools",
+            posts=3,
+            initial_in_requests=[True, True, True],
+            correction_in_requests=[False, True, True],
+            additional_in_requests=[False, False, True],
+            tool_result_in_requests=[False, True, True],
+            successful_tool_in_requests=[False, True, True],
+            second_tool_in_requests=[False, False, True],
+            echoed_ids=[*INPUT_IDS, ADDITIONAL_ID],
+            additional_before_first_result=True,
+        )
+        validate_observation(report, "serial-tools", mode="host-policy")
+        for field, value in (
+            ("additional_before_first_result", False),
+            ("additional_in_requests", [False, True, True]),
+            ("second_tool_in_requests", [False, False, False]),
+            ("echoed_ids", list(INPUT_IDS)),
+            ("posts", 4),
+        ):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate_observation({**report, field: value}, "serial-tools", mode="host-policy")
 
     def test_echo_or_process_success_alone_cannot_prove_consumption(self):
         changes = {
