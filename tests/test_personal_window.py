@@ -402,6 +402,7 @@ class PersonalWindows(WindowFixture):
                         "applied",
                     )
                 hold = gate._read_hold(self.install)
+                assert hold is not None
                 self.assertEqual("opening" in hold, opening)
                 with self.assertRaisesRegex(d.Refused, "personal window supervisor") as error:
                     attended.install_identity(d.load_installation(self.input), self.input)
@@ -412,6 +413,14 @@ class PersonalWindows(WindowFixture):
                 self.finish()
             self.assertEqual(gate._read_hold(self.install), hold)
             self.host.bad = ""
+            with (
+                patch.object(self.host, "closed", wraps=self.host.closed) as receipt,
+                patch.object(gate, "run_consumer", return_value=gate.Result("exited", 1, b"")),
+                self.assertRaisesRegex(d.Refused, "fresh archive check failed"),
+            ):
+                self.finish()
+            receipt.assert_called_once_with(hold["opening"])
+            self.assertEqual(gate._read_hold(self.install), hold)
             self.assertEqual(self.finish(), "applied")
             self.assertEqual(
                 attended.install_identity(d.load_installation(self.input), self.input),
