@@ -383,6 +383,52 @@ class PersonalWindows(WindowFixture):
             self.settle()
         self.assertIsNotNone(gate._read_hold(self.install))
 
+    def test_personal_hold_directs_installer_to_supervisor_through_finish(self):
+        for enabled in (True, False):
+            handoff = self.change(enabled)
+            self.identity = handoff["request"]["target"]
+            self.source = self.identity["window"]
+            for opening in (False, True):
+                if opening:
+                    self.assertEqual(
+                        transaction.settle(
+                            self.input,
+                            self.pair,
+                            self.host,
+                            self.consumer,
+                            self.window_runner,
+                            self.sleeps.append,
+                        ),
+                        "applied",
+                    )
+                hold = gate._read_hold(self.install)
+                assert hold is not None
+                self.assertEqual("opening" in hold, opening)
+                with self.assertRaisesRegex(d.Refused, "personal window supervisor") as error:
+                    attended.install_identity(d.load_installation(self.input), self.input)
+                self.assertNotIn("verify", str(error.exception))
+                self.assertEqual(gate._read_hold(self.install), hold)
+            self.host.bad = "opened"
+            with self.assertRaisesRegex(d.Refused, "fresh poll evidence missing"):
+                self.finish()
+            self.assertEqual(gate._read_hold(self.install), hold)
+            self.host.bad = ""
+            with (
+                patch.object(self.host, "closed", wraps=self.host.closed) as receipt,
+                patch.object(gate, "run_consumer", return_value=gate.Result("exited", 1, b"")),
+                self.assertRaisesRegex(d.Refused, "fresh archive check failed"),
+            ):
+                self.finish()
+            receipt.assert_called_once_with(hold["opening"])
+            self.assertEqual(gate._read_hold(self.install), hold)
+            self.assertEqual(self.finish(), "applied")
+            self.assertEqual(
+                attended.install_identity(d.load_installation(self.input), self.input),
+                self.identity,
+            )
+            self.host.current = None
+        self.assertEqual(self.host.events.count("finalize"), 2)
+
     def test_closed_receipt_and_reopened_polls_both_required(self):
         handoff = self.change()
         req = handoff["request"]

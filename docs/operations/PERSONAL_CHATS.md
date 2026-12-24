@@ -153,10 +153,15 @@ and the [restart procedure](HUB_RESTART.ru.md).
    `external-ingress-codex-dm` separately. A Controller heartbeat or local
    cursor is insufficient. Older readers without that evidence require
    independent proof before qualification. Only the archive owner can close
-   the reservation after checking this evidence. `finish` reads that exact
-   closure without resubmission and clears the Hub hold after another
-   independent check. Inspect the first regular
-   state and workspace archives and recover a draft in isolation.
+   the reservation after checking this evidence. Its closure permits
+   ordinary archive work. Hub still blocks the next installation until
+   its personal window supervisor completes `finish`. If interrupted here,
+   read the existing closure for this operation and recheck the same
+   opening and every reader. Missing evidence keeps the Hub hold in place.
+   Resume through the supervisor once the evidence is available. Never
+   repeat the handoff or use the generic archive `verify` for this hold.
+   Inspect the first regular state and workspace archives and recover a
+   draft in isolation.
 
 An accepted enable or disable is a new installation baseline. Reverse it
 using the same pinned pair and a fresh operation on the latest accepted

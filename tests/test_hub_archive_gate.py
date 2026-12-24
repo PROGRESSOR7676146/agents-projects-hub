@@ -539,6 +539,57 @@ class HoldTests(GateFixture):
                 load=lambda: 0,
             )
 
+    def test_only_an_ordinary_hold_suggests_archive_verification(self):
+        self.respond("adopt", 2, "")
+        self.adopt()
+        with self.assertRaisesRegex(hub_deploy.Refused, "hub_archive_gate.py verify"):
+            hub_deploy._unfinished(self.install)
+        path = self.ops / hub_deploy.ARCHIVE_GATE_DIR / "hold.json"
+        for raw in (
+            b"{",
+            b'{"state":"personal","state":"attempted"}',
+            b'{"state":"unknown","observation":{}}',
+            b'{"state":"refused","consumer":"x","observation":{}}',
+            b'{"state":[]}',
+            b'{"state":"personal"}' + b" " * 65536,
+        ):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                with self.assertRaisesRegex(hub_deploy.Refused, "archive consumer hold") as error:
+                    hub_deploy._unfinished(self.install)
+                self.assertEqual(
+                    str(error.exception),
+                    "archive consumer hold; inspect the archive hold with its owner",
+                )
+                self.assertEqual(path.read_bytes(), raw)
+        path.write_bytes(b'{"state":"worker_window"}')
+        with self.assertRaisesRegex(hub_deploy.Refused, "worker window supervisor"):
+            hub_deploy._unfinished(self.install)
+
+    def test_unsafe_hold_files_remain_blocked_without_specific_advice(self):
+        directory = self.ops / hub_deploy.ARCHIVE_GATE_DIR
+        directory.mkdir(mode=0o700)
+        path = directory / "hold.json"
+        target = directory / "other"
+        target.write_bytes(b'{"state":"personal"}')
+        target.chmod(0o600)
+        for kind in ("link", "hardlink", "mode", "fifo"):
+            with self.subTest(kind=kind):
+                if kind == "link":
+                    path.symlink_to(target)
+                elif kind == "hardlink":
+                    os.link(target, path)
+                elif kind == "mode":
+                    path.write_bytes(target.read_bytes())
+                    path.chmod(0o640)
+                else:
+                    os.mkfifo(path, 0o600)
+                before = path.lstat()
+                with self.assertRaisesRegex(hub_deploy.Refused, "inspect the archive hold"):
+                    hub_deploy._unfinished(self.install)
+                self.assertEqual(path.lstat(), before)
+                path.unlink()
+
     def test_a_dangling_hold_link_is_still_a_hold(self):
         directory = self.ops / hub_deploy.ARCHIVE_GATE_DIR
         directory.mkdir(mode=0o700)
