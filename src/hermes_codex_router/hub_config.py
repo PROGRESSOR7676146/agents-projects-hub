@@ -69,6 +69,7 @@ class AgentDefinition:
     catalog_route_environment: Path | None = None
     acp_route_environment: Path | None = None
     acp_executable: Path | None = None
+    acp_questions: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -784,6 +785,9 @@ def _parse_agent(
         acp_binary = _absolute_path(data.get("acp_executable"), "acp_executable", must_exist=False)
         if catalog_route_environment and catalog_route_environment != acp_route:
             raise HubConfigError("ACP and catalog must use the same local route")
+    questions = data.get("acp_questions", False)
+    if type(questions) is not bool or (questions and not (acp_binary and hub_bot_configured)):
+        raise HubConfigError("acp_questions requires ACP and a configured Hub bot")
     service_unit = data.get("service_unit")
     if service_unit is not None and (
         not isinstance(service_unit, str) or not SERVICE_UNIT.fullmatch(service_unit)
@@ -808,6 +812,7 @@ def _parse_agent(
         catalog_route_environment=catalog_route_environment,
         acp_route_environment=acp_route,
         acp_executable=acp_binary,
+        acp_questions=questions,
     )
 
 

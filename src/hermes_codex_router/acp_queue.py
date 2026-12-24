@@ -53,23 +53,8 @@ class AcpQueue:
             raise StateError("ACP execution root changed")
         with self.state._immediate_transaction():
             now = datetime.now(timezone.utc)
-            parent = db.execute(
-                """SELECT j.* FROM provider_jobs j JOIN agent_sessions s ON j.session_id=s.session_id
-                   JOIN topics t ON t.topic_id=j.topic_id
-                   WHERE j.job_id=? AND j.status='executing' AND j.lease_token=? AND j.lease_expires_at>?
-                     AND s.writer_mode='telegram' AND s.status!='archived' AND s.generation=j.session_generation
-                     AND s.model=j.model AND s.effort=j.effort AND t.chat_id=j.chat_id
-                     AND (s.provider_session_id IS NULL OR s.provider_session_id=?)
-                     AND (j.provider_session_id IS NULL OR j.provider_session_id=?)""",
-                (job.job_id, self.token, now.isoformat(), session, session),
-            ).fetchone()
-            if (
-                not parent
-                or getattr(self.state.active_session(job.topic_id), "session_id", None)
-                != job.session_id
-                or control_owner_for_topic(db, job.topic_id) is not None
-                or pending_stop_for_job(db, job.job_id) is not None
-            ):
+            parent = live_parent(self.state, job.job_id, self.token, session, now)
+            if not parent:
                 return None
             child = db.execute(
                 f"""SELECT * FROM provider_jobs c WHERE topic_id=? AND topic_sequence>?
@@ -177,3 +162,26 @@ def for_turn(
     ):
         return None
     return AcpQueue(config, state, agent, job, token, root)
+
+
+def live_parent(state: HubState, job_id: str, token: str, session: str, now: datetime):
+    db = state._connection
+    parent = db.execute(
+        """SELECT j.* FROM provider_jobs j JOIN agent_sessions s ON j.session_id=s.session_id
+                   JOIN topics t ON t.topic_id=j.topic_id
+                   WHERE j.job_id=? AND j.status='executing' AND j.lease_token=? AND j.lease_expires_at>?
+                     AND s.writer_mode='telegram' AND s.status!='archived' AND s.generation=j.session_generation
+                     AND s.model=j.model AND s.effort=j.effort AND t.chat_id=j.chat_id
+                     AND (s.provider_session_id IS NULL OR s.provider_session_id=?)
+                     AND (j.provider_session_id IS NULL OR j.provider_session_id=?)""",
+        (job_id, token, now.isoformat(), session, session),
+    ).fetchone()
+    if (
+        not parent
+        or getattr(state.active_session(parent["topic_id"]), "session_id", None)
+        != parent["session_id"]
+        or control_owner_for_topic(db, parent["topic_id"]) is not None
+        or pending_stop_for_job(db, job_id) is not None
+    ):
+        return None
+    return parent

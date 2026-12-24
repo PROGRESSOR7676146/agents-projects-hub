@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from .acp_dialogue import LEVEL, MODE, MODEL, Dialogue, check_config, request, require
 from .acp_guard import ModelGuard
+from .acp_questions import Question
 from .antigravity_stream import MAX_FRAME, AntigravityProcess, Progress, StreamError
 from .claude_local import read_route_environment
 
@@ -56,7 +57,9 @@ class Conversation:
     async def run(
         self, cwd: Path, expected: str | None, prompt: str, progress: Progress | None
     ) -> dict:
-        init = await self.setup(1, "initialize", protocolVersion=1, clientCapabilities={})
+        enabled = Question.supported(self.queue)
+        caps = {"elicitation": {"form": {}}} if enabled else {}
+        init = await self.setup(1, "initialize", protocolVersion=1, clientCapabilities=caps)
         require(init["protocolVersion"] == 1 and init["agentInfo"]["version"] == "1.6.2")
         if expected:
             result = await self.setup(
@@ -75,7 +78,24 @@ class Conversation:
         )
         check_config(settings["configOptions"])
         turn = Dialogue(sid)
+        if enabled:
+            prompt = (
+                "NATIVE TELEGRAM QUESTIONS: For a necessary clarification with 2 to 5 "
+                "choices, call ask_question with one single-select question and concise "
+                "distinct options. Hub adds free text. Wait for the tool reply within this "
+                "turn. This replaces the final choices line for that question. Never ask for "
+                "permissions, secrets or approval this way.\n\n" + prompt
+            )
         await self.send(turn.start(self.guard.frame(prompt)))
+        form = Question(self.queue, sid)
+        try:
+            return await self._exchange(turn, form, sid, progress)
+        finally:
+            form.close()
+
+    async def _exchange(
+        self, turn: Dialogue, form: Question, sid: str, progress: Progress | None
+    ) -> dict:
         next_poll = 0.0
         while turn.state == "running":
             require(not self.guard.failed)
@@ -83,7 +103,14 @@ class Conversation:
             if now >= next_poll:
                 next_poll = now + 0.2
                 self.queue.tick()
-                if self.guard.busy and len(turn.pending) == 1 and turn.number < 42:
+                if turn.question:
+                    answer = form.poll()
+                    if answer:
+                        response = turn.answer(sid, turn.form_id, **answer)
+                        if response is None:
+                            raise StreamError("expired ACP form")
+                        await self.send(response)
+                elif self.guard.busy and len(turn.pending) == 1 and turn.number < 42:
                     text = self.queue.claim(sid)
                     if text:
                         packet = turn.steer(self.guard.frame(text))
@@ -93,9 +120,15 @@ class Conversation:
                 packet = await asyncio.wait_for(self.read(), 0.1)
             except TimeoutError:
                 continue
-            require(packet.get("method") != "elicitation/create")
+            asking = packet.get("method") == "elicitation/create"
+            if asking:
+                require(form.enabled and not self.queue.pending and len(turn.pending) == 1)
             count = len(turn.progress)
             turn.receive(packet, preceding_answer=self.guard.preceding_answer)
+            if asking:
+                if turn.question is None:
+                    raise StreamError("invalid ACP form")
+                form.offer(turn.question)
             if packet.get("params", {}).get("update", {}).get("sessionUpdate") == "tool_call":
                 self.guard.preceding_answer = None
             if progress and len(turn.progress) > count:

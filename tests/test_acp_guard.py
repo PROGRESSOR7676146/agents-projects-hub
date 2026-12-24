@@ -148,7 +148,11 @@ class ConfigTests(unittest.TestCase):
             self.assertIsNone(agent().acp_route_environment)
             fields = dict(acp_route_environment="/example/route", acp_executable="/example/agy")
             self.assertEqual(agent(**fields).acp_executable, Path("/example/agy"))
+            self.assertFalse(agent(**fields).acp_questions)
+            self.assertTrue(agent(**fields, acp_questions=True).acp_questions)
             for invalid in (
+                dict(acp_questions=True),
+                fields | dict(acp_questions="yes"),
                 dict(acp_executable="/example/agy"),
                 fields | dict(runtime="opencode"),
                 fields | dict(catalog_route_environment="/other"),

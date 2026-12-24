@@ -18,6 +18,10 @@ from .topic_rescue import RESCUE_PREFIX, handle_press
 def handle_reserved_message(
     service: Any, message: TopicMessage, update: dict[str, Any]
 ) -> bool | None:
+    from .acp_question_input import reply
+
+    if (handled := reply(service, message, update)) is not None:
+        return handled
     if (handled := try_install(service, message, update)) is not None:
         return handled
     if (handled := try_handle_telegram_delivery_hold_command(service, message)) is not None:
@@ -32,6 +36,10 @@ def handle_reserved_message(
 def handle_reserved_callback(
     service: Any, callback: TopicCallback, update: dict[str, Any]
 ) -> bool | None:
+    if callback.data.startswith("aq:"):
+        from .acp_question_input import press
+
+        return press(service, callback, update)
     if callback.data.startswith(RESCUE_PREFIX):
         return handle_press(service, callback, update)
     if callback.data.startswith("hi:"):

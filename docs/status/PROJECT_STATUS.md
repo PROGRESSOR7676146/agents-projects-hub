@@ -405,7 +405,8 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   probe.
 - [Queued Antigravity ACP](../decisions/0145-antigravity-acp-queue.md) is opt-in. The offline
   worker exercise covers two corrections, a single final delivery, native resume and stream loss.
-  Telegram and live model acceptance remain open.
+  [Native questions](../decisions/0146-acp-native-questions.md) add optional Hub buttons
+  and a free-text Reply within the same invocation. Telegram and live model acceptance remain open.
 - Sandboxed Antigravity `accept-edits` with scoped execution, bounded streaming, optional
   additional workers and native file paths for verified images, PDF and XLSX. Source only.
   See [ADR 0142](../decisions/0142-antigravity-turns.md) for rollout and acceptance limits.

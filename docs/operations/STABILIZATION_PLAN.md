@@ -195,10 +195,10 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
   notice and an unchanged next turn. Include a conversion refusal and verify
   that recovery preserves the saved notice without another provider call.
 
-- [Queued ACP](../decisions/0145-antigravity-acp-queue.md) needs an authorized canary installation.
-  Verify route and title refusal, two ordered corrections in one Telegram task, one final,
-  native continuity through print and local return, stop and scope cleanup, worker loss
-  without replay and rollback to print. Native forms need separate topic-bound controls.
+- [ACP canary](../decisions/0145-antigravity-acp-queue.md) awaits opt-in. Check title refusal,
+  two ordered corrections, one final, print/local continuity, stop, scope cleanup, loss without
+  replay and rollback. For [forms](../decisions/0146-acp-native-questions.md) check a button and
+  a text Reply in separate turns, one job each, retained unrelated text and stale taps after stop.
 - Antigravity workers with schema 66 await the [scoped turn and attachment checks](../decisions/0142-antigravity-turns.md#acceptance).
 
 Assigned agent sessions run the technical items through the owner's test

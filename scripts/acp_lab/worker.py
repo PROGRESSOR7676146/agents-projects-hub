@@ -32,14 +32,17 @@ config.mkdir(parents=True)
 base = Path("/tmp/work")
 h = FaultMatrixHarness(base)
 route = home / "private.env"
+asking = sys.argv[1] in {"worker-question", "worker-custom"}
 h.config = replace(
     h.config,
+    hub_bot=replace(h.config.hub_bot, telegram_user_id=10001),
     agents=tuple(
         replace(
             a,
             default_model=MODEL,
             default_effort="low",
             runtime_home=home,
+            acp_questions=asking,
             acp_executable=Path("/opt/agy"),
             acp_route_environment=route,
         )
@@ -105,6 +108,18 @@ class Gemini(BaseHTTPRequestHandler):
                 "totalTokenCount": 226,
             },
         }
+        if asking and n == 1:
+            args = {
+                "questions": [
+                    {"question": "Color?", "options": ["Blue", "Red"], "is_multi_select": False}
+                ]
+            }
+            response["candidates"][0]["content"]["parts"] = [
+                {"functionCall": {"name": "ask_question", "args": args}}
+            ]
+        if asking and n == 2:
+            expected = "A1: Blue" if sys.argv[1] == "worker-question" else "Purple"
+            require(expected in str(data["contents"][-1]))
         if tool_first and n == 2:
             response["candidates"][0]["content"]["parts"] = [
                 {"functionCall": {"name": "read_file", "args": {"Path": str(example)}}}
@@ -117,11 +132,11 @@ class Gemini(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.flush()
-        if n == 1:
+        if not asking and n == 1:
             enqueue(537, "BLUE_MARKER")
             if not tool_first:
                 enqueue(538, "RED_MARKER")
-        if n == 1 or (n == 2 and not tool_first):
+        if not asking and (n == 1 or (n == 2 and not tool_first)):
             until = time.monotonic() + 6
             while jobs()[n][0] != "executing":
                 require(time.monotonic() < until)
@@ -131,6 +146,67 @@ class Gemini(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         self.wfile.write(payload)
+
+
+class CardBot(RecordingBot):
+    def __init__(self):
+        super().__init__()
+        self.card = None
+
+    def send_html(self, chat_id, thread_id, html, **kwargs):
+        if "reply_markup" in kwargs and kwargs["reply_markup"]:
+            require(self.card is None and "Color?" in html)
+            self.card = kwargs["reply_markup"]
+        return 780
+
+    def answer_callback(self, callback_id, text):
+        pass
+
+    def call(self, method, **kwargs):
+        pass
+
+
+def answer_question():
+    bot = CardBot()
+    sender = h.sender(hub=bot)
+    try:
+        deadline = time.monotonic() + 22
+        while not bot.card:
+            require(time.monotonic() < deadline)
+            sender.run_cycle()
+            time.sleep(0.1)
+    finally:
+        sender.close()
+    card = h.update(780, 936, "Color?")["message"]
+    card.update({"from": {"id": 10001, "is_bot": True}, "reply_markup": bot.card})
+    require(
+        [row[0]["text"] for row in bot.card["inline_keyboard"]]
+        == ["1. Blue", "2. Red", "Свой вариант"]
+    )
+    c = h.controller()
+    c.telegram = bot
+    try:
+        custom = sys.argv[1] == "worker-custom"
+        msg = h.update(781, 936, "Purple")
+        data = bot.card["inline_keyboard"][2 if custom else 0][0]["callback_data"]
+        require(
+            c.handle_update(
+                {
+                    "update_id": 780,
+                    "callback_query": {
+                        "id": "example",
+                        "from": msg["message"]["from"],
+                        "message": card,
+                        "data": data,
+                    },
+                }
+            )
+        )
+        if custom:
+            msg["message"]["reply_to_message"] = card
+            require(c.handle_update(msg))
+    finally:
+        c.close()
 
 
 def run():
@@ -157,7 +233,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Gemini) as server:
     )
     route.chmod(0o600)
     enqueue(536, "INITIAL_MARKER")
+    if asking:
+        threading.Thread(target=answer_question, daemon=True).start()
     first = run()
+    if asking:
+        require(len(calls) == 2 and len(first) == 1 and "Response 2" in first[0])
+        require([row[0] for row in jobs()] == ["completed"])
+        server.shutdown()
+        print("native question reached the same invocation and one final delivery")
+        sys.exit(0)
     if tool_first:
         require(len(calls) == 3 and [row[0] for row in jobs()] == ["completed", "completed"])
         require("BLUE_MARKER" in calls[1][-1])
