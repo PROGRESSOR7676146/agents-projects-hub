@@ -275,19 +275,19 @@ class TaskLifecycleState:
                 "claude_no_progress": {"executing"},
             }.get(notice.kind)
             obsolete = False
+            # An explicitly rejected warning can be leased again. Check that the
+            # decision is still needed on every lease, including after a cooldown.
+            if notice.kind == "queued" and notice.event_key.endswith(":queued:delivery_unknown"):
+                obsolete = queued_delivery_target(self.db, notice.job_id) is None
+            if notice.kind == "delivery_wait":
+                obsolete = not delivery_wait_notice_is_current(
+                    self.db,
+                    event_key=notice.event_key,
+                    job_id=notice.job_id,
+                    chat_id=notice.chat_id,
+                    thread_id=notice.thread_id,
+                )
             if notice.attempt_count == 0 and notice.stop_request_id is None:
-                if notice.kind == "queued" and notice.event_key.endswith(
-                    ":queued:delivery_unknown"
-                ):
-                    obsolete = queued_delivery_target(self.db, notice.job_id) is None
-                if notice.kind == "delivery_wait":
-                    obsolete = not delivery_wait_notice_is_current(
-                        self.db,
-                        event_key=notice.event_key,
-                        job_id=notice.job_id,
-                        chat_id=notice.chat_id,
-                        thread_id=notice.thread_id,
-                    )
                 if notice.kind == "claude_no_progress":
                     obsolete = not claude_activity_notice_is_current(
                         self.db,
@@ -342,8 +342,8 @@ class TaskLifecycleState:
                     ).fetchone()
                     obsolete = obsolete or job is None or job["status"] not in valid_states
             if obsolete:
-                # Preserve attempted/unknown transport evidence; only a first,
-                # still-unattempted stale snapshot can be superseded here.
+                # No send on this lease. Keep any earlier proven rejection and
+                # attempt count. Unknown sends are never eligible for a lease.
                 self.db.execute(
                     "UPDATE task_lifecycle_notices SET status='superseded',"
                     "lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=? "

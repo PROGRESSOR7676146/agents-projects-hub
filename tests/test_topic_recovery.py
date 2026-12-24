@@ -231,6 +231,22 @@ class ReminderTests(RecoveryFixture):
         )
         self.assertIsNone(self.state.lease_provider_job("codex", "worker"))
         self.assertIsNone(_session_refusal(self.state, self.topic.topic_id, last))
+        self.data = self.control.send_html.call_args_list[4].kwargs["reply_markup"][
+            "inline_keyboard"
+        ][0][0]["callback_data"]
+        self.message = 905
+        with patch.object(self.hub.service.telegram, "call", create=True):
+            self.click(callback_id="handoff")
+            self.click(callback_id="used")
+        successor = self.state.active_session(self.topic.topic_id)
+        assert successor is not None
+        self.assertNotEqual(successor.session_id, self.session.session_id)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT COUNT(*) FROM provider_jobs WHERE session_id=?", (successor.session_id,)
+            ).fetchone()[0],
+            1,
+        )
 
 
 class TopicRecoveryTests(RecoveryFixture):
@@ -275,16 +291,95 @@ class TopicRecoveryTests(RecoveryFixture):
         self.assertEqual(self.control.send_html.call_count, 1)
 
     def test_queue_reminder_can_precede_first_warning(self):
+        self.reminder_first("pending")
+
+    def test_rejected_warning_not_retried_after_decision(self):
+        self.reminder_first("rejected")
+
+    def test_inflight_warning_retires_after_early_decision(self):
+        self.reminder_first("inflight")
+
+    def test_rejected_reminder_not_retried_after_decision(self):
+        self.park()
+        self.enqueue(43, notices=True)
+        self.control.send_html.side_effect = TelegramError(
+            "pause", failure_class="api_http", status_code=429, retry_after=15
+        )
+        self.cycle()
+        self.data = self.buttons[0]
+        self.click()
+        self.now += timedelta(minutes=1)
+        self.cycle()
+        self.assertEqual(self.control.send_html.call_count, 2)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT status FROM task_lifecycle_notices WHERE kind='queued' AND attempt_count=1"
+            ).fetchone()[0],
+            "superseded",
+        )
+
+    def test_retried_reminder_for_new_gap_owns_its_receipt(self):
+        self.park()
+        self.enqueue(43, notices=True)
+        self.control.send_html.side_effect = TelegramError(
+            "pause", failure_class="api_http", status_code=429, retry_after=15
+        )
+        self.cycle()
+        self.late()
+        self.control.send_html.side_effect = TimeoutError()
+        self.assertTrue(self.sender._deliver_one("codex", now=self.now))
+        self.control.send_html.side_effect = range(910, 920)
+        self.now += timedelta(minutes=1)
+        self.assertTrue(self.sender._deliver_task_notice_one(now=self.now))
+        self.data = self.control.send_html.call_args.kwargs["reply_markup"]["inline_keyboard"][0][
+            0
+        ]["callback_data"]
+        self.message = 910
+        self.cycle()
+        self.assertNotIn(self.message, [e["message_id"] for e in self.edits()])
+        self.click()
+        self.cycle()
+        self.assertFalse(self.state.delivery.recovery.blocked(self.job.job_id))
+        self.assertEqual([e["message_id"] for e in self.edits()].count(self.message), 1)
+
+    def reminder_first(self, phase):
         self.bot.send_document.side_effect = TimeoutError()
         self.sender._deliver_one("codex", now=self.now)
         self.enqueue(43, notices=True)
-        self.cycle()
+        self.cycle(1)
         first = self.control.send_html.call_args_list[0]
         self.assertEqual(first.kwargs["reply_to_message_id"], 43)
         self.message = 901
         self.data = first.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
-        self.click()
+        if phase == "rejected":
+            self.control.send_html.side_effect = TelegramError(
+                "pause", failure_class="api_http", status_code=429, retry_after=15
+            )
+            self.assertTrue(self.sender._deliver_task_notice_one(now=self.now))
+        if phase == "inflight":
+
+            def during_send(*args, **kwargs):
+                self.click()
+                self.sender._deliver_recovery_one(now=self.now)
+                return 902
+
+            self.control.send_html.side_effect = during_send
+            self.assertTrue(self.sender._deliver_task_notice_one(now=self.now))
+        else:
+            self.click()
+        self.control.send_html.side_effect = range(903, 913)
+        self.now += timedelta(minutes=1)
         self.cycle()
+        self.assertEqual(self.control.send_html.call_count, 1 if phase == "pending" else 2)
+        if phase == "inflight":
+            self.assertEqual({e["message_id"] for e in self.edits()}, {901, 902})
+        else:
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT status FROM task_lifecycle_notices WHERE kind='delivery_wait'"
+                ).fetchone()[0],
+                "superseded",
+            )
         self.assertFalse(self.state.delivery.recovery.blocked(self.job.job_id))
         self.assertEqual(self.bot.send_document.call_count, 1)
 

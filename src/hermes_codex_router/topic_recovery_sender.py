@@ -104,7 +104,9 @@ def send_warning(state: HubState, config: HubConfig, hub: Any, notice: TaskLifec
             warning = recovery.cards.warning(outbox)
             chat = str(notice.chat_id)
             text = "Запрос ждёт решения о доставке. Для этого ответа быстрые действия недоступны."
-            if warning and warning[1] and chat.startswith("-100") and chat[4:].isdigit():
+            if not target:
+                text = "Это ожидание доставки уже снято. Состояние очереди — /status."
+            elif warning and warning[1] and chat.startswith("-100") and chat[4:].isdigit():
                 text += f' <a href="https://t.me/c/{chat[4:]}/{warning[1]}">Открыть управление</a> и ответить /delivery.'
             else:
                 text += " Проверьте состояние очереди через /status."

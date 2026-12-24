@@ -36,6 +36,14 @@ REMINDER = """n.kind='queued' AND n.event_key='job:'||n.job_id||':queued:deliver
         AND q.topic_sequence>j.topic_sequence AND q.message_id=n.reply_to_message_id)"""
 RECEIPTED = "n.status='delivered' AND n.telegram_message_id>0"
 
+# A retry after a proven rejection may render a later gap. Only the newest
+# attempt offered on that notice can use its eventual receipt or edit it.
+CURRENT_CARD = """NOT EXISTS (
+    SELECT 1 FROM telegram_recovery_cards newer
+    JOIN telegram_send_attempts later ON later.attempt_id=newer.source
+    JOIN telegram_send_attempts old ON old.attempt_id=rc.source
+    WHERE newer.notice_id=rc.notice_id AND later.sequence>old.sequence)"""
+
 
 class RecoveryCards:
     def __init__(self, recovery: TopicRecovery) -> None:
@@ -102,9 +110,9 @@ class RecoveryCards:
     def received(self, source: str) -> bool:
         return (
             self.db.execute(
-                f"""SELECT 1 FROM telegram_recovery_cards c JOIN telegram_topic_recoveries tr USING(source)
-                JOIN task_lifecycle_notices n ON n.notice_id=c.notice_id
-                WHERE c.source=? AND {RECEIPTED} AND {REMINDER}""",
+                f"""SELECT 1 FROM telegram_recovery_cards rc JOIN telegram_topic_recoveries tr USING(source)
+                JOIN task_lifecycle_notices n ON n.notice_id=rc.notice_id
+                WHERE rc.source=? AND {CURRENT_CARD} AND {RECEIPTED} AND {REMINDER}""",
                 (source,),
             ).fetchone()
             is not None
@@ -112,9 +120,9 @@ class RecoveryCards:
 
     def resolve(self, token: str, message: int) -> sqlite3.Row | None:
         return self.db.execute(
-            f"""SELECT tr.* FROM telegram_recovery_cards c JOIN telegram_topic_recoveries tr USING(source)
-                JOIN task_lifecycle_notices n ON n.notice_id=c.notice_id
-                WHERE c.token=? AND c.epoch=tr.token AND c.decision IS NULL
+            f"""SELECT tr.* FROM telegram_recovery_cards rc JOIN telegram_topic_recoveries tr USING(source)
+                JOIN task_lifecycle_notices n ON n.notice_id=rc.notice_id
+                WHERE rc.token=? AND rc.epoch=tr.token AND rc.decision IS NULL AND {CURRENT_CARD}
                   AND {RECEIPTED} AND n.telegram_message_id=? AND n.chat_id=tr.chat_id
                   AND n.thread_id=tr.thread_id AND ((n.notice_id=tr.notice_id AND tr.message_id=n.telegram_message_id)
                     OR ({REMINDER}))""",
@@ -134,10 +142,10 @@ class RecoveryCards:
             if self.recovery._read(row["source"]) != row:
                 return None
             card = self.db.execute(
-                f"""SELECT c.*,n.telegram_message_id FROM telegram_recovery_cards c
+                f"""SELECT rc.*,n.telegram_message_id FROM telegram_recovery_cards rc
                 JOIN task_lifecycle_notices n USING(notice_id)
-                WHERE c.source=? AND c.notice_id!=? AND {RECEIPTED}
-                AND c.dirty=1 AND c.edits<5 AND c.edit_due<=? ORDER BY c.edit_due LIMIT 1""",
+                WHERE rc.source=? AND rc.notice_id!=? AND {RECEIPTED} AND {CURRENT_CARD}
+                AND rc.dirty=1 AND rc.edits<5 AND rc.edit_due<=? ORDER BY rc.edit_due LIMIT 1""",
                 (row["source"], row["notice_id"], now.isoformat()),
             ).fetchone()
             if card:

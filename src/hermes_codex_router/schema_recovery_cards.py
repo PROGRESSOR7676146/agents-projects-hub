@@ -13,6 +13,7 @@ CREATE TABLE telegram_recovery_cards (
 );
 CREATE UNIQUE INDEX telegram_recovery_one_decision ON telegram_recovery_cards(source)
     WHERE decision IS NOT NULL;
+CREATE INDEX telegram_recovery_card_notice ON telegram_recovery_cards(notice_id,source);
 CREATE INDEX telegram_recovery_card_edits ON telegram_recovery_cards(dirty,edit_due);
 CREATE TRIGGER telegram_recovery_card_identity BEFORE UPDATE OF source,notice_id
 ON telegram_recovery_cards BEGIN SELECT RAISE(ABORT,'immutable recovery card'); END;

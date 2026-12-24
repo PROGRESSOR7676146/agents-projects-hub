@@ -70,7 +70,7 @@ def queued_delivery_target(db: sqlite3.Connection, job_id: str | None) -> sqlite
 
 def _saved_unknown_result() -> str:
     return (
-        f"NOT {recovered_final('o')} AND "
+        f"NOT {recovered_final('o', include_decision=True)} AND "
         "o.status='unknown' AND j.status='result_ready' "
         "AND o.sender_agent_id=j.agent_id AND o.chat_id=j.chat_id "
         "AND t.chat_id=o.chat_id AND t.thread_id=o.thread_id "

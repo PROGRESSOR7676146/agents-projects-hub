@@ -12,7 +12,7 @@ from typing import Any, Callable
 from .delivery_hold_predicates import job_blocks_topic_fifo
 from .delivery_hold_state import DeliveryHoldState
 from .delivery_receipts import DeliveryReceipts
-from .recovery_cards import Offer, RecoveryCards
+from .recovery_cards import CURRENT_CARD, Offer, RecoveryCards
 from .reply_choices import session_binding
 from .state_errors import StateError
 
@@ -139,8 +139,10 @@ class TopicRecovery:
             with self.transaction():
                 for source, message in self.db.execute(confirm).fetchall():
                     self.db.execute(
-                        "UPDATE telegram_topic_recoveries SET message_id=? WHERE source=?",
-                        (message, source),
+                        """UPDATE telegram_topic_recoveries SET message_id=?,
+                            dirty=CASE WHEN state='offer' THEN dirty ELSE 1 END,
+                            edits=0,edit_due=? WHERE source=?""",
+                        (message, now.isoformat(), source),
                     )
         rows = self.db.execute(
             f"""SELECT a.sequence,a.attempt_id,o.outbox_id,n.notice_id,n.telegram_message_id
@@ -361,15 +363,15 @@ class TopicRecovery:
     def next_action(self, now: datetime) -> sqlite3.Row | None:
         """Read hint only. Both send and edit compare again under BEGIN IMMEDIATE."""
         candidate = self.db.execute(
-            """SELECT tr.rowid AS position, tr.* FROM telegram_topic_recoveries tr
+            f"""SELECT tr.rowid AS position, tr.* FROM telegram_topic_recoveries tr
             JOIN telegram_outbox o USING(outbox_id)
             WHERE (tr.message_id IS NOT NULL OR EXISTS (
                 SELECT 1 FROM telegram_recovery_cards rc JOIN task_lifecycle_notices n USING(notice_id)
-                WHERE rc.source=tr.source AND n.status='delivered' AND n.telegram_message_id>0))
+                WHERE rc.source=tr.source AND {CURRENT_CARD} AND n.status='delivered' AND n.telegram_message_id>0))
               AND ((tr.state='ready' AND tr.due<=?)
                OR EXISTS (SELECT 1 FROM telegram_recovery_cards rc
                    JOIN task_lifecycle_notices n USING(notice_id)
-                   WHERE rc.source=tr.source AND rc.dirty=1 AND rc.edits<5 AND rc.edit_due<=?
+                   WHERE rc.source=tr.source AND {CURRENT_CARD} AND rc.dirty=1 AND rc.edits<5 AND rc.edit_due<=?
                      AND n.status='delivered' AND n.telegram_message_id>0)
                OR (tr.dirty=1 AND tr.edit_due<=? AND tr.edits<5)
                OR (tr.state='offer' AND (tr.expires<=? OR o.status!='unknown'
