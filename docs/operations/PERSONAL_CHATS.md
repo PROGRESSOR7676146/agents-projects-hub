@@ -211,3 +211,18 @@ to retire that fence.
   Never repeat a notification with unknown delivery. Keep unknown results
   closed for inspection. Neither generic `verify` nor `supersede` is a
   recovery path. Retain the private operation receipt with its journal.
+
+Lock contention reports `busy`. Keep supervision armed and repeat only the
+inspection within its deadline. Escalate unresolved contention through the
+same independent notification channel. The inspection takes the normal lock
+and can initialize its private state directory. It never advances the window.
+
+A new boot or a changed reader after opening ends automatic recovery, even
+when the result is already recorded. Keep the hold, preserve all evidence and
+request separate requalification. Do not weaken the identity check or use a
+generic override. The hold type is recorded separately before publication
+so damaged contents cannot turn a personal hold into an ordinary one.
+The type tag alone has no admission authority. The emergency release rollback
+exception in ADR 0127 still applies to a prior ordinary window before a
+personal window exists. Such an intervention invalidates the original baseline
+and requires separate reconciliation. It does not authorize another install.

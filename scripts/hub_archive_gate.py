@@ -304,11 +304,33 @@ def _read_hold(installation: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _write_hold(installation: dict[str, Any], hold: dict[str, Any]) -> None:
-    deploy._atomic_file(_hold_path(installation), deploy.canonical_document(hold) + b"\n", 0o600)
+    path = _hold_path(installation)
+    if not os.path.lexists(path):
+        # Only classify the hold. This tag cannot grant admission or release
+        # a writer. Publish before hold.json, including before a window exists.
+        tag = path.with_name("personal-hold.kind")
+        if hold.get("state") == "personal":
+            deploy._atomic_file(tag, b"personal", 0o600)
+        elif os.path.lexists(tag):
+            deploy._atomic_file(tag, None, 0o600)
+    deploy._atomic_file(path, deploy.canonical_document(hold) + b"\n", 0o600)
 
 
 def _clear_hold(installation: dict[str, Any]) -> None:
-    deploy._atomic_file(_hold_path(installation), None, 0o600)
+    path = _hold_path(installation)
+    deploy._atomic_file(path, None, 0o600)
+    tag = path.with_name("personal-hold.kind")
+    if os.path.lexists(tag):
+        deploy._atomic_file(tag, None, 0o600)
+
+
+def _require_generic(installation, hold):
+    if hold is not None:
+        need(
+            hold.get("state") != "personal"
+            and not os.path.lexists(_hold_path(installation).with_name("personal-hold.kind")),
+            "use the personal window supervisor",
+        )
 
 
 def consumer_id(consumer: dict[str, Any]) -> str:
@@ -574,10 +596,7 @@ def verify(
     """Run the consumer's check only; the sole way to resolve a hold. Never repairs or retries."""
     with _gate_lock(installation):
         hold = _read_hold(installation)
-        need(
-            not hold or (hold.get("state") != "personal" and "reservation" not in hold),
-            "use the personal window supervisor",
-        )
+        _require_generic(installation, hold)
         need(
             hold is None or hold.get("observation") == observation,
             "the hold belongs to another observation",
@@ -603,10 +622,7 @@ def supersede(installation: dict[str, Any], note: str) -> dict[str, Any]:
     with _gate_lock(installation):
         hold = _read_hold(installation)
         need(hold is not None, "there is no hold")
-        need(
-            hold.get("state") != "personal" and "reservation" not in hold,
-            "use the personal window supervisor",
-        )
+        _require_generic(installation, hold)
         receipt = _receipt(installation, "supersede", {"note": note, "superseded_hold": hold})
         _clear_hold(installation)
     return {"outcome": "SUPERSEDED", "receipt": receipt}

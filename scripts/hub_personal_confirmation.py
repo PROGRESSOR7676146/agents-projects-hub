@@ -30,7 +30,7 @@ def _match(hold, operation, generation):
 
 
 def inspect(installation, *, operation, generation):
-    """Read only. A recorded decision with its hold intact still blocks changes."""
+    """Inspect under the deploy lock without advancing the operation or calling the archive."""
     with d._lock(installation):
         path = d._personal_receipt_path(installation, operation)
         hold = gate._read_hold(installation)
@@ -57,6 +57,8 @@ def check_completion(installation, observer, *, operation, generation):
     """Read at the independent deadline or after executor loss. The host owns alert receipts."""
     try:
         result = inspect(installation, operation=operation, generation=generation)
+    except BlockingIOError:
+        return dict(state="busy", operation=operation, generation=generation)
     except (ValueError, OSError, TypeError, KeyError):
         result = dict(state="unknown", operation=operation, generation=generation)
     if result["state"] != "confirmed":

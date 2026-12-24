@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from scripts import hub_archive_gate as gate
@@ -28,10 +29,14 @@ class Supervisor:
         self.case = case
         self.manager = case.manager
         self.events = []
+        self.alerts = set()
         self.bad = ""
         self.outcome = "applied"
         self.current = None
         self.pin = "a" * 64
+
+    def alert_once(self, operation, generation, state):
+        self.alerts.add((operation, generation, state))
 
     def check(self, stage, evidence):
         self.events.append(stage)
@@ -74,7 +79,7 @@ class Supervisor:
             for i, unit in enumerate(sorted(side.binding(self.case.input)["readers"]), 101)
         }
 
-    def observe(self, opening):
+    def observe(self, opening) -> dict[str, Any]:
         now = time.time_ns()
         return dict(
             operation=opening["proof"]["operation"],
@@ -269,7 +274,9 @@ class PersonalWindows(WindowFixture):
         return self.confirm(**key)
 
     def key(self):
-        reservation = gate._read_hold(self.install)["reservation"]
+        hold = gate._read_hold(self.install)
+        assert hold is not None
+        reservation = hold["reservation"]
         return dict(
             operation=reservation["request"]["operation"], generation=reservation["generation"]
         )
@@ -372,6 +379,7 @@ class PersonalWindows(WindowFixture):
         self.assertEqual(self.settle(), "cancelled")
         self.assertNotIn("stop", self.host.events)
         self.assertEqual(self.require_window()["id"], self.source)
+        self.assertEqual(attended.install_identity(self.install, self.input), self.identity)
 
     def test_foreign_proof_and_third_hash_do_not_restore_or_clear(self):
         self.change()
@@ -406,6 +414,7 @@ class PersonalWindows(WindowFixture):
             self.change()
         self.assertNotIn("stop", self.host.events)
         self.assertEqual(self.require_window()["id"], self.source)
+        self.assertEqual(attended.install_identity(self.install, self.input), self.identity)
 
     def test_archived_legacy_db_drift_keeps_hold(self):
         self.identity = self.change()["request"]["target"]
@@ -520,7 +529,12 @@ class PersonalWindows(WindowFixture):
                 lambda: gate.verify(self.install, self.consumer, self.identity),
                 lambda: gate.adopt(self.install, self.consumer, self.identity),
                 lambda: d.apply_window(
-                    self.install, self.plan, None, None, None, input_path=str(self.input)
+                    self.install,
+                    self.plan,
+                    self.manager,
+                    self.window_runner,
+                    self.sleeps.append,
+                    input_path=str(self.input),
                 ),
             ):
                 with self.assertRaises(d.Refused):
@@ -541,6 +555,7 @@ class PersonalWindows(WindowFixture):
         key = self.prepare_confirmation()
         self.stage_confirmation()
         hold = gate._read_hold(self.install)
+        assert hold is not None
         observed = self.host.observe(hold["opening"])
         for change in [
             {"generation": -1},
@@ -575,7 +590,6 @@ class PersonalWindows(WindowFixture):
         self.assertEqual(self.confirm(**key), "applied")
 
     def test_lost_ack_before_and_after_unlink_uses_the_same_decision(self):
-
         key = self.prepare_confirmation(cancel=True)
         self.stage_confirmation()
         clear = gate._clear_hold
@@ -601,10 +615,7 @@ class PersonalWindows(WindowFixture):
         self.assertEqual(self.host.events.count("finalize"), 1)
 
     def test_recover_at_each_receipt_boundary_without_reopening_or_dispatching(self):
-
         key = self.prepare_confirmation()
-        alerts = []
-        self.host.alert_once = lambda *args: alerts.append(args)
 
         def snapshot():
             return confirmation.check_completion(self.install, self.host, **key)
@@ -634,21 +645,28 @@ class PersonalWindows(WindowFixture):
             d._unfinished(self.install)
         self.assertEqual(self.confirm(**key), "applied")
         self.assertEqual(snapshot(), result | dict(state="confirmed"))
-        self.assertEqual(len(alerts), 4)
+        self.assertEqual({a[2] for a in self.host.alerts}, {"pending", "recorded"})
+        self.assertEqual(len(self.host.alerts), 2)
         self.assertEqual(self.host.events.count("finalize"), 1)
         self.assertEqual(self.host.events.count("start"), 1)
         with self.assertRaises(d.Refused):
             self.confirm(**key)
 
     def test_missing_hold_does_not_allow_saved_plan_or_damaged_receipt(self):
-
         key = self.prepare_confirmation()
         self.stage_confirmation()
         path = gate._hold_path(self.install)
         raw = path.read_bytes()
         path.unlink()
         with self.assertRaisesRegex(d.Refused, "personal window supervisor"):
-            d.apply_window(self.install, self.plan, None, None, None, input_path=str(self.input))
+            d.apply_window(
+                self.install,
+                self.plan,
+                self.manager,
+                self.window_runner,
+                self.sleeps.append,
+                input_path=str(self.input),
+            )
         with self.assertRaises(d.Refused):
             confirmation.inspect(self.install, **key)
         d._atomic_file(path, raw, 0o600)
@@ -674,6 +692,7 @@ class PersonalWindows(WindowFixture):
         key = self.prepare_confirmation()
         self.stage_confirmation()
         hold = gate._read_hold(self.install)
+        assert hold is not None
         with self.assertRaises(BlockingIOError), d._lock(self.install):
             self.confirm(**key)
 
@@ -684,9 +703,68 @@ class PersonalWindows(WindowFixture):
 
         with patch.object(self.host, "observe", side_effect=race), self.assertRaises(d.Refused):
             self.confirm(**key)
-        self.assertTrue(gate._read_hold(self.install)["changed"])
+        updated = gate._read_hold(self.install)
+        assert updated is not None
+        self.assertTrue(updated["changed"])
         with self.assertRaises(d.Refused):
             d._unfinished(self.install)
+
+    def test_unreadable_pre_window_personal_hold_cannot_be_superseded(self):
+        with patch.object(d, "_open_window", side_effect=Cut), self.assertRaises(Cut):
+            self.change()
+        key = self.key()
+        path = gate._hold_path(self.install)
+        raw = path.read_bytes()
+        for data in (b"{", b"{}", raw):
+            path.write_bytes(data)
+            path.chmod(0o644 if data == raw else 0o600)
+            with self.assertRaises(d.Refused):
+                gate.supersede(self.install, "obsolete")
+            with self.assertRaises(d.Refused):
+                gate.verify(self.install, self.consumer, self.identity)
+            with self.assertRaises(d.Refused):
+                d._unfinished(self.install)
+            self.assertEqual(
+                confirmation.check_completion(self.install, self.host, **key)["state"], "unknown"
+            )
+            self.assertEqual(path.read_bytes(), data)
+
+    def test_disable_cancel_after_recording_requires_same_original_processes(self):
+        self.identity = self.change()["request"]["target"]
+        self.source = self.identity["window"]
+        self.settle()
+        self.host.current = None
+        key = self.prepare_confirmation(False, cancel=True)
+        self.stage_confirmation()
+        with patch.object(gate, "_clear_hold", side_effect=Cut), self.assertRaises(Cut):
+            self.confirm(**key)
+        recorded = confirmation.inspect(self.install, **key)
+        self.assertEqual(recorded["state"], "recorded")
+        original = self.host.cohort
+
+        def restarted(side):
+            cohort = original(side)
+            cohort[next(iter(cohort))]["pid"] = 9999
+            return cohort
+
+        with patch.object(self.host, "cohort", side_effect=restarted), self.assertRaises(d.Refused):
+            self.confirm(**key)
+        self.assertEqual(confirmation.inspect(self.install, **key), recorded)
+        with self.assertRaises(d.Refused):
+            d._unfinished(self.install)
+        self.assertEqual(self.confirm(**key), "cancelled")
+        self.assertEqual(
+            confirmation.inspect(self.install, **key), recorded | dict(state="confirmed")
+        )
+
+    def test_busy_inspection_is_distinct_from_unknown_outcome(self):
+        key = self.prepare_confirmation()
+        with d._lock(self.install):
+            self.assertEqual(
+                confirmation.check_completion(self.install, self.host, **key)["state"], "busy"
+            )
+        self.assertFalse(self.host.alerts)
+        self.assertIsNotNone(gate._read_hold(self.install))
 
     def test_stale_generation_stops_before_drain(self):
         acquire = self.host.acquire
