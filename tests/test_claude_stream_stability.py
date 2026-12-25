@@ -6,7 +6,12 @@ import json
 import unittest
 import uuid
 
-from hermes_codex_router.claude_corrections import ClaudeCorrectionCallbacks, ClaudeCorrectionInput
+from hermes_codex_router import claude_corrections
+from hermes_codex_router.claude_corrections import (
+    ClaudeCorrectionCallbacks,
+    ClaudeCorrectionInput,
+    ClaudeInputFrame,
+)
 from hermes_codex_router.claude_host_profile import host_event_policy
 from hermes_codex_router.claude_stream import (
     ClaudeStreamError,
@@ -351,8 +356,6 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
                 if mismatch == "earlier_hook":
                     self.feed(native_event("system", subtype="hook_started"))
                 if mismatch == "pending_correction":
-                    from hermes_codex_router.claude_corrections import ClaudeInputFrame
-
                     self.channel.callbacks.claim = lambda: ClaudeInputFrame(
                         FOREIGN, SESSION, "Example correction"
                     )
@@ -414,6 +417,117 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
         self.assertFalse(self.reader.terminal_seen)
         self.feed(native_event("result", subtype="success", is_error=False, result="Example final"))
         self.assertEqual(self.finish(), "Example final")
+
+    def test_refused_synthetic_event_reports_only_bounded_context(self) -> None:
+        """Same shape as the field failure, by four invented event orders.
+
+        They show the shape alone cannot name its source. All stay refused.
+        """
+        shape = (
+            "claude synthetic user event is unverified [event type=user content=list:text "
+            "synthetic=true parent=null keys=isSynthetic,message,parent_tool_use_id,"
+            "session_id,timestamp,type,uuid input inputs=1 receipts=1 results=0 "
+        )
+        for case, context in (
+            (
+                "tool",
+                "expected=no match=no note=no blocks=one id=fresh after=user "
+                "displaced=no compact=no]",
+            ),
+            (
+                "compact",
+                "expected=no match=no note=no blocks=one id=fresh after=compact_boundary "
+                "displaced=no compact=yes]",
+            ),
+            (
+                "child",
+                "expected=no match=no note=no blocks=one id=fresh after=user "
+                "displaced=no compact=yes]",
+            ),
+            (
+                "displaced",
+                "expected=no match=no note=yes blocks=one id=fresh after=system "
+                "displaced=yes compact=no]",
+            ),
+        ):
+            with self.subTest(case=case):
+                self.setUp()
+                self.begin()
+                read, image, note = image_events()
+                if case == "tool":
+                    read["message"]["content"][0]["name"] = "ExamplePrivateTool"
+                    self.feed(read, image)
+                elif case == "compact":
+                    self.feed(native_event("system", subtype="compact_boundary"))
+                elif case == "child":
+                    child = {
+                        **note,
+                        "uuid": str(uuid.uuid4()),
+                        "parent_tool_use_id": "toolu_example_parent",
+                    }
+                    self.feed(native_event("system", subtype="compact_boundary"), child)
+                else:
+                    self.feed(read, image, native_event("system", subtype="status"))
+                if case != "displaced":
+                    note["message"]["content"][0]["text"] = "Example private text"
+                with self.assertRaises(ClaudeStreamError) as raised:
+                    self.feed(note)
+                detail = str(raised.exception)
+                self.assertEqual(detail, shape + context)
+                for value in ("rivate", SESSION, note["uuid"], self.identifier):
+                    self.assertNotIn(value, detail)
+                self.assertFalse(self.reader.terminal_seen)
+
+    def test_refusal_never_names_a_tool_with_single_or_serial_corrections(self) -> None:
+        """The detail depends on protocol shape and counts, never on the tool used."""
+        # Builds without serial corrections accept one and have no limit constant.
+        limit = getattr(claude_corrections, "MAX_CORRECTIONS", 1)
+        path = "/home/example/private.txt"
+        for corrections in (0, 1, 2):
+            for name in (
+                "Agent",
+                "Bash",
+                "Read",
+                "Skill",
+                "Task",
+                "ExamplePrivateTool",
+                "mcp__example__private_lookup",
+            ):
+                with self.subTest(corrections=corrections, name=name):
+                    self.setUp()
+                    self.begin()
+                    self.channel.callbacks.claim = lambda: ClaudeInputFrame(
+                        str(uuid.uuid4()), SESSION, "Example private correction"
+                    )
+                    for _ in range(corrections):
+                        data = self.channel.poll()
+                        if data is not None:
+                            self.feed({**json.loads(data), "isReplay": True})
+                    inputs = 1 + min(corrections, limit)
+                    self.assertEqual(len(self.channel.frames), inputs)
+                    read, _, note = image_events()
+                    block = read["message"]["content"][0]
+                    block.update(name=name, input={"file_path": path})
+                    note["message"]["content"][0]["text"] = f"{name} {path}"
+                    note[name] = path
+                    self.feed(read)
+                    with self.assertRaises(ClaudeStreamError) as raised:
+                        self.feed(note)
+                    detail = str(raised.exception)
+                    # One exact text for every tool name: nothing can depend on it.
+                    self.assertEqual(
+                        detail,
+                        "claude synthetic user event is unverified [event type=user "
+                        "content=list:text synthetic=true parent=null keys=isSynthetic,message,"
+                        "parent_tool_use_id,session_id,timestamp,type,uuid,+1 "
+                        f"input inputs={inputs} receipts={inputs} results=0 "
+                        "expected=no match=no note=no blocks=one id=fresh after=assistant "
+                        "displaced=no compact=no]",
+                    )
+                    identifiers = (frame.uuid for frame in self.channel.frames)
+                    for value in (name, path, "rivate", SESSION, note["uuid"], *identifiers):
+                        self.assertNotIn(value, detail)
+                    self.assertFalse(self.reader.terminal_seen)
 
     def test_foreign_synthetic_or_unbound_image_metadata_retains_uncertainty(self) -> None:
         for mismatch in (
