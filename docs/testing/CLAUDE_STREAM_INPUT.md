@@ -101,6 +101,15 @@ The image note is accepted only immediately after an observed Read image result
 with matching tool identity and dimensions. It cannot acknowledge a submitted
 input or complete a turn. The fictional worker test also checks a single saved
 failure notice and retained execution uncertainty when the stream lacks proof.
+
+Any other main-turn synthetic user event is refused. Its saved job detail adds
+fixed protocol labels: whether an image note was expected and matched, the block
+count, the ID category, the preceding event kind and an earlier compaction. It
+never names a tool. Runtime events keep only the error class and code. The
+process log receives no labels. A fictional process test covers the path to the
+saved job with and without a correction. The labels narrow the source of an
+event but do not prove it.
+
 These observations establish protocol behavior with a fictional upstream.
 Installed Telegram acceptance and real account entitlement require separate
 evidence.

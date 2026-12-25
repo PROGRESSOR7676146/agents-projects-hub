@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import logging
 import sqlite3
 import unittest
 from contextlib import contextmanager
@@ -10,8 +12,10 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+from hermes_codex_router import diagnostic_log
 from hermes_codex_router.claude_correction_state import ClaudeCorrectionState
 from hermes_codex_router.claude_corrections import ClaudeCorrectionInput, ClaudeInputFrame
+from hermes_codex_router.claude_event_shape import claude_event_shape
 from hermes_codex_router.controller_commands import ControllerCommandOrchestrator
 from hermes_codex_router.external_runtime import ExternalCliAdapter
 from hermes_codex_router.root_blockers import persistent_root_blocker
@@ -178,6 +182,102 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
         self.assertEqual(job.status, "indeterminate")
         self.assertEqual(job.attempt_count, 1)
         self.assertIsNotNone(persistent_root_blocker(state._connection, topic_id=job.topic_id))
+        self.assertFalse(worker.run_cycle())
+
+    def test_refused_synthetic_event_keeps_full_label_only_detail_in_the_job(self) -> None:
+        """The whole path: owned process, reader, worker, saved job, process log."""
+        # One correction is the case shared by builds with and without serial input.
+        for corrections in (0, 1):
+            with self.subTest(corrections=corrections):
+                self.setUp()
+                self.check_refused_synthetic_event(corrections)
+
+    def check_refused_synthetic_event(self, corrections: int) -> None:
+        identity = "00000000-0000-4000-8000-000000000001"
+        private = "Example private value /home/example/private ExampleSecretTool"
+        tools = ["Agent", "Bash", "Read", "Skill", "Task", "ExampleSecretTool"]
+        event = {
+            "type": "user",
+            "isSynthetic": True,
+            "parent_tool_use_id": None,
+            "session_id": "replaced by the fictional process",
+            "uuid": identity,
+            "message": {"role": "user", "content": [{"type": "text", "text": private}]},
+            "example_private_key": private,
+            "tools": tools,
+            **dict.fromkeys(tools, private),
+            # Enough known keys to reach the key limit of the event shape.
+            **dict.fromkeys(
+                (
+                    "apiKeySource",
+                    "cause",
+                    "claude_code_version",
+                    "compact_metadata",
+                    "cwd",
+                    "mcp_servers",
+                    "model",
+                    "output_style",
+                    "permissionMode",
+                    "structured_output",
+                    "timestamp",
+                    "tool_use_result",
+                ),
+                private,
+            ),
+        }
+        stream = io.StringIO()
+        handler = diagnostic_log.DiagnosticHandler(stream)
+        logger = logging.getLogger(diagnostic_log.LOGGER_NAME)
+        logger.addHandler(handler)
+        self.addCleanup(logger.removeHandler, handler)
+        inputs = 1 + corrections
+        jobs = [self.fixture.enqueue(index) for index in range(1, inputs + 1)]
+        parent = jobs[0]
+        worker = self.worker(
+            self.script_adapter(
+                f"for _ in range({inputs}): "
+                "emit(dict(json.loads(sys.stdin.readline()),isReplay=True))\n"
+                "emit(dict(type='system',subtype='compact_boundary',session_id=native,"
+                "uuid=str(uuid.uuid4())))\n"
+                f"emit(dict(json.loads({json.dumps(event)!r}),session_id=native))\n"
+                "sys.stdin.read()\n"
+            )
+        )
+        self.assertTrue(worker.run_cycle())
+        state = worker.state
+        job = state.get_provider_job(parent)
+        # Refusal, uncertainty and the ban on replay are unchanged.
+        self.assertEqual((job.status, job.attempt_count), ("indeterminate", 1))
+        self.fixture.assert_no_result(state, parent)
+        self.assertIsNotNone(persistent_root_blocker(state._connection, topic_id=job.topic_id))
+        # Complete to the closing bracket: no handler or limit cut the labels off.
+        self.assertEqual(
+            job.error_detail,
+            f"claude synthetic user event is unverified [{claude_event_shape(event)} "
+            f"input inputs={inputs} receipts={inputs} results=0 "
+            "expected=no match=no note=no blocks=one id=fresh after=compact_boundary "
+            "displaced=no compact=yes]",
+        )
+        for saved in map(state.get_provider_job, jobs):
+            self.assertEqual((saved.status, saved.attempt_count), ("indeterminate", 1))
+            for value in ("private", "/home", identity, *tools):
+                self.assertNotIn(value, saved.error_detail or "")
+        # The process log, runtime events and Telegram notice carry no event data.
+        events = "\n".join(
+            row[0] for row in state._connection.execute("SELECT detail FROM runtime_events")
+        )
+        self.assertIn(f"{job.error_class}:{job.error_code}", events)
+        outbox = state.get_telegram_outbox_for_job(parent)
+        assert outbox is not None
+        notice = "".join(
+            part.telegram_html for part in state.get_telegram_outbox_parts(outbox.outbox_id)
+        )
+        for surface in (job.error_detail or "", stream.getvalue(), events, notice):
+            for value in ("private", "/home", "ExampleSecretTool", identity):
+                self.assertNotIn(value, surface)
+        for surface in (stream.getvalue(), events, notice):
+            self.assertNotIn("compact_boundary", surface)
+        self.assertNotRegex(job.error_detail or "", r"[0-9a-f]{8}-[0-9a-f]{4}-")
         self.assertFalse(worker.run_cycle())
 
     def test_current_and_late_native_results_settle_exact_child_and_one_outbox(self) -> None:
