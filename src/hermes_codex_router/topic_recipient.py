@@ -25,6 +25,17 @@ def require_recipient(db: sqlite3.Connection, topic_id: int, agent: str, session
         raise RecipientChanged("Исполнитель изменился. Проверьте /status.")
 
 
+def connected_instead(db: sqlite3.Connection, topic_id: int, session_id: str | None) -> bool:
+    """Whether the topic now belongs to a completed /connect instead of this session."""
+    row = db.execute(
+        """SELECT 1 FROM agent_sessions s JOIN session_connect_workflows w
+             ON w.result_session_id=s.session_id AND w.stage='completed'
+           WHERE s.topic_id=? AND s.status='active' AND s.session_id IS NOT ?""",
+        (topic_id, session_id),
+    ).fetchone()
+    return row is not None
+
+
 def require_dispatch_slot(state: Any, topic_id: int, agent: str) -> None:
     """Inline dispatch participates in the same exclusion as a worker lease."""
     from .codex_control_predicates import control_owner_for_topic

@@ -2387,48 +2387,17 @@ class HubState(HubStateFacade):
         timestamp = _now()
         try:
             with self._immediate_transaction():
-                if batch_ms[0] > 0 and BatchPartState(self).join_forward_in_transaction(
+                BatchPartState(self).record_forward_in_transaction(
                     topic_id=topic_id,
                     chat_id=chat_id,
                     message_id=message_id,
+                    observer=observer,
                     text=quote,
                     materials=materials,
-                    quiet_ms=batch_ms[0],
-                    max_ms=batch_ms[1],
+                    session=session,
+                    batch_ms=batch_ms,
                     telegram_ingress_identity=telegram_ingress_identity,
-                ):
-                    return True
-                self._connection.execute(
-                    "INSERT INTO observed_messages VALUES (?, ?, ?, ?)",
-                    (chat_id, message_id, observer, timestamp),
-                )
-                self._connection.execute(
-                    """INSERT INTO external_turn_excerpts
-                       (topic_id, agent_id, provider_session_id, model, provider,
-                        user_excerpt, response_excerpt, created_at, source_message_id)
-                       VALUES (?, 'forwarded-quote', '', 'quoted-context', 'telegram',
-                               'Forwarded message', ?, ?, ?)""",
-                    (topic_id, quote, timestamp, message_id),
-                )
-                self._insert_incoming_materials(
-                    job_id=None,
-                    topic_id=topic_id,
-                    chat_id=chat_id,
-                    message_id=message_id,
-                    agent_id=None if session is None else session.agent_id,
-                    session_id=None if session is None else session.session_id,
-                    session_generation=None if session is None else session.generation,
-                    materials=materials,
                     timestamp=timestamp,
-                    origin="forward",
-                )
-                self._connection.execute(
-                    """DELETE FROM external_turn_excerpts
-                       WHERE topic_id = ? AND turn_id NOT IN (
-                         SELECT turn_id FROM external_turn_excerpts
-                         WHERE topic_id = ? ORDER BY turn_id DESC LIMIT 100
-                       )""",
-                    (topic_id, topic_id),
                 )
         except sqlite3.IntegrityError:
             if self.message_already_observed(chat_id, message_id):

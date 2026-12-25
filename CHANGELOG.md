@@ -5,6 +5,13 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.82] - 2026-12-25
+
+- Stop silently losing a first topic message that arrives while `/connect`
+  finishes. When Hub detects the conflict, it does not pass the message to
+  the connected session and tells the owner the outcome. Schema 66 is
+  unchanged.
+
 ## [0.11.81] - 2026-12-25
 
 - Save fixed context labels when Claude emits an unverified synthetic user
