@@ -174,3 +174,4 @@ introduces a durable trade-off whose rationale must outlive its implementation.
 - [0148. One owner retry before Claude starts](0148-claude-preparation-retry.md) — bind the delivered button to a proven temporary launch refusal.
 - [0149. Independent personal window confirmation](0149-personal-window-confirmation.md) — keep later writers out until the original decision is durable.
 - [0150. Serial Claude corrections](0150-serial-claude-corrections.md) — wait for the previous correction receipt and settle the ordered group together.
+- [0151. Temporary topics, tasks and returning to work](0151-temporary-topics-tasks-and-return.md) — owner product direction, not implemented: temporary topics are reused for any task behind an explicit task change with a visible boundary, one Hub pin holds the latest plan, direction documents stay on disk, late letters, Reply and buttons keep their original task; repository characterization at `3bd39dc` and open questions.
