@@ -34,7 +34,15 @@ def inspect(installation, *, operation, generation):
     with d._lock(installation):
         path = d._personal_receipt_path(installation, operation)
         hold = gate._read_hold(installation)
+        tag = gate._hold_path(installation).with_name("personal-hold.kind")
+        tagged = os.path.lexists(tag)
+        if tagged:
+            need(
+                d._private_bytes(tag) == b"personal" and tag.stat().st_nlink == 1,
+                "invalid hold tag",
+            )
         if not os.path.lexists(path):
+            need(tagged, "missing personal hold tag")
             _match(hold, operation, generation)
             return dict(
                 state="pending",
@@ -44,17 +52,27 @@ def inspect(installation, *, operation, generation):
                 opened="opening" in hold,
             )
         result = d._personal_receipt(installation, operation, generation)
-        tag = gate._hold_path(installation).with_name("personal-hold.kind")
-        if os.path.lexists(tag):
-            need(hold and hold.get("state") == "personal", "missing personal hold")
-        if hold is not None:
-            need(hold and hold.get("state") != "unreadable", "unreadable archive hold")
-        if hold and hold.get("state") == "personal":
+        if hold is None:
+            need(not tagged, "missing personal hold")
+        else:
+            # A surviving file can be the last half of an interrupted release.
+            # Readable JSON alone cannot prove a different window took over.
+            need(hold.get("state") == "personal", "unresolved archive hold")
             _held_bytes(installation, hold)
-            if hold["reservation"]["request"]["operation"] == operation:
-                _match(hold, operation, generation)
-                need(result["hold_sha256"] == _hash(hold), "different held personal decision")
+            binding = window._binding(hold["reservation"])
+            if binding["operation"] == operation:
+                need(
+                    d._same(result["binding"], binding) and result["hold_sha256"] == _hash(hold),
+                    "different held personal decision",
+                )
                 return dict(result, state="recorded")
+            need(
+                tagged
+                and binding["generation"] > generation
+                and isinstance(binding["operation"], str)
+                and d._HEX.fullmatch(binding["operation"]),
+                "unverified subsequent personal window",
+            )
         return dict(result, state="confirmed")
 
 

@@ -244,7 +244,12 @@ so damaged contents cannot turn a personal hold into an ordinary one.
 A tag without a hold blocks writers and requires inspection. Only after
 held verification may the supervisor remove the tag, then the native hold.
 A crash between those removals leaves the decision recorded and requires
-another read of the same evidence. The emergency release rollback
+another read of the same evidence. Only the exact saved hold qualifies as
+`recorded`. An unrecognized remaining file, even readable JSON, means
+`unknown`. Preserve it and the receipt, keep writers blocked and verify
+alert delivery. A distinct tagged personal reservation with a later
+generation permits reading the earlier result as `confirmed` without
+touching the new window. The emergency release rollback
 exception in ADR 0127 still applies to a prior ordinary window before a
 personal window exists. Such an intervention invalidates the original baseline
 and requires separate reconciliation. It does not authorize another install.

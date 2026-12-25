@@ -733,6 +733,77 @@ class PersonalWindows(WindowFixture):
         self.assertEqual(self.confirm(**key), "applied")
         d._unfinished(self.install)
 
+    def test_interrupted_release_never_confirms_a_damaged_residual_hold(self):
+        key = self.prepare_confirmation()
+        self.stage_confirmation()
+        pending = gate._hold_path(self.install)
+        tag = pending.with_name("personal-hold.kind")
+        receipt = d._personal_receipt_path(self.install, key["operation"])
+        write = d._atomic_file
+
+        def interrupt(path, data, mode):
+            if path == pending and data is None:
+                self.assertFalse(tag.exists())
+                raise Cut
+            write(path, data, mode)
+
+        with patch.object(d, "_atomic_file", side_effect=interrupt), self.assertRaises(Cut):
+            self.confirm(**key)
+        raw, saved = pending.read_bytes(), receipt.read_bytes()
+        events = self.host.events.copy()
+
+        def check(state):
+            result = confirmation.check_completion(self.install, self.host, **key)
+            self.assertEqual(result["state"], state)
+            self.assertIn((key["operation"], key["generation"], state), self.host.alerts)
+            self.assertEqual(receipt.read_bytes(), saved)
+            self.assertEqual(self.host.events, events)
+            self.assertFalse(tag.exists())
+            with self.assertRaises(d.Refused):
+                d._unfinished(self.install)
+
+        check("recorded")
+        changed = json.loads(raw)
+        changed["reservation"]["request"]["operation"] = "f" * 64
+        for data in (
+            b'{"state":"other"}\n',
+            b'{"state":"attempted"}\n',
+            b'{"state":"personal"}\n',
+            d.canonical_document(changed) + b"\n",
+            b"{",
+        ):
+            with self.subTest(data=data[:30]):
+                self.host.alerts.clear()
+                pending.write_bytes(data)
+                check("unknown")
+                self.assertEqual(pending.read_bytes(), data)
+
+    def test_confirmed_result_does_not_consume_a_later_personal_window(self):
+        key = self.prepare_confirmation()
+        self.stage_confirmation()
+        self.assertEqual(self.confirm(**key), "applied")
+        old = confirmation.check_completion(self.install, self.host, **key)
+        self.assertEqual(old["state"], "confirmed")
+        self.host.current = None
+        plan, acquire = self.host.plan, self.host.acquire
+        with (
+            patch.object(self.host, "plan", side_effect=lambda r: plan(r) | dict(generation=8)),
+            patch.object(
+                self.host, "acquire", side_effect=lambda r: acquire(r) | dict(generation=9)
+            ),
+        ):
+            self.change(False)
+        later = self.key()
+        self.assertNotEqual(key["operation"], later["operation"])
+        pending = gate._hold_path(self.install)
+        raw = pending.read_bytes()
+        self.assertEqual(confirmation.check_completion(self.install, self.host, **key), old)
+        self.assertFalse(self.host.alerts)
+        self.assertEqual(confirmation.inspect(self.install, **later)["state"], "pending")
+        self.assertEqual(pending.read_bytes(), raw)
+        with self.assertRaises(d.Refused):
+            d._unfinished(self.install)
+
     def test_new_boot_stops_both_outcomes_before_opening(self):
         with patch.object(transaction, "_boot_id", return_value="prior"):
             handoff = self.change()

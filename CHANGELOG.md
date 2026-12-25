@@ -7,7 +7,14 @@ and releases use semantic versioning while the public API is still evolving.
 
 - Offer delivery choices on queue reminders as well as the first warning.
   This requires schema 67, a compatible rollback build and archive support.
-  The 0.11.79 release stays on schema 66.
+  The 0.11.80 release stays on schema 66.
+
+## [0.11.80] - 2026-12-25
+
+- Keep accepted Codex turns attached during short SQLite write contention
+  at visible item and completion checkpoints. Never replay the model call.
+- Report an ambiguous remaining archive hold as unknown and alert the
+  observer. Preserve the recorded decision and the block on new installs.
 
 ## [0.11.79] - 2026-12-25
 
