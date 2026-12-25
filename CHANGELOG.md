@@ -7,7 +7,14 @@ and releases use semantic versioning while the public API is still evolving.
 
 - Offer delivery choices on queue reminders as well as the first warning.
   This requires schema 67, a compatible rollback build and archive support.
-  The 0.11.80 release stays on schema 66.
+  The 0.11.81 release stays on schema 66.
+
+## [0.11.81] - 2026-12-25
+
+- Save fixed context labels when Claude emits an unverified synthetic user
+  event. The private job detail keeps the preceding event kind, the
+  image-note match and counts, never text, identifiers or tool names.
+  Such events are still refused. Schema 66 is unchanged.
 
 ## [0.11.80] - 2026-12-25
 

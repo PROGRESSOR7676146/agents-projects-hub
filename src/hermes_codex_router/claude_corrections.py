@@ -254,6 +254,9 @@ class ClaudeCorrectionInput:
             f"input inputs={len(self.frames)} receipts={len(self.receipts)} "
             f"results={len(self.results)}"
         )
+        if event.get("type") == "user" and event.get("isSynthetic") is True:
+            input_ids = {frame.uuid for frame in self.frames}
+            return f"{detail} {self.read_image.diagnostic(event, input_ids=input_ids)}"
         if event.get("type") != "command_lifecycle":
             return detail
         identifier = event.get("command_uuid")
