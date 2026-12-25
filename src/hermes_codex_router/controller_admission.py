@@ -376,7 +376,11 @@ class DurableProviderAdmission:
             return None
         try:
             refused = refuse_if_connected(
-                self.state, request.message, request.topic.topic_id, request.session.session_id
+                self.state,
+                request.message,
+                request.topic.topic_id,
+                request.session.session_id,
+                self.observer_agent_id,
             )
         except sqlite3.Error as exc:
             return DurableAdmissionFailure("enqueue_uncommitted", exc)
@@ -388,7 +392,7 @@ class DurableProviderAdmission:
         self, request: DurableAdmissionRequest
     ) -> DuplicateAdmission | RejectedAdmission | DurableAdmissionFailure:
         try:
-            refused = refuse_before_activation(self.state, request.message)
+            refused = refuse_before_activation(self.state, request.message, self.observer_agent_id)
         except sqlite3.Error as exc:
             return DurableAdmissionFailure("enqueue_uncommitted", exc)
         return (

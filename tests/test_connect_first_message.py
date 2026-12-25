@@ -7,6 +7,7 @@ its own thread and schedule. Only Telegram and the instant of the race are fixed
 from __future__ import annotations
 
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import time
@@ -23,6 +24,7 @@ from hermes_codex_router.session_connect import ConnectCandidate, SessionConnect
 from hermes_codex_router.state import HubState
 from hermes_codex_router.state_errors import StateError
 from hermes_codex_router.telegram import TelegramError
+from hermes_codex_router.topic_workspaces import isolate_topic
 from tests.fault_matrix_support import CHAT_ID, OWNER_ID, FaultMatrixHarness, RecordingBot
 from tests.test_ingress_acceptance import ControlledStop
 
@@ -392,6 +394,101 @@ class ConnectFirstMessageTests(unittest.TestCase):
             )
         return successor.session_id
 
+    def isolate(self) -> str:
+        """The confirmed local isolation: a real Git worktree, on its own connection."""
+        state = HubState.open(self.harness.config.state_path, codex_permission_profile=None)
+        try:
+            topic = state.find_topic(CHAT_ID, TOPIC)
+            assert topic is not None
+            isolate_topic(
+                self.harness.config, state, topic, expected_session_id=self.connected_session()
+            )
+            active = state.active_session(topic.topic_id)
+            assert active is not None
+            return active.session_id
+        finally:
+            state.close()
+
+    def prepare_isolation(self) -> None:
+        self.reset()
+        self.prepare()
+        project = self.harness.registry.projects[0]
+        self.harness.config = replace(
+            self.harness.config, topic_worktree_projects=(project.project_id,)
+        )
+        author = ("-c", "user.name=Example", "-c", "user.email=example@example.com")
+        subprocess.run(
+            ("git", "-C", str(project.root), *author, "commit", "-qm", "Example", "--allow-empty"),
+            check=True,
+            capture_output=True,
+            timeout=5,
+        )
+
+    def test_empty_topic_lost_to_connect_and_live_isolation_is_refused_once(self) -> None:
+        """The Controller holds the input while the connected session is already archived."""
+        for table in (None, "hub_blocker_outbox", "observed_messages"):
+            for forwarded in (False, True):
+                with self.subTest(failed_write=table, forwarded=forwarded):
+                    self.prepare_isolation()
+                    service = self.controller()
+                    db = service.state._connection
+                    opened = service.state._sessions_state.open_empty_topic
+                    isolated: list[str] = []
+
+                    def lost(*args: Any) -> object:
+                        self.connect()
+                        isolated.append(self.isolate())
+                        return opened(*args)
+
+                    batch = (self.message(LATER, forwarded=forwarded), self.message(NEXT))
+                    if table is not None:
+                        db.execute(
+                            "CREATE TEMP TRIGGER fault BEFORE INSERT ON main."
+                            + table
+                            + " BEGIN SELECT RAISE(ABORT, 'fictional write fault'); END"
+                        )
+                    with patch.object(service.state._sessions_state, "open_empty_topic", lost):
+                        self.poll(service, *batch)
+                    if table is not None:
+                        # Nothing is half-written, and the decision outlives the failure.
+                        self.assertEqual((self.offset(), self.jobs()), (None, []))
+                        for written in ("hub_blocker_outbox", "observed_messages"):
+                            self.assertEqual(self.rows("SELECT 1 FROM " + written), [], written)
+                        db.execute("DROP TRIGGER fault")
+                        self.poll(service, *batch)
+                    for _ in range(2):  # The second round follows a Telegram redelivery.
+                        self.settle()
+                        self.assertEqual((self.offset(), self.notices(CHANGED)), (NEXT + 1, 1))
+                        self.assertEqual(self.jobs(), [(NEXT, isolated[0])])
+                        self.assertEqual(self.rows("SELECT 1 FROM external_turn_excerpts"), [])
+                        self.assertNotIn("update_error", [code for code, _ in self.errors()])
+                        service.state.set_bot_offset("hub", LATER)
+                        self.poll(service, *batch)
+                    self.assertEqual(len(isolated), 1)
+
+    def test_inline_topic_lost_to_another_writer_is_refused_visibly(self) -> None:
+        """Inline input is claimed before the selection, so the Controller answers itself."""
+        self.harness.config = replace(
+            self.harness.config,
+            hub_bot=None,
+            dispatch_mode="inline",
+            queue_runtime="embedded",
+            outbox_runtime="controller",
+            external_worker_agent_ids=(),
+        )
+        service = self.controller("codex")
+        opened = service.state._sessions_state.open_empty_topic
+
+        def lost(*args: Any) -> object:
+            self.harness.select_topic_agent(TOPIC, "codex")
+            return opened(*args)
+
+        with patch.object(service.state._sessions_state, "open_empty_topic", lost):
+            telegram = self.poll(service, self.message(LATER))
+        self.assertEqual([html.startswith(CHANGED) for _, _, html in telegram.sent], [True])
+        self.assertEqual(self.errors(), [])
+        self.assertEqual(self.rows("SELECT 1 FROM turn_dispatches"), [])
+
     def test_another_session_change_after_connect_keeps_its_existing_handling(self) -> None:
         """An earlier completed /connect does not claim a later unrelated change."""
         for window in ("before bind", "at enqueue"):
@@ -433,6 +530,10 @@ class ConnectFirstMessageTests(unittest.TestCase):
             telegram = self.poll(service, self.message(LATER))
         self.assertEqual([html.startswith(PREDATES) for _, _, html in telegram.sent], [True])
         self.assertEqual(self.jobs(), [])
+        self.assertEqual(
+            self.rows("SELECT message_id, observer_agent_id FROM observed_messages"),
+            [(LATER, "codex")],
+        )
 
 
 if __name__ == "__main__":

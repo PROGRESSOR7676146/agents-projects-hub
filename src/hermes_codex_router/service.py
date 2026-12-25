@@ -80,6 +80,8 @@ from .ingress_decisions import (
 )
 from .inline_codex_execution import commit_inline_codex_completion, run_inline_codex_turn
 from .input_recipient import (
+    SELECTION_LOST,
+    SESSION_CHANGED,
     InputRefused,
     bind_recipient,
     refuse_if_connected,
@@ -791,7 +793,9 @@ class ProjectHubService:
     ) -> bool | None:
         """Answer durably instead of routing the input to the session /connect put here."""
         try:
-            refused = refuse_if_connected(self.state, message, topic.topic_id, session_id)
+            refused = refuse_if_connected(
+                self.state, message, topic.topic_id, session_id, self.agent.agent_id
+            )
         except sqlite3.Error as exc:
             raise QueueAcceptanceError("connected recipient has no durable disposition") from exc
         if refused:
@@ -2828,7 +2832,8 @@ class ProjectHubService:
         )
         self._discard_terminal_materials(topic)
         active = self.state.active_session(topic.topic_id)
-        remember_recipient(self, message, active)
+        if remember_recipient(self, message, active):
+            return bool(self._refuse_if_connected(message, topic, SELECTION_LOST))
         from .controller_retry import ControllerRetryOrchestrator
 
         retry = ControllerRetryOrchestrator(
@@ -3450,6 +3455,9 @@ class ProjectHubService:
                 ),
             )
         except InputRefused as refused:
+            if not queue_mode:  # Claimed above, so the refusal wrote no notice.
+                self._send_text(message, SESSION_CHANGED)
+                return True
             return refused.created
         if session is None or session.agent_id != target_agent_id:
             return self._refuse_claimed(message, "Исполнитель изменился. Проверьте /status.")
