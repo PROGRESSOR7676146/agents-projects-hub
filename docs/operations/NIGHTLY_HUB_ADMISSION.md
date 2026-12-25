@@ -347,7 +347,7 @@ semantics 6 for worker count, timeout and optional personal chats, and
 service commands 5 for the extra worker template. Require an attended transition and a compatible
 archive consumer. Keep extra workers and the longer budget opt-in.
 
-Version 0.11.80 retains schema 66 and uses configuration semantics 7 for
+Version 0.11.81 retains schema 66 and uses configuration semantics 7 for
 the optional ACP client, route and questions. It uses feature-defaults epoch 13. On projects with topic
 worktrees, the owner’s project direct chat can now run alongside those
 worktrees without further configuration. General and the direct chat still
