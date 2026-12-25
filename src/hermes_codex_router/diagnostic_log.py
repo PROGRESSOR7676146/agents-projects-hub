@@ -68,6 +68,7 @@ SITES = frozenset(
         "codex_ingress_control.notice_unavailable",
         "codex_ingress_control.claim_unconfirmed",
         "codex_live_control.client_close",
+        "codex_execution_control.checkpoint_contention",
         "codex_live_control.contention",
         "codex_live_control.failure",
         "codex_live_control.interrupt_unconfirmed",
