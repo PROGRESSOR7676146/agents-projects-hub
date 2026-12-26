@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from enum import Enum
 from pathlib import Path
 
 from .claude_host_profile import ClaudeHostScopes
@@ -20,8 +21,26 @@ MAX_TEXT = 200_000
 Progress = Callable[[str, int, str], None]
 
 
+class PrintFailure(Enum):
+    """Only fixed, locally observed causes may reach the direct chat or dispatch journal."""
+
+    INTERRUPTED = "antigravity_interrupted"
+    DEADLINE = "antigravity_deadline"
+    BUDGET_ELAPSED = "antigravity_budget_elapsed"
+    INVALID_STREAM = "antigravity_invalid_stream"
+    FAILED_RESULT = "antigravity_failed_result"
+    CLI_EXIT = "antigravity_cli_exit"
+    MISSING_RESULT = "antigravity_missing_result"
+
+
+class PrintResult(subprocess.CompletedProcess[str]):
+    failure: PrintFailure | None = None
+
+
 class StreamError(RuntimeError):
-    pass
+    def __init__(self, message: str, failure: PrintFailure = PrintFailure.INVALID_STREAM):
+        super().__init__(message)
+        self.failure = failure
 
 
 class VisibleStream:
@@ -62,6 +81,8 @@ class VisibleStream:
                 or result.get("conversation_id") != self.session
             ):
                 raise StreamError("unbound result")
+            if result.get("status") == "ERROR":
+                raise StreamError("unsuccessful result", PrintFailure.FAILED_RESULT)
             response = result.get("response")
             if (
                 result.get("status") != "SUCCESS"
@@ -131,8 +152,10 @@ def drain(
         selector.register(process.stdout, selectors.EVENT_READ)
         selector.register(process.stderr, selectors.EVENT_READ)
         while selector.get_map():
-            if stopped.is_set() or time.monotonic() >= deadline:
-                raise StreamError("interrupted or timed out")
+            if stopped.is_set():
+                raise StreamError("interrupted", PrintFailure.INTERRUPTED)
+            if time.monotonic() >= deadline:
+                raise StreamError("print deadline", PrintFailure.DEADLINE)
             for key, _ in selector.select(0.2):
                 part = os.read(key.fd, 65536)
                 if not part:
@@ -154,8 +177,10 @@ def drain(
     if data.strip():
         stream.accept(bytes(data))
     while process.poll() is None:
-        if stopped.wait(0.05) or time.monotonic() >= deadline:
-            raise StreamError("interrupted or timed out")
+        if stopped.wait(0.05):
+            raise StreamError("interrupted", PrintFailure.INTERRUPTED)
+        if time.monotonic() >= deadline:
+            raise StreamError("print deadline", PrintFailure.DEADLINE)
     return process.returncode, errors.decode(errors="replace")
 
 
@@ -198,6 +223,7 @@ class AntigravityProcess:
             os.close(fd)
             error = ""
             code = 1
+            failure: PrintFailure | None = None
             with self.scopes.turn(env) as wrap:
                 command = wrap((*argv, "--log-file", str(path)))
                 with self.lock:
@@ -214,9 +240,21 @@ class AntigravityProcess:
                     )
                     self.process = p
                 try:
-                    code, error = drain(p, stream, time.monotonic() + timeout + 5, self.stopped)
-                except (ValueError, RecursionError, subprocess.TimeoutExpired, StreamError):
-                    code = 1
+                    budget = time.monotonic() + timeout
+                    code, error = drain(p, stream, budget + 5, self.stopped)
+                    if code or stream.result is None:
+                        # Elapsed time alone cannot prove why the CLI exited.
+                        if time.monotonic() >= budget:
+                            failure = PrintFailure.BUDGET_ELAPSED
+                        else:
+                            failure = PrintFailure.CLI_EXIT if code else PrintFailure.MISSING_RESULT
+                except StreamError as exc:
+                    failure = exc.failure
+                except (ValueError, RecursionError):
+                    failure = PrintFailure.INVALID_STREAM
+                except subprocess.TimeoutExpired:
+                    # Only our monotonic deadline check proves that Hub stopped waiting.
+                    pass
                 finally:
                     with self.lock:
                         self.process = None
@@ -241,10 +279,11 @@ class AntigravityProcess:
                         tail = src.read(262144).decode(errors="replace")
                 except OSError:
                     pass
-            result = subprocess.CompletedProcess(
+            result = PrintResult(
                 argv,
                 code or int(stream.result is None),
                 json.dumps(stream.result) if stream.result else "",
                 error,
             )
+            result.failure = failure
             return result, tail

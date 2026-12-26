@@ -5,6 +5,16 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.83] - 2026-12-26
+
+- Keep the opening of an interrupted Claude answer when the CLI proves it
+  continued the same turn. Show distinct fragments together and a complete
+  restart only once. Accept strictly validated native lifecycle timestamps.
+- Explain failed Antigravity print turns in direct chats using fixed reasons
+  without private details or automatic retries.
+- Recheck the Telegram delivery queue between typing requests so a ready
+  answer waits for at most one activity refresh. Schema 66 is unchanged.
+
 ## [0.11.82] - 2026-12-25
 
 - Stop silently losing a first topic message that arrives while `/connect`

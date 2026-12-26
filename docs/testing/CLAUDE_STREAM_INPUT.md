@@ -102,6 +102,42 @@ with matching tool identity and dimensions. It cannot acknowledge a submitted
 input or complete a turn. The fictional worker test also checks a single saved
 failure notice and retained execution uncertainty when the stream lacks proof.
 
+## Native continuation after interrupted text
+
+In an offline Messages fixture with Claude Code 2.1.357 and 2.1.358, end the first
+SSE response after a text `content_block_stop`, before `message_delta`. In two
+other cases, send the complete stream with `stop_reason` set to `max_tokens` or
+`model_context_window_exceeded`. A normal `end_turn` is the control. All four
+emit the same initial assistant shape with a null stop reason. Only the first
+three emit a fixed synthetic reminder and send another request in that process.
+Answer it with a new message ID, different text and `end_turn`.
+
+`tests.test_claude_stream_continuation` replays these reduced streams. Only an
+exact reminder directly after the initial text replay and its bound assistant
+can keep the turn open. It grants no authority and contributes no receipt or
+result. Later inputs stay queued. The fresh response must match the terminal
+text, the result must name the original input and the command must complete
+after the result. An assistant event before the replay disqualifies recovery,
+even if an old request reappears under a new event UUID. Without that evidence
+the attempt stays uncertain.
+
+The initial text stays in the local journal. Once the reminder is verified,
+the reader withholds that message alone from interim delivery before the next
+request can promote it. Check the saved result and one outbox row with no
+progress delivery for the opening. A response that starts again with the same
+opening, ignoring surrounding whitespace, appears once with its original
+controls. Otherwise the result shows both texts separated by a continuation
+label. A trailing control line stays literal in this combined answer, including
+when a code fence spans the interruption. Reject empty fragments and results
+that exceed the existing size limit. These fixtures do not establish the cause
+of historical interruptions.
+
+The lifecycle tests in `tests.test_claude_corrections` cover both the earlier
+command shape and the optional millisecond UTC `written_at` field emitted by
+2.1.357. Event order and exact identities still establish command boundaries.
+
+## Refused synthetic events
+
 Any other main-turn synthetic user event is refused. Its saved job detail adds
 fixed protocol labels: whether an image note was expected and matched, the block
 count, the ID category, the preceding event kind and an earlier compaction. It

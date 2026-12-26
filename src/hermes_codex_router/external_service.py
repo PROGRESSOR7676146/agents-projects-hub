@@ -8,11 +8,17 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .antigravity_stream import PrintFailure
 from .artifact_delivery import deliver_staged_artifacts_immediately
 from .artifacts import create_job_staging
 from .diagnostic_log import survived
 from .external_admission import record_external_turn
-from .external_runtime import ExternalCliAdapter, ProviderLimitError, ProviderUnavailableError
+from .external_runtime import (
+    ExternalCliAdapter,
+    ExternalRuntimeError,
+    ProviderLimitError,
+    ProviderUnavailableError,
+)
 from .hub_config import HubConfig
 from .maintenance_ingress import record_poll_stop, wait_before_polling
 from .metadata import format_agent_response
@@ -50,8 +56,33 @@ from .telegram_multipart import send_telegram_html_parts
 from .telegram_quoted_context import with_quoted_context
 from .topic_execution import require_inline_topic
 
+_PRINT_FAILURES = {
+    PrintFailure.INTERRUPTED: "Ожидание ответа прервано.",
+    PrintFailure.DEADLINE: "Hub остановил ожидание ответа по тайм-ауту.",
+    PrintFailure.BUDGET_ELAPSED: "К концу отведённого времени результат не подтверждён.",
+    PrintFailure.INVALID_STREAM: "Поток ответа не прошёл проверку.",
+    PrintFailure.FAILED_RESULT: "Агент сообщил об ошибке выполнения.",
+    PrintFailure.CLI_EXIT: "Процесс агента завершился с ошибкой.",
+    PrintFailure.MISSING_RESULT: "Процесс агента завершился без итогового ответа.",
+}
 
-def direct_failure_html(display_name: str, error: Exception) -> str:
+
+def _print_failure(error: Exception) -> PrintFailure | None:
+    if isinstance(error, (ProviderLimitError, ProviderUnavailableError)):
+        return None
+    if isinstance(error, ExternalRuntimeError) and isinstance(error.print_failure, PrintFailure):
+        return error.print_failure
+    return None
+
+
+def failure_code(error: Exception) -> str:
+    reason = _print_failure(error)
+    return reason.value if reason is not None else type(error).__name__
+
+
+def direct_failure_html(
+    display_name: str, error: Exception, *, print_diagnostics: bool = True
+) -> str:
     """Owner-facing text for a failed direct-message turn."""
     if isinstance(error, ProviderLimitError):
         return html.escape(
@@ -61,6 +92,11 @@ def direct_failure_html(display_name: str, error: Exception) -> str:
     if isinstance(error, ProviderUnavailableError):
         # A refusal before start, such as a model the route does not serve (ADR 0120).
         return not_started_notice(display_name, error.code, error.public_message)
+    if print_diagnostics and (reason := _print_failure(error)):
+        return html.escape(
+            f"{display_name} · {_PRINT_FAILURES[reason]} "
+            "Часть действий могла выполниться. Автоматического повтора не будет."
+        )
     return html.escape(f"{display_name} failed safely ({type(error).__name__}).")
 
 
@@ -699,7 +735,12 @@ class ExternalAgentService:
                     staging_dir=staging_dir,
                 )
         except Exception as exc:
-            self.state.finish_dispatch(dispatch_id, success=False, error_code=type(exc).__name__)
+            diagnose = self.direct_messages_only and self.agent.runtime == "antigravity"
+            self.state.finish_dispatch(
+                dispatch_id,
+                success=False,
+                error_code=failure_code(exc) if diagnose else type(exc).__name__,
+            )
             if isinstance(exc, ProviderLimitError):
                 self.state.record_runtime_event(
                     self.agent.agent_id, "warning", "provider_limit", exc.limit.to_json()
@@ -708,7 +749,7 @@ class ExternalAgentService:
                 self.telegram,
                 message.chat_id,
                 message.thread_id,
-                direct_failure_html(self.agent.display_name, exc),
+                direct_failure_html(self.agent.display_name, exc, print_diagnostics=diagnose),
             )
             return True
         self.state.finish_dispatch(dispatch_id, success=True)

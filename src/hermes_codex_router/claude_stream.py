@@ -463,6 +463,10 @@ class ClaudeStreamReader:
                 self._publish_interim(message_id)
 
     def _publish_interim(self, message_id: str) -> None:
+        if self.correction_input and self.correction_input.continuation.holds_for_result(
+            message_id
+        ):
+            return
         # Progress is optional: a failed promotion must not change the turn.
         assert self.on_visible_assistant is not None and self.session_id is not None
         try:

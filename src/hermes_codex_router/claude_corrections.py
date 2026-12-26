@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable
 
+from .claude_continuation import ClaudeContinuation
 from .claude_input_lifecycle import ClaudeInputLifecycle
 from .claude_read_image import ClaudeReadImage
 from .claude_stream import MAX_CLAUDE_VISIBLE_CHARACTERS, ClaudeStreamError
@@ -101,6 +102,7 @@ class ClaudeCorrectionInput:
         self.results: list[dict[str, object]] = []
         self.lifecycle = ClaudeInputLifecycle(session_id, self.initial.uuid, "text")
         self.read_image = ClaudeReadImage(session_id)
+        self.continuation = ClaudeContinuation(self.lifecycle)
         self.sealed = False
         self.complete = False
         self._persist(lambda: callbacks.prepare(self.initial))
@@ -141,6 +143,17 @@ class ClaudeCorrectionInput:
         if not isinstance(kind, str):
             raise ClaudeStreamError("claude returned an invalid event type")
         input_ids = {frame.uuid for frame in self.frames}
+        if self.continuation.observe(
+            event,
+            eligible=not self.has_images
+            and len(self.frames) == 1
+            and self.receipts == [1]
+            and not self.results,
+        ):
+            # Keep later work in FIFO. The reminder belongs to the CLI alone.
+            self.sealed = True
+            self.lifecycle.observe_activity(event)
+            return False
         if self.read_image.observe(event, input_ids=input_ids, acknowledged=bool(self.receipts)):
             self.lifecycle.observe_activity(event)
             return False
@@ -236,6 +249,8 @@ class ClaudeCorrectionInput:
             if len(aggregate) > MAX_CLAUDE_VISIBLE_CHARACTERS:
                 raise ClaudeStreamError("claude aggregate result exceeded its limit")
             event["result"] = aggregate
+        elif self.continuation.active:
+            event["result"] = self.continuation.visible_result()
         return True
 
     def diagnostic(self, event: dict[str, object]) -> str:
@@ -266,5 +281,6 @@ class ClaudeCorrectionInput:
 
     def finish(self) -> None:
         self.lifecycle.finish()
+        self.continuation.finish()
         if not self.complete:
             raise ClaudeStreamError("claude text input has no complete processed result")
