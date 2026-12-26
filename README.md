@@ -247,6 +247,11 @@ Automatic discovery and coordinated updates of existing provider tools are
 executable separately. Updating the terminal alone may leave a running server
 or worker on an older build.
 
+Run `./scripts/install.sh --check-codex` in the intended terminal to inspect
+the existing Codex command before setup. This read-only check also works on
+an installed host. After configuration, the local `doctor` command adds the
+[running server and stdio comparison](docs/operations/CODEX_CLI_STORE.md#read-only-discovery).
+
 For a user-service installation, review the script and run:
 
 ```bash

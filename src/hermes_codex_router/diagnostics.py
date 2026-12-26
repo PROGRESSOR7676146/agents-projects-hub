@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .claude_permissions_journal import ClaudePermissionJournal
+from .codex_comparison import codex_comparison
 from .codex_proxy_health import probe_codex_config_proxy
 from .hermes_health import probe_gateway_heartbeat, probe_hermes_group_policy
 from .hermes_plugin_compatibility import probe_running_plugin
@@ -195,7 +196,7 @@ def _command_and_service_checks(config: HubConfig) -> list[Check]:
     return checks
 
 
-def run_doctor(config: HubConfig) -> dict[str, object]:
+def run_doctor(config: HubConfig, *, include_codex_comparison: bool = False) -> dict[str, object]:
     checks: list[Check] = []
     if config.codex_permission_profile == "full":
         checks.append(
@@ -364,8 +365,15 @@ def run_doctor(config: HubConfig) -> dict[str, object]:
         )
 
     healthy = all(check.ok for check in checks if check.required)
-    return {
+    report: dict[str, object] = {
         "ok": healthy,
         "recovery_available": recovery_available,
         "checks": [asdict(check) for check in checks],
     }
+    # Full native hashes are for an explicit local doctor, never the periodic monitor.
+    if include_codex_comparison:
+        try:
+            report["codex_comparison"] = codex_comparison(config)
+        except Exception:
+            report["codex_comparison"] = {"status": "unknown"}
+    return report

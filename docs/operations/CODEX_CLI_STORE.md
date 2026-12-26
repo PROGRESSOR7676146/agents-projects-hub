@@ -1,14 +1,64 @@
 # Codex version qualification
 
 This component can test versions for [shared installation](../decisions/0152-shared-host-cli.md).
-It cannot adopt or update a user's CLI. Treat the server pin as evidence of
-the running build, never as the source of available versions.
+It cannot adopt or update a user's CLI. The server pin declares an
+expected digest. Check the actual listener separately.
 
 This is the inactive-store contract of [ADR 0129](../decisions/0129-provider-cli-stores-and-nightly-promotion.md).
 The installed Hub release must include the gate. The host runs the deployment tool
 outside a provider turn. The checks need Linux x64, OpenSSL, bubblewrap with user
 namespaces and HTTPS access to the npm registry for admission. Only admission
 uses the network. No credentials are needed.
+
+## Read-only discovery
+
+On Linux, run the first command in the intended terminal, even before Hub
+configuration exists. Run the second after configuring Hub.
+
+```sh
+./scripts/install.sh --check-codex
+agents-projects-hub doctor /home/example/hub.json
+```
+
+The first command prints one JSON object and exits without installing anything.
+Exit 0 means the observation completed. Normal bootstrap reports the same
+observation before creating its virtual environment. It still refuses an
+existing deployment. Neither check starts a discovered program, runs a shell
+profile, changes a selection or grants permission to use a build.
+
+The installer checks the caller's `PATH`. A single native Linux x64 or arm64
+ELF or a recognized npm launcher with a matching nested platform package can
+yield `observed`. The digest covers the native file. `version` is an npm package
+label when available, otherwise null. Shell aliases and functions are outside
+this observation. Multiple distinct entries yield `ambiguous`. Missing commands,
+unreadable evidence and unsupported launchers (including unknown shims) can
+yield `missing`, `unavailable` or `unverified`. Check the local search path,
+permissions and package layout. `update_owner: unknown` means these files do
+not establish who controls updates.
+
+Read the local doctor's `codex_comparison` separately from its health exit
+code. The periodic monitor skips this additional work.
+
+- `terminal` repeats discovery in the doctor's own environment. Run it in the
+  intended shell to compare that shell's command. A service invocation sees
+  its own search path.
+- `server` hashes the kernel executable of a visible same-user process holding
+  the configured Unix listener. Missing custody evidence leaves the comparison
+  unknown. This does not establish exclusive custody.
+- `stdio` inspects the configured fallback target without starting it.
+  `not_configured` excludes that pair. Invalid configuration, including a
+  missing configured executable, still fails configuration loading first.
+- `comparisons` reports `same_native` only for the same device, inode and
+  SHA-256. Separate copies count as a mismatch even with identical bytes.
+  `manifest_pin` compares the server digest with the declaration in a private
+  adjacent `codex-server.json` for the same state and socket, if present.
+  That comparison alone cannot identify which manifest started the service.
+
+Any observed difference, including a conflicting declared digest, gives
+`mismatch`. Incomplete pair evidence gives `unknown` when no difference was
+established. Recheck the intended package, server binding and fallback before
+planning a switch. This snapshot keeps no history and establishes neither
+publisher authenticity nor compatibility. Qualification remains separate.
 
 ## Host interface
 
