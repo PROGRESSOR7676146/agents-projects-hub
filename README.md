@@ -242,6 +242,11 @@ messages. Its MTProto configuration and session remain outside Git; see the
 
 ## Local setup
 
+Automatic discovery and coordinated updates of existing provider tools are
+[planned](docs/decisions/0152-shared-host-cli.md). Today, check each configured
+executable separately. Updating the terminal alone may leave a running server
+or worker on an older build.
+
 For a user-service installation, review the script and run:
 
 ```bash

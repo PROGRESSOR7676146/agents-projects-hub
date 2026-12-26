@@ -18,6 +18,11 @@ Hub-managed lead/advisor roles are retired by ADR 0065; the other decisions are
 already recorded there. Recheck `docs/status/PROJECT_STATUS.md` and
 owning requirements before treating a plan statement as implemented behavior.
 
+For provider CLI installation, updates or rollback, read REQ-OPS-015 and
+[ADR 0152](docs/decisions/0152-shared-host-cli.md) before using older store
+plans. Check the actual terminal, service and fallback identities separately.
+Keep planned adoption distinct from current installation evidence.
+
 For a local implementation/test fix or non-normative documentation edit, read
 only the capability modules selected by the requirements index and the relevant
 architecture, decisions, operations, and tests. If scope is uncertain, read the

@@ -1,5 +1,8 @@
 # ADR 0113: Claude CLI store and unattended nightly promotion
 
+> [ADR 0152](0152-shared-host-cli.md) supersedes the separate host-first Claude update order
+> for shared installations. The original design below records the earlier contract.
+
 Status: accepted policy (owner decision, 2026-11-25); implemented in source.
 Release, installation and the first nightly promotion are separate.
 Date: 2026-11-25.

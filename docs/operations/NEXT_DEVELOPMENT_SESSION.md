@@ -176,17 +176,14 @@ Owner requests of 2026-11-18, taken up after the 0.11.24 deployment, in order:
    are exempt; a separate later turn, a foreign parent or session, an unconfirmed
    or ambiguous follow-up and any other turn's steer still close the card.
    Released as 0.11.47; installation waits for the owner's request.
-5. Verified CLI updates (owner, 2026-11-20). After reliability work, use
-   one digest store per provider outside sealed releases, with release-bound
-   compatibility, confirmed rollback and host receipts. [ADR 0113](../decisions/0113-claude-cli-store-and-nightly-promotion.md)
-   covers Claude. Its baseline, reverse resume and bounded restore are in
-   source. Joint cold restore remains. [ADR 0129](../decisions/0129-provider-cli-stores-and-nightly-promotion.md)
-   extends the proposal to all four providers. On 2026-12-22 the owner chose
-   the common core and [Codex](CODEX_CLI_STORE.md) before OpenCode, then
-   Antigravity once characterized. Next exercise the inactive service adapter on isolated user
-   units and complete the [activation checks](STABILIZATION_PLAN.md#live-acceptance-backlog). Enable
-   each store separately on request after verified backup and nightly kit
-   qualification. Monitor drift reporting follows later.
+5. Shared provider tools ([ADR 0152](../decisions/0152-shared-host-cli.md)). Begin with read-only discovery of
+   the user's Codex, server, fallback and rescue commands, including a machine
+   without a host updater. Make differences visible before any activation.
+   Prove adoption and rollback on isolated user services, then integrate the
+   host updater. Reuse [Codex qualification](CODEX_CLI_STORE.md) and the Claude
+   gate without making the user's command follow a Hub-only copy. Follow the
+   [acceptance backlog](STABILIZATION_PLAN.md#live-acceptance-backlog) before
+   activation on any installation. Keep approval and backup requirements.
 
 ### Fixed progress checkpoints for this goal
 

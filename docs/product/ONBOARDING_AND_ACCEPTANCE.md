@@ -116,12 +116,18 @@ Release acceptance requires automated evidence; marked live checks remain separa
   visibly, without screen scraping.
 - **AC-NF-007 — Upgrade compatibility:** Upgrades require backup, contract/smoke checks, health
   gates and rollback; carried patches are documented first.
+  For shared provider tools (REQ-OPS-015, planned), verify setup and repeated setup with
+  existing installations and no external scheduler. Exercise external replacement, a
+  coordinated update and a failed switch on real launch paths. Require matching executable
+  identities, preserved sessions and an independent terminal after rollback and removal
+  ([ADR 0152](../decisions/0152-shared-host-cli.md)).
 - **AC-NF-008 — Portability:** Published configuration/tests use no owner-specific paths.
 
 ## 17. Capability status matrix
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
+| Shared host CLI selection (REQ-OPS-015) | Planned | Existing per-provider checks do not prove adoption or coordinated updates. |
 | Numeric isolation, central ingress, routing, explicit context | Implemented | Live acceptance stays deployment-local. |
 | Inbound materials | Implemented for Hub-owned durable queue ingress; live acceptance pending | Verified content or visible refusal. |
 | Artifact delivery | Implemented for Hub-owned transports | Private verified snapshots; Hermes remains independent. |

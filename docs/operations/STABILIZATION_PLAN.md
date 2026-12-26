@@ -250,14 +250,17 @@ accounts; the owner accepts what depends on intent, such as the widget's look
   menu offers an older Anthropic version that completes a turn; the Codex menu still matches the
   route.
 
+- [Shared tools](../decisions/0152-shared-host-cli.md). Complete the real installation
+  matrix in AC-NF-007 for each provider. The next two items are component
+  prerequisites. Neither an independent host-first Claude update nor a
+  Hub-owned terminal launcher completes shared installation acceptance.
 - [Codex store](CODEX_CLI_STORE.md) (ADR 0129). The inactive service
   integration has offline fixtures. Exercise real user units on an isolated
   installation, recovery after reboot, every terminal and helper entry,
   stopped-state checks and Hub release → Codex change → Hub rollback.
   Qualify the forward release gate, cold restore and a new nightly kit. Activation requires a separate owner request.
-- Claude CLI store (ADR 0113, v0.11.32): pending the migration deploy, the host update
-  tool's nightly `claude-promote` call and the first promotion and rollback in
-  the installed system. Capture and ordinary cold restore with a rollback
+- Claude CLI store (ADR 0113, v0.11.32): pending migration and integration
+  with one coordinated host switch and verified rollback. Capture and ordinary cold restore with a rollback
   boundary shipped in v0.11.52. Before activation, exercise the [new history](../decisions/0130-claude-store-archive-capture.md#start-a-new-rollback-history)
   with the archive consumer on an isolated target: use a capture with a real
   predecessor, verify the independent expectation before start, then check the
