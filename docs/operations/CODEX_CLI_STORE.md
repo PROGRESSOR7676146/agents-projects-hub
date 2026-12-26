@@ -1,5 +1,9 @@
 # Codex version qualification
 
+This component can test versions for [shared installation](../decisions/0152-shared-host-cli.md).
+It cannot adopt or update a user's CLI. Treat the server pin as evidence of
+the running build, never as the source of available versions.
+
 This is the inactive-store contract of [ADR 0129](../decisions/0129-provider-cli-stores-and-nightly-promotion.md).
 The installed Hub release must include the gate. The host runs the deployment tool
 outside a provider turn. The checks need Linux x64, OpenSSL, bubblewrap with user

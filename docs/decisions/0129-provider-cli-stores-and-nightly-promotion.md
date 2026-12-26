@@ -1,5 +1,8 @@
 # ADR 0129: Provider CLI stores and unattended nightly promotion
 
+> [ADR 0152](0152-shared-host-cli.md) supersedes Hub ownership of the interactive CLI and separate Claude timing
+> for shared installations. The original design below records the earlier contract.
+
 Status: proposed, 2026-12-13. Revised the same day to cover every provider
 CLI, not only Codex. The standing authorizations below are owner decisions of
 2026-12-13. The design was revised after two GPT Astra consultations. For the
@@ -525,6 +528,9 @@ qualified without stores does not cover them.
 
 ### Host update tool
 
+> Historical design, superseded by [ADR 0152](0152-shared-host-cli.md).
+> Do not implement the ordering below for shared installations.
+
 Hub owns the CLI versions its workers run. The host update tool calls
 `cli-promote` nightly, after the backup and Hub's own release window have a
 definite outcome, and reads committed versions only from `cli-status`, never
@@ -579,6 +585,9 @@ target. An object is about half a gigabyte for Codex and about a third for
 OpenCode and Antigravity.
 
 ## Consequences
+
+These are consequences of the original proposal. Separate host and Hub
+release timing is superseded for shared tools by [ADR 0152](0152-shared-host-cli.md).
 
 - Hub's CLIs usually follow their publishers within about two nights without
   `sudo` or a Hub release. Gate availability, provider activity and release

@@ -537,6 +537,10 @@ expects tlive again, so enable, start and check tlive first.
 
 ## Claude CLI store
 
+This section describes the existing opt-in Claude store interface.
+It can diverge from the terminal. For shared installations follow the
+[adoption plan](../decisions/0152-shared-host-cli.md) when implemented.
+
 With [ADR 0113](../decisions/0113-claude-cli-store-and-nightly-promotion.md),
 an installation for the `host` Claude profile replaces `native_claude` and
 `native_sha256` by two fields:
@@ -570,8 +574,8 @@ python3.12 -I scripts/hub_deploy.py claude-promote --installation /home/example/
 python3.12 -I scripts/hub_deploy.py claude-rollback --installation /home/example/private/installation.json
 ```
 
-The host update tool calls `claude-promote` in its nightly window, after it has
-installed the host CLI, with the installed file as the candidate. Hub hashes a
+In this legacy integration the host updater can call `claude-promote` in its
+nightly window with the already installed host CLI as the candidate. Hub hashes a
 copy and admits it only when its digest and size match the publisher's
 manifest for that version. It then promotes the newest admitted candidate that
 is at least one day old (23 hours on Hub's admission clock) and passes the

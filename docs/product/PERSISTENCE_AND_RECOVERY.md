@@ -188,7 +188,21 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
     owner without recovery/update/approval authority, and shutdown MUST leave no competing writer.
 - **REQ-OPS-015 (Planned; ADR 0048; Claude CLI part implemented, ADR 0113):** Managed components
   MUST use immutable versions and a private stack manifest with passive drift detection; an
-  independent deterministic updater MUST apply only an exact owner-confirmed plan.
+  independent deterministic updater MUST apply only an exact owner-confirmed plan
+  or a version change covered by an explicit, bounded standing authorization.
+  - **Shared provider tools (planned, [ADR 0152](../decisions/0152-shared-host-cli.md)).** Setup MUST discover
+    existing user installations and verify their identity and compatibility before adoption.
+    Hub MUST use the same verified native installation as the user's command across workers,
+    servers, fallback and recovery launchers for each supported tool in that environment.
+    It MUST NOT require a Hub-private active copy or silently replace a user installation.
+    Unsupported, ambiguous or externally changed tools MUST be identified per provider.
+    New work MUST wait for revalidation when identity or compatibility is uncertain.
+  - Coordinated mode MUST have one authorized host updater per tool, independent of Hub
+    releases. It MUST select the newest eligible official stable build, never use a Hub pin
+    as the release feed, and test before changing any shared entry point. Activation and
+    verified rollback MUST cover all participating launches together, only while idle.
+    Externally managed mode MUST preserve the existing updater and disclose its limits.
+    Neither mode grants permission to change accounts, profiles or privileges.
   - Staging/check failure MUST leave links unchanged; failed health MUST restore them, with
     serialized apply/rollback and Hermes last.
   - Owner controls MUST be bounded, single-use, bound to current links/plan and invalid after
@@ -200,13 +214,14 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#persistence-and-recovery).
     exact native seed, then use isolated model-free forward and reverse checks. A passing
     result MUST NOT change installed selections, services or shared Codex data. Evidence MUST
     bind the Hub revision and both immutable trees. A fixture cannot prove installed rollback.
-  - Under the owner's standing authorization (ADR 0113), the Claude CLI of unconfined Hub workers
+  - In the existing Claude store mode (ADR 0113), the authorized CLI of unconfined workers
     MAY instead be promoted unattended, only in a configured nightly window and only to a digest
     that matches the publisher's version manifest, is stored once outside releases, aged one day
     on Hub's admission clock and passed the active release's model-free gate for that pair.
   - That switch MUST be one atomic pointer change serialized with deploy; a failed post-check MUST
     restore and recheck the previous selection, and every Hub release switch MUST keep gate
-    evidence for the active pair. Confined profiles keep release-embedded binaries.
+    evidence for the active pair. Confined profiles keep release-embedded binaries and MUST
+    NOT be reported as sharing a host installation.
 
 Only completed persisted state is recoverable after process/machine loss; history
 cannot recreate unsaved context or guarantee an in-flight turn.
