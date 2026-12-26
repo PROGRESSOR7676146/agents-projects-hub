@@ -30,7 +30,7 @@ class CodexDiscoveryTests(unittest.TestCase):
         shutil.copyfile(sys.executable, path)
         path.chmod(0o755)
 
-    def test_native_and_running_image_are_passive_file_observations(self):
+    def test_native_file_is_observed_without_execution(self):
         self.native(self.launch)
         result = discovery.discover_codex()
         self.assertEqual(result["status"], "observed")
@@ -39,10 +39,6 @@ class CodexDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["sha256"], hashlib.sha256(self.launch.read_bytes()).hexdigest())
         self.assertEqual(result["device"], self.launch.stat().st_dev)
         self.assertEqual(result["inode"], self.launch.stat().st_ino)
-        with patch.object(Path, "resolve", side_effect=AssertionError):
-            running = discovery.native_identity(Path(f"/proc/{os.getpid()}/exe"))
-        self.assertEqual(running["inode"], Path(sys.executable).stat().st_ino)
-        self.assertEqual(running["sha256"], result["sha256"])
 
     def test_retargeted_launcher_during_observation_is_inconclusive(self):
         original, replacement = self.root / "original", self.root / "replacement"

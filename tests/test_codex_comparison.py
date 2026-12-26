@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -124,24 +125,30 @@ class CodexComparisonTests(unittest.TestCase):
                 listener.accept()
 
     def test_real_native_comparison_only_observes_files(self):
-        proc = self.root / "proc"
-        owner = proc / str(os.getpid())
-        owner.mkdir(parents=True)
-        (owner / "fd").symlink_to("/proc/self/fd")
-        # A byte-identical copy avoids depending on tool-cache directory modes.
+        # Give an idle fixture process the socket. CI tool-cache interpreters
+        # can be group-writable and must not stand in for an admissible image.
+        server = self.root / "cat"
+        shutil.copyfile("/usr/bin/cat", server)
+        server.chmod(0o700)
         launcher = self.root / "codex"
-        shutil.copyfile("/proc/self/exe", launcher)
-        launcher.chmod(0o700)
-        scan = comparison._holders
-        with (
-            socket.socket(socket.AF_UNIX) as listener,
-            patch.object(comparison, "_holders", side_effect=lambda inode: scan(inode, proc)),
-            patch.dict(os.environ, PATH=str(self.root)),
-            patch("subprocess.Popen", side_effect=AssertionError("execution")),
-        ):
+        shutil.copy(server, launcher)
+        with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(self.config.codex_socket_path))
             listener.listen()
-            result = comparison.codex_comparison(self.config)
+            with subprocess.Popen(
+                [server], stdin=subprocess.PIPE, pass_fds=(listener.fileno(),)
+            ) as child:
+                listener.close()
+                exe = Path("/proc") / str(child.pid) / "exe"
+                with patch.object(Path, "resolve", side_effect=AssertionError):
+                    running = comparison.native_identity(exe)
+                self.assertEqual(running["inode"], server.stat().st_ino)
+                with (
+                    patch.dict(os.environ, PATH=str(self.root)),
+                    patch("subprocess.Popen", side_effect=AssertionError("execution")),
+                ):
+                    result = comparison.codex_comparison(self.config)
+        self.assertEqual(running["sha256"], result["server"]["sha256"])
         self.assertEqual(result["status"], "mismatch")
         self.assertEqual(result["comparisons"]["terminal_stdio"], "same_native")
         self.assertEqual(result["terminal"]["sha256"], result["server"]["sha256"])
