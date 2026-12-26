@@ -490,8 +490,7 @@ class TelegramOutboxSender:
             except Exception as error:
                 survived("outbox_sender.private_widget", error)
         # Final results and durable progress have priority over advisory chat actions.
-        self._refresh_chat_actions()
-        return False
+        return self._refresh_chat_actions()
 
     def _widget_project_registered(self, chat_id: int, project_id: str) -> bool:
         try:
@@ -608,8 +607,8 @@ class TelegramOutboxSender:
                 self._record_transport_failure(exc)
         return True
 
-    def _refresh_chat_actions(self, *, now_monotonic: float | None = None) -> None:
-        """Best-effort provider-identity typing indicators for accepted work."""
+    def _refresh_chat_actions(self, *, now_monotonic: float | None = None) -> bool:
+        """Refresh one indicator. Return whether another is due for a fast poll."""
         current = time.monotonic() if now_monotonic is None else now_monotonic
         activities = self.state.provider_chat_activities(self.provider_agent_ids)
         active_keys = {
@@ -623,9 +622,14 @@ class TelegramOutboxSender:
             for key, signature in self._chat_action_failures.items()
             if key in active_keys
         }
+        # Keep the first due time even when an earlier topic consumes a whole interval.
+        # Recheck durable deliveries between requests, including after a timeout.
+        for key in active_keys:
+            self._chat_action_due.setdefault(key, current)
+        earliest = min(self._chat_action_due.values(), default=current)
         for activity in activities:
             key = (activity.agent_id, activity.chat_id, activity.thread_id)
-            if current < self._chat_action_due.get(key, 0.0):
+            if earliest > current or self._chat_action_due[key] != earliest:
                 continue
             try:
                 telegram = self.telegram_bots[activity.agent_id]
@@ -660,6 +664,8 @@ class TelegramOutboxSender:
                 if self._chat_action_failures.pop(key, None) is not None:
                     self._record_event("info", "chat_action_recovered", "operation=chat_action")
             self._chat_action_due[key] = current + self._CHAT_ACTION_INTERVAL_SECONDS
+            return any(due <= current for due in self._chat_action_due.values())
+        return False
 
     def _deliver_one(self, agent_id: str, *, now: datetime | None = None) -> bool:
         outbox = self.state.lease_telegram_outbox(agent_id, self.sender_id, now=now)

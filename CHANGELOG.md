@@ -16,6 +16,9 @@ and releases use semantic versioning while the public API is still evolving.
   result, invalid stream, reported failure or early CLI exit. Keep existing
   provider limit and route notices. Failed requests are never retried automatically.
 
+- Recheck the delivery queue between typing indicators so a new answer
+  waits for at most one topic’s activity refresh in the current cycle.
+
 ## [0.11.82] - 2026-12-25
 
 - Stop silently losing a first topic message that arrives while `/connect`
