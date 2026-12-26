@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import tempfile
 import unittest
@@ -127,7 +128,10 @@ class CodexComparisonTests(unittest.TestCase):
         owner = proc / str(os.getpid())
         owner.mkdir(parents=True)
         (owner / "fd").symlink_to("/proc/self/fd")
-        (self.root / "codex").symlink_to(Path("/proc/self/exe").resolve())
+        # A byte-identical copy avoids depending on tool-cache directory modes.
+        launcher = self.root / "codex"
+        shutil.copyfile("/proc/self/exe", launcher)
+        launcher.chmod(0o700)
         scan = comparison._holders
         with (
             socket.socket(socket.AF_UNIX) as listener,
@@ -138,7 +142,9 @@ class CodexComparisonTests(unittest.TestCase):
             listener.bind(str(self.config.codex_socket_path))
             listener.listen()
             result = comparison.codex_comparison(self.config)
-        self.assertEqual(result["status"], "same_native")
+        self.assertEqual(result["status"], "mismatch")
+        self.assertEqual(result["comparisons"]["terminal_stdio"], "same_native")
+        self.assertEqual(result["terminal"]["sha256"], result["server"]["sha256"])
         self.assertEqual(result["server"]["source"], "native")
         self.assertEqual(result["server"]["scope"], "visible_same_user_listener_holder")
         self.assertIsNone(result["server"]["version"])

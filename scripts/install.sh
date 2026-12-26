@@ -31,7 +31,7 @@ if [[ -e "$systemd_root/agents-projects-hub.service" ]]; then
   exit 2
 fi
 
-check_codex
+check_codex || echo "Codex observation unavailable. Continuing setup." >&2
 python3 -m venv "$data_root/venv"
 "$data_root/venv/bin/python" -m pip install --upgrade pip
 "$data_root/venv/bin/python" -m pip install "${repo_root}[provisioning]"

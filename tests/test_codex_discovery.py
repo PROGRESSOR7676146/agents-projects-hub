@@ -76,6 +76,25 @@ class CodexDiscoveryTests(unittest.TestCase):
             os.environ["PATH"] = path
             self.assertEqual(discovery.discover_codex()["status"], "unverified")
 
+    def test_path_alias_and_non_commands_do_not_hide_a_single_launcher(self):
+        self.native(self.launch)
+        alias = self.root / "merged-bin"
+        alias.symlink_to(self.bin, target_is_directory=True)
+        os.environ["PATH"] = os.pathsep.join(map(str, (self.root, alias, self.bin)))
+        other = self.root / "codex"
+        for kind in ("absent", "directory", "non_executable", "second_command"):
+            with self.subTest(kind=kind):
+                if kind == "directory":
+                    other.mkdir()
+                if kind == "non_executable":
+                    other.rmdir()
+                    other.touch(mode=0o600)
+                if kind == "second_command":
+                    other.unlink()
+                    other.symlink_to(self.launch)
+                expected = "ambiguous" if kind == "second_command" else "observed"
+                self.assertEqual(discovery.discover_codex()["status"], expected)
+
     def test_rejects_unsafe_files_and_directories_and_bounds_reads(self):
         self.native(self.launch)
         for mode in (0o775, 0o644, 0o4755):
@@ -91,7 +110,8 @@ class CodexDiscoveryTests(unittest.TestCase):
             self.assertEqual(discovery.discover_codex()["status"], "unverified")
             self.launch.unlink()
             os.mkfifo(self.launch, 0o700)
-            self.assertEqual(discovery.discover_codex()["status"], "unverified")
+            self.assertEqual(discovery.inspect_codex(self.launch)["status"], "unverified")
+            self.assertEqual(discovery.discover_codex()["status"], "missing")
         self.launch.unlink()
         self.launch.symlink_to(self.launch)
         self.assertNotEqual(discovery.discover_codex()["status"], "observed")
@@ -194,6 +214,22 @@ class CodexDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.installer("--check-code").returncode, 2)
         self.assertEqual(sorted(self.root.rglob("*")), before)
         self.assertEqual(unit.read_text(), "existing")
+
+    def test_failed_observer_only_stops_explicit_check(self):
+        bootstrap = self.root / "scripts/install.sh"
+        bootstrap.parent.mkdir()
+        bootstrap.write_text(INSTALL.read_text().replace("/usr/bin/python3", "/bin/false"))
+        python = self.bin / "python3"
+        python.write_text('#!/bin/sh\necho "$1 $2"\nexit 17\n')
+        python.chmod(0o755)
+        with patch(__name__ + ".INSTALL", bootstrap):
+            explicit = self.installer("--check-codex")
+            self.assertNotEqual(explicit.returncode, 0)
+            self.assertEqual(explicit.stdout, "")
+            normal = self.installer()
+            self.assertEqual(normal.returncode, 17)
+            self.assertIn("unavailable", normal.stderr)
+            self.assertEqual(normal.stdout.strip(), "-m venv")
 
     def test_bootstrap_observes_first_and_preserves_normal_venv_step(self):
         # Stop immediately at the existing first mutating command.

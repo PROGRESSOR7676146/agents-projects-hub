@@ -184,13 +184,18 @@ def discover_codex() -> dict:
             return _empty("unverified")
         path = Path(entry) / "codex"
         try:
-            path.lstat()
+            if not stat.S_ISREG(path.stat().st_mode) or not os.access(path, os.X_OK):
+                continue
+            # Merged /usr commonly exposes the same directory twice. Keep
+            # distinct launch entries ambiguous even if their targets coincide.
+            if candidate is not None:
+                if candidate.parent.samefile(path.parent):
+                    continue
+                return _empty("ambiguous")
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError:
             return _empty("unavailable")
-        if candidate is not None and path != candidate:
-            return _empty("ambiguous")
         candidate = path
     return inspect_codex(candidate) if candidate is not None else _empty("missing")
 

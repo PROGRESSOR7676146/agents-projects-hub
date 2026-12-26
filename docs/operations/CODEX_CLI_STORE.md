@@ -22,15 +22,18 @@ agents-projects-hub doctor /home/example/hub.json
 
 The first command prints one JSON object and exits without installing anything.
 Exit 0 means the observation completed. Normal bootstrap reports the same
-observation before creating its virtual environment. It still refuses an
-existing deployment. Neither check starts a discovered program, runs a shell
-profile, changes a selection or grants permission to use a build.
+observation before creating its virtual environment. If the isolated system
+Python check fails, normal setup warns and continues. The explicit check
+exits nonzero. Bootstrap still refuses an existing deployment. Neither
+check starts a discovered program, runs a shell profile, changes a selection
+or grants permission to use a build.
 
 The installer checks the caller's `PATH`. A single native Linux x64 or arm64
 ELF or a recognized npm launcher with a matching nested platform package can
 yield `observed`. The digest covers the native file. `version` is an npm package
 label when available, otherwise null. Shell aliases and functions are outside
-this observation. Multiple distinct entries yield `ambiguous`. Missing commands,
+this observation. Multiple executable entries yield `ambiguous`. Directory
+aliases count once and non-executable entries are skipped. Missing commands,
 unreadable evidence and unsupported launchers (including unknown shims) can
 yield `missing`, `unavailable` or `unverified`. Check the local search path,
 permissions and package layout. `update_owner: unknown` means these files do
