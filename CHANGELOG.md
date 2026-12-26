@@ -8,6 +8,8 @@ and releases use semantic versioning while the public API is still evolving.
 - Offer delivery choices on queue reminders as well as the first warning.
   This requires schema 67, a compatible rollback build and archive support.
   The 0.11.82 release stays on schema 66.
+- Recheck the delivery queue between typing indicators so a new answer
+  waits for at most one topic’s activity refresh in the current cycle.
 
 ## [0.11.82] - 2026-12-25
 
