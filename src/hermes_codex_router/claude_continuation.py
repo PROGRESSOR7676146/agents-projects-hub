@@ -63,6 +63,7 @@ class ClaudeContinuation:
         self.lifecycle = lifecycle
         self.active = False
         self._after_replay = False
+        self._assistant_seen = False
         self._previous_request: str | None = None
         self._first_request: str | None = None
         self._reply: str | None = None
@@ -72,6 +73,11 @@ class ClaudeContinuation:
         """Consume only a proven reminder. All other events keep their usual checks."""
         previous, self._previous_request = self._previous_request, None
         kind, identity = event.get("type"), event.get("uuid")
+        # A reply seen before the replay cannot prove a new answer, even
+        # under a different event UUID. Only the first assistant may qualify.
+        first_assistant = kind == "assistant" and not self._assistant_seen
+        if kind == "assistant":
+            self._assistant_seen = True
         after_replay = self._after_replay
         self._after_replay = (
             kind == "user"
@@ -108,7 +114,8 @@ class ClaudeContinuation:
                     else None
                 )
             if kind == "result" and (
-                not bound
+                self.lifecycle.history.get(parent) != ["queued", "started"]
+                or not bound
                 or event.get("session_id") != self.lifecycle.session_id
                 or self._reply is None
                 or event.get("result") != self._reply
@@ -127,7 +134,7 @@ class ClaudeContinuation:
             and self.lifecycle.history.get(parent) == ["queued", "started"]
         ):
             return False
-        if after_replay and kind == "assistant" and bound and (answer := _text(event)):
+        if after_replay and first_assistant and bound and (answer := _text(event)):
             self._previous_request = answer[0]
         if (
             previous is None

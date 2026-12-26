@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import unittest
 
-from hermes_codex_router.claude_corrections import ClaudeInputFrame
+from hermes_codex_router.claude_corrections import ClaudeCorrectionInput, ClaudeInputFrame
 from hermes_codex_router.claude_stream import ClaudeStreamError
 from hermes_codex_router.state_errors import StateError
 from tests import test_claude_correction_worker as worker
+from tests import test_claude_host_images as images
 from tests import test_claude_stream_stability as stream
 
 CUT = (
@@ -212,23 +213,77 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
                         s.feed(s.lifecycle("completed"))
                     s.finish(returncode=int(case == "failed_exit"))
 
+    def test_prior_assistant_or_early_completion_cannot_prove_a_new_result(self) -> None:
+        for case in ("prior", "early_completion", "fresh_duplicate"):
+            with self.subTest(case=case):
+                s = stream.ClaudeStreamStabilityTests()
+                s.setUp()
+                first, note, reply, result = continuation(s.identifier)
+                s.feed(s.lifecycle("queued"), s.lifecycle("started"))
+                if case == "prior":
+                    # The same old request and text reappear under a fresh event UUID.
+                    s.feed(continuation(s.identifier)[2])
+                s.feed(s.replay(), first)
+                with self.assertRaises(ClaudeStreamError):
+                    s.feed(note)
+                    if case == "early_completion":
+                        s.feed(s.lifecycle("completed"))
+                    if case == "fresh_duplicate":
+                        s.feed(continuation(s.identifier)[1])
+                    s.feed(reply, result)
+                    if case != "early_completion":
+                        s.feed(s.lifecycle("completed"))
+                    s.finish()
+                self.assertEqual(s.channel.results, [])
+
+    def test_no_image_input_or_tool_policy_bypass(self) -> None:
+        s = stream.ClaudeStreamStabilityTests()
+        s.setUp()
+        s.begin()
+        first, note, reply, result = continuation(s.identifier)
+        s.feed(first, note, *stream.image_events(), reply, result, s.lifecycle("completed"))
+        self.assertEqual(s.finish(), "Example complete")
+        channel = ClaudeCorrectionInput(
+            "Example request", stream.SESSION, images.callbacks([]), (images.image(),)
+        )
+        for state in ("queued", "started"):
+            channel.observe(s.lifecycle(state, command_uuid=channel.initial.uuid))
+        channel.observe({**json.loads(channel.initial_data), "isReplay": True})
+        first, note, *_ = continuation(channel.initial.uuid)
+        channel.observe(first)
+        with self.assertRaises(ClaudeStreamError):
+            channel.observe(note)
+
     def test_worker_saves_exactly_one_result_or_keeps_uncertainty_without_replay(self) -> None:
-        for stale in (False, True):
-            with self.subTest(stale=stale):
+        for case in ("normal", "missing", "prior", "premature"):
+            with self.subTest(case=case):
+                stale = case != "normal"
                 w = worker.ClaudeCorrectionWorkerTests()
                 w.setUp()
                 self.addCleanup(w.doCleanups)
                 parent = w.fixture.enqueue(1)
                 events = continuation("example-input")
-                if stale:
+                if case == "missing":
                     events.pop(2)
+                initial = [continuation("example-input")[2]] if case == "prior" else []
+                if case == "premature":
+                    events.insert(
+                        2,
+                        stream.native_event(
+                            "command_lifecycle", state="completed", command_uuid="example-input"
+                        ),
+                    )
                 adapter = w.script_adapter(
                     "first=json.loads(sys.stdin.readline()); identity=first['uuid']\n"
                     "def lifecycle(state): emit(dict(type='command_lifecycle',state=state,session_id=native,command_uuid=identity,uuid=str(uuid.uuid4())))\n"
-                    "lifecycle('queued');lifecycle('started');emit(dict(first,isReplay=True))\n"
+                    "lifecycle('queued');lifecycle('started')\n"
+                    f"for e in json.loads({json.dumps(initial)!r}.replace('example-input',identity)):\n"
+                    "    emit(dict(e,session_id=native))\n"
+                    "emit(dict(first,isReplay=True))\n"
                     f"for e in json.loads({json.dumps(events)!r}.replace('example-input',identity)):\n"
                     "    emit(dict(e,session_id=native))\n"
-                    "lifecycle('completed');assert sys.stdin.read()==''\n"
+                    + ("" if case == "premature" else "lifecycle('completed')\n")
+                    + "assert sys.stdin.read()==''\n"
                 )
                 runner = w.worker(adapter)
                 self.assertTrue(runner.run_cycle())

@@ -114,9 +114,15 @@ Answer it with a new message ID, different text and `end_turn`.
 exact reminder directly after the initial text replay and its bound assistant
 can keep the turn open. It grants no authority and contributes no receipt or
 result. Later inputs stay queued. The fresh response must match the terminal
-text, the result must name the original input and the command must complete.
-Without that evidence the attempt stays uncertain. This describes the observed
-protocol, not the cause of any particular historical interruption.
+text, the result must name the original input and the command must complete
+after the result. An assistant event before the replay disqualifies recovery,
+even if an old request reappears under a new event UUID. Without that evidence
+the attempt stays uncertain.
+
+When the CLI resumes mid-sentence, only the new text is the final result. The
+first text follows normal interim delivery rules and can be superseded. Joining
+the texts would duplicate content when the CLI starts its answer over. These
+observations do not establish the cause of historical interruptions.
 
 ## Refused synthetic events
 
