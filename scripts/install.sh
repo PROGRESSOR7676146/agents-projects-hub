@@ -1,7 +1,24 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# A read-only check must work even before configuration and on an existing
+# deployment. Use the system interpreter, isolated from the PATH under review.
+script_dir="${BASH_SOURCE[0]%/*}"
+if [[ "$script_dir" == "${BASH_SOURCE[0]}" ]]; then script_dir=.; fi
+repo_root="$(CDPATH= cd -- "$script_dir/.." && pwd)"
+check_codex() {
+  /usr/bin/python3 -I -B -S "$repo_root/src/hermes_codex_router/codex_discovery.py"
+}
+
+if (( $# )); then
+  if [[ $# == 1 && $1 == --check-codex ]]; then
+    check_codex
+    exit 0
+  fi
+  echo "Usage: install.sh [--check-codex]" >&2
+  exit 2
+fi
+
 data_root="${XDG_DATA_HOME:-$HOME/.local/share}/agents-projects-hub"
 config_root="${XDG_CONFIG_HOME:-$HOME/.config}/agents-projects-hub"
 systemd_root="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -14,6 +31,7 @@ if [[ -e "$systemd_root/agents-projects-hub.service" ]]; then
   exit 2
 fi
 
+check_codex || echo "Codex observation unavailable. Continuing setup." >&2
 python3 -m venv "$data_root/venv"
 "$data_root/venv/bin/python" -m pip install --upgrade pip
 "$data_root/venv/bin/python" -m pip install "${repo_root}[provisioning]"

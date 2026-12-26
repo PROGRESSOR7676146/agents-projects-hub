@@ -670,7 +670,7 @@ def _pilot_command(args: argparse.Namespace) -> int:
 
 
 def _doctor_command(args: argparse.Namespace) -> int:
-    result = run_doctor(load_hub_config(args.config))
+    result = run_doctor(load_hub_config(args.config), include_codex_comparison=True)
     _print(result)
     return 0 if result["ok"] else 1
 

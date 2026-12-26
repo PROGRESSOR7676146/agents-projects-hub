@@ -176,9 +176,11 @@ Owner requests of 2026-11-18, taken up after the 0.11.24 deployment, in order:
    are exempt; a separate later turn, a foreign parent or session, an unconfirmed
    or ambiguous follow-up and any other turn's steer still close the card.
    Released as 0.11.47; installation waits for the owner's request.
-5. Shared provider tools ([ADR 0152](../decisions/0152-shared-host-cli.md)). Begin with read-only discovery of
-   the user's Codex, server, fallback and rescue commands, including a machine
-   without a host updater. Make differences visible before any activation.
+5. Shared provider tools ([ADR 0152](../decisions/0152-shared-host-cli.md)).
+   [Read-only Codex discovery](CODEX_CLI_STORE.md#read-only-discovery) covers
+   setup, the caller's PATH, the visible listener and the configured fallback.
+   Next cover recovery launchers, service search paths, verified package and
+   helper identities, and a machine without a host updater.
    Prove adoption and rollback on isolated user services, then integrate the
    host updater. Reuse [Codex qualification](CODEX_CLI_STORE.md) and the Claude
    gate without making the user's command follow a Hub-only copy. Follow the

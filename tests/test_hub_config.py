@@ -85,6 +85,33 @@ class HubConfigTests(unittest.TestCase):
         self.assertEqual(config.terminal.backend, "auto")
         self.assertNotIn("secret-token-value", path.read_text(encoding="utf-8"))
 
+    def test_doctor_compares_resolved_stdio_without_running_it_or_creating_state(self) -> None:
+        launcher = self.base / "codex"
+        target = self.base / "opaque"
+        marker = self.base / "invoked"
+        target.write_text('#!/bin/sh\n: > "$HOME/invoked"\n', encoding="utf-8")
+        target.chmod(0o700)
+        launcher.symlink_to(target)
+        config = self.write_config(codex_stdio_executable=str(launcher))
+        environment = {"HOME": str(self.base), "PATH": str(self.base)}
+        with patch.dict(os.environ, environment):
+            for _ in range(2):
+                with redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(cli.main(["doctor", str(config)]), 1)
+                report = json.loads(output.getvalue())
+                self.assertFalse(report["ok"])  # Deliberately absent Hub state.
+                comparison = report["codex_comparison"]
+                self.assertEqual(comparison["terminal"]["status"], "unverified")
+                self.assertEqual(comparison["stdio"]["status"], "unverified")
+                self.assertEqual(comparison["comparisons"]["terminal_stdio"], "unknown")
+                self.assertNotIn(str(self.base), json.dumps(comparison))
+            self.assertFalse(marker.exists())
+            self.assertFalse((self.base / "state.db").exists())
+            target.unlink()
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.main(["doctor", str(config)]), 2)
+            self.assertIn("codex_stdio_executable", json.loads(output.getvalue())["error"])
+
     def test_rejects_boolean_owner_id(self) -> None:
         """A JSON boolean must not normalize into Telegram owner identity 1."""
         with self.assertRaisesRegex(HubConfigError, "owner_user_ids"):
