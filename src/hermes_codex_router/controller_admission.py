@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -15,7 +16,7 @@ from .incoming_materials import (
     IncomingMaterialDraft,
     receive_incoming_materials,
 )
-from .input_recipient import refuse_before_activation, refuse_if_connected
+from .input_recipient import refuse_before_activation, refuse_if_connected, retain_refusal
 from .provider_queue_capacity import QueueCapacityConfig
 from .state import (
     HubState,
@@ -101,7 +102,9 @@ class DurableProviderAdmission:
         prepare_task_notices: bool = False,
         queue_capacity: QueueCapacityConfig | None = None,
         telegram_ingress_identity: str | None = None,
+        retain_refusal: Callable[[TopicMessage], None] | None = None,
     ) -> None:
+        self.retain_refusal = retain_refusal
         self.config = config
         self.state = state
         self.telegram = telegram
@@ -381,6 +384,7 @@ class DurableProviderAdmission:
                 request.topic.topic_id,
                 request.session.session_id,
                 self.observer_agent_id,
+                self.retain_refusal,
             )
         except sqlite3.Error as exc:
             return DurableAdmissionFailure("enqueue_uncommitted", exc)
@@ -449,6 +453,7 @@ def controller_provider_admission(
         state_path=config.state_path,
         observer_agent_id=service.agent.agent_id,
         telegram_ingress_identity=service._telegram_group_ingress(message),
+        retain_refusal=partial(retain_refusal, service),
         message_batch_quiet_ms=config.message_batch_quiet_ms,
         message_batch_max_ms=config.message_batch_max_ms,
         queue_capacity=QueueCapacityConfig(

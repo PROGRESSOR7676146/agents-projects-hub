@@ -36,8 +36,9 @@ def deliver_root_blocker_notice(
     sender_id: str,
     *,
     now: datetime | None = None,
+    refusals_in: tuple[int, int] | None = None,
 ) -> BlockerSendResult:
-    notice = state.lease_root_blocker_notice(sender_id, now=now)
+    notice = state.lease_root_blocker_notice(sender_id, now=now, refusals_in=refusals_in)
     if notice is None:
         return BlockerSendResult(False)
     try:
