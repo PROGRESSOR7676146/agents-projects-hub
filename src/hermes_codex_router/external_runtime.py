@@ -20,7 +20,13 @@ if TYPE_CHECKING:
     from .acp_queue import AcpQueue
 
 from .antigravity_model import launch_arguments, request_served
-from .antigravity_stream import AntigravityProcess, Progress, StreamError
+from .antigravity_stream import (
+    AntigravityProcess,
+    PrintFailure,
+    PrintResult,
+    Progress,
+    StreamError,
+)
 from .claude_cli_capabilities import (
     ClaudeCliCapabilities,
     ClaudeCliCapabilityError,
@@ -68,7 +74,7 @@ Run = Callable[..., subprocess.CompletedProcess[str]]
 
 
 class ExternalRuntimeError(RuntimeError):
-    pass
+    print_failure: PrintFailure | None = None
 
 
 class ProviderLimitError(ExternalRuntimeError):
@@ -722,7 +728,10 @@ class ExternalCliAdapter:
                     on_quota_observation=on_quota_observation,
                 )
         if self._interrupt_requested.is_set() and not owned_claude:
-            raise ExternalTurnInterrupted(f"{self.runtime} turn interrupted by user")
+            interrupted = ExternalTurnInterrupted(f"{self.runtime} turn interrupted by user")
+            if isinstance(result, PrintResult):
+                interrupted.print_failure = PrintFailure.INTERRUPTED
+            raise interrupted
         if detected_limit:
             raise ProviderLimitError(detected_limit[0])
         return self._parse_result(
@@ -1441,7 +1450,10 @@ class ExternalCliAdapter:
                         "Antigravity is unavailable from the computer's current network location.",
                     )
             if self.runtime == "antigravity":
-                raise ExternalRuntimeError("Antigravity returned no verified result")
+                failure = ExternalRuntimeError("Antigravity returned no verified result")
+                if isinstance(result, PrintResult):
+                    failure.print_failure = result.failure
+                raise failure
             raise ExternalRuntimeError(f"{self.runtime} failed safely: {detail}")
         values = _json_values(result.stdout)
         if not values:

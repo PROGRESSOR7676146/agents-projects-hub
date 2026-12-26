@@ -11,6 +11,10 @@ and releases use semantic versioning while the public API is still evolving.
 - Offer delivery choices on queue reminders as well as the first warning.
   This requires schema 67, a compatible rollback build and archive support.
   The 0.11.82 release stays on schema 66.
+- Explain Antigravity direct chat failures with fixed, private-data-free
+  reasons. Distinguish an interrupted wait or Hub deadline from a missing
+  result, invalid stream, reported failure or early CLI exit. Keep existing
+  provider limit and route notices. Failed requests are never retried automatically.
 
 ## [0.11.82] - 2026-12-25
 
