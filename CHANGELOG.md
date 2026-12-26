@@ -5,19 +5,19 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
-- Keep a Claude turn open when the CLI continues an interrupted first text
-  response. Require a fresh answer and matching completion before delivery.
-
 - Offer delivery choices on queue reminders as well as the first warning.
   This requires schema 67, a compatible rollback build and archive support.
-  The 0.11.82 release stays on schema 66.
-- Explain Antigravity direct chat failures with fixed, private-data-free
-  reasons. Distinguish an interrupted wait or Hub deadline from a missing
-  result, invalid stream, reported failure or early CLI exit. Keep existing
-  provider limit and route notices. Failed requests are never retried automatically.
+  The 0.11.82 and 0.11.83 releases stay on schema 66.
 
-- Recheck the delivery queue between typing indicators so a new answer
-  waits for at most one topic’s activity refresh in the current cycle.
+## [0.11.83] - 2026-12-26
+
+- Keep the opening of an interrupted Claude answer when the CLI proves it
+  continued the same turn. Show distinct fragments together and a complete
+  restart only once. Accept strictly validated native lifecycle timestamps.
+- Explain failed Antigravity print turns in direct chats using fixed reasons
+  without private details or automatic retries.
+- Recheck the Telegram delivery queue between typing requests so a ready
+  answer waits for at most one activity refresh. Schema 66 is unchanged.
 
 ## [0.11.82] - 2026-12-25
 

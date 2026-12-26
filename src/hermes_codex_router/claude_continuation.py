@@ -7,7 +7,7 @@ treat it as an input receipt, permission, result, or instruction to retry.
 from __future__ import annotations
 
 from .claude_input_lifecycle import ClaudeInputLifecycle, is_event_uuid, is_native_timestamp
-from .claude_stream import ClaudeStreamError
+from .claude_stream import MAX_CLAUDE_VISIBLE_CHARACTERS, ClaudeStreamError
 
 # Exact Claude Code 2.1.357/358 protocol literals. No variable text is allowed.
 _REMINDERS = (
@@ -66,6 +66,8 @@ class ClaudeContinuation:
         self._assistant_seen = False
         self._previous_request: str | None = None
         self._first_request: str | None = None
+        self._prefix: str = ""
+        self._prefix_id: str | None = None
         self._reply: str | None = None
         self._seen: set[str] = {lifecycle.initial_uuid}
 
@@ -135,7 +137,8 @@ class ClaudeContinuation:
         ):
             return False
         if after_replay and first_assistant and bound and (answer := _text(event)):
-            self._previous_request = answer[0]
+            self._previous_request, self._prefix = answer
+            self._prefix_id = identity if isinstance(identity, str) else None
         if (
             previous is None
             or kind != "user"
@@ -151,6 +154,25 @@ class ClaudeContinuation:
         self._first_request = previous
         self.active = True
         return True
+
+    def holds_for_result(self, message_id: str) -> bool:
+        # The exact reminder precedes the first possible progress promotion.
+        return self.active and message_id == self._prefix_id
+
+    def visible_result(self) -> str:
+        """Only after the original result matched the fresh assistant verbatim."""
+        assert self.active and self._reply is not None
+        prefix, tail = self._prefix.strip(), self._reply.strip()
+        if tail.startswith(prefix):
+            return tail
+        # A fence split across requests can turn a quoted example into a command.
+        # Keep the text verbatim, but never put a control line last after joining.
+        text = f"{prefix}\n\n[Продолжение ответа Claude]\n\n{tail}"
+        if tail.rsplit("\n", 1)[-1].lstrip().startswith("[["):
+            text += "\n\n[Конец продолжения Claude]"
+        if len(text) > MAX_CLAUDE_VISIBLE_CHARACTERS:
+            raise ClaudeStreamError("claude continuation result exceeded its limit")
+        return text
 
     def finish(self) -> None:
         if self.active and self.lifecycle.history.get(self.lifecycle.initial_uuid) != [
