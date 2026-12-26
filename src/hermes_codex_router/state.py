@@ -887,9 +887,13 @@ class HubState(HubStateFacade):
         return persistent_root_blocker(self._connection, topic_id=topic_id)
 
     def lease_root_blocker_notice(
-        self, sender_id: str, *, now: datetime | None = None
+        self,
+        sender_id: str,
+        *,
+        now: datetime | None = None,
+        refusals_in: tuple[int, int] | None = None,
     ) -> RootBlockerNotice | None:
-        return self._root_blocker_state.lease_notice(sender_id, now=now)
+        return self._root_blocker_state.lease_notice(sender_id, now=now, refusals_in=refusals_in)
 
     def complete_root_blocker_notice(self, notice: RootBlockerNotice, message_id: int) -> None:
         self._root_blocker_state.complete_notice(notice, message_id)

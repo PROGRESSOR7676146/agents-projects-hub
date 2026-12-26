@@ -735,8 +735,14 @@ class RootBlockerState:
             return chosen
 
     def lease_notice(
-        self, sender_id: str, *, now: datetime | None = None
+        self,
+        sender_id: str,
+        *,
+        now: datetime | None = None,
+        refusals_in: tuple[int, int] | None = None,
     ) -> RootBlockerNotice | None:
+        """Lease the oldest due notice, or only an input refusal in this chat ID range."""
+        low, high = refusals_in or (None, None)
         current = (now or datetime.now(timezone.utc)).isoformat()
         with self.transaction():
             self.db.execute(
@@ -747,8 +753,11 @@ class RootBlockerState:
             )
             row = self.db.execute(
                 """SELECT * FROM hub_blocker_outbox WHERE status='pending'
-                   AND available_at<=? ORDER BY created_at,outbox_id LIMIT 1""",
-                (current,),
+                   AND available_at<=?
+                   AND (? IS NULL OR (event_key GLOB 'input_refused:*'
+                                      AND chat_id BETWEEN ? AND ?))
+                   ORDER BY created_at,outbox_id LIMIT 1""",
+                (current, low, low, high),
             ).fetchone()
             if row is None:
                 return None
