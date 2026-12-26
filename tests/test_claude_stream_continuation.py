@@ -5,13 +5,18 @@ from __future__ import annotations
 import json
 import unittest
 
+from hermes_codex_router.agent_mail import extract_letter
 from hermes_codex_router.claude_corrections import ClaudeCorrectionInput, ClaudeInputFrame
 from hermes_codex_router.claude_stream import ClaudeStreamError
+from hermes_codex_router.reply_choices import extract_reply_choices
+from hermes_codex_router.session_handoff import extract_handoff
 from hermes_codex_router.state_errors import StateError
 from tests import test_claude_correction_worker as worker
 from tests import test_claude_host_images as images
 from tests import test_claude_stream_stability as stream
 
+BOUNDARY = "\n\n[Продолжение ответа Claude]\n\n"
+COMBINED = f"Example partial{BOUNDARY}Example complete"
 CUT = (
     "Your response above was cut off mid-stream. Resume directly from where it stops — "
     "no apology, no recap. If none of it survived, answer the request from the start."
@@ -77,8 +82,48 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
                 s.channel.callbacks.claim = lambda: self.fail("keep new work queued")
                 self.assertIsNone(s.channel.poll())
                 s.feed(reply, result, s.lifecycle("completed"))
-                self.assertEqual(s.finish(), "Example complete")
+                self.assertEqual(s.finish(), COMBINED)
                 self.assertEqual(s.receipts, [s.identifier])
+
+    def recovered(self, prefix: str, tail: str) -> str:
+        s = stream.ClaudeStreamStabilityTests()
+        s.setUp()
+        items = []
+        s.reader.on_visible_assistant = items.append
+        s.begin()
+        first, note, reply, result = continuation(s.identifier)
+        first["message"]["content"][0]["text"] = prefix
+        reply["message"]["content"][0]["text"] = result["result"] = tail
+        s.feed(first, note, reply, result, s.lifecycle("completed"))
+        answer = s.finish()
+        self.assertEqual(s.channel.results[0]["result"], tail)
+        self.assertEqual([(i.text, i.interim) for i in items], [(prefix, False), (tail, False)])
+        return answer
+
+    def test_split_response_is_retained_once_without_guessing_overlap(self) -> None:
+        self.assertEqual(self.recovered(" Начало \n", "\nконец. "), f"Начало{BOUNDARY}конец.")
+        self.assertEqual(self.recovered("abc def", "def ghi"), f"abc def{BOUNDARY}def ghi")
+        self.assertEqual(self.recovered(" abc \n", "\nabc "), "abc")
+        self.assertEqual(self.recovered(" abc \n", "abc def"), "abc def")
+        for prefix, tail in ((" \n", "answer"), ("prefix", "\n ")):
+            with self.subTest(prefix=prefix), self.assertRaises(ClaudeStreamError):
+                self.recovered(prefix, tail)
+
+    def test_split_text_cannot_create_controls_or_mail_but_a_full_restart_keeps_them(self) -> None:
+        for marker in ("[[handoff]]", "[[choices: A | B]]", "[[letter: a-0123456789 | a.md]]"):
+            with self.subTest(marker=marker):
+                # Two opposite fence boundaries would turn a quoted example into a command.
+                answer = self.recovered("Example\n~~~", f"~~~\n{marker}\n ")
+                self.assertIn(marker, answer)
+                self.assertIsNone(extract_letter(answer).directive)
+                self.assertIsNone(extract_handoff(answer))
+                self.assertFalse(extract_reply_choices(answer)[1])
+                fresh = f"Example complete\n{marker}"
+                self.assertEqual(self.recovered("Example", fresh), fresh)
+
+    def test_split_result_must_fit_the_existing_visible_limit(self) -> None:
+        with self.assertRaises(ClaudeStreamError):
+            self.recovered("a" * 100_000, "b" * 100_000)
 
     def test_imitation_or_unbound_continuation_still_fails_closed(self) -> None:
         for case in (
@@ -242,7 +287,7 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
         s.begin()
         first, note, reply, result = continuation(s.identifier)
         s.feed(first, note, *stream.image_events(), reply, result, s.lifecycle("completed"))
-        self.assertEqual(s.finish(), "Example complete")
+        self.assertEqual(s.finish(), COMBINED)
         channel = ClaudeCorrectionInput(
             "Example request", stream.SESSION, images.callbacks([]), (images.image(),)
         )
@@ -296,7 +341,14 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
                         runner.state.get_provider_result(parent)
                 else:
                     result = runner.state.get_provider_result(parent)
-                    self.assertEqual(result.visible_response, "Example complete")
+                    self.assertEqual(result.visible_response, COMBINED)
+                    self.assertEqual(
+                        runner.state._connection.execute(
+                            "SELECT count(*) FROM provider_progress_deliveries WHERE job_id=?",
+                            (parent,),
+                        ).fetchone()[0],
+                        0,
+                    )
                     self.assertEqual(
                         runner.state._connection.execute(
                             "SELECT count(*) FROM telegram_outbox"

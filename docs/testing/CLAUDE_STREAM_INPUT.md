@@ -119,10 +119,20 @@ after the result. An assistant event before the replay disqualifies recovery,
 even if an old request reappears under a new event UUID. Without that evidence
 the attempt stays uncertain.
 
-When the CLI resumes mid-sentence, only the new text is the final result. The
-first text follows normal interim delivery rules and can be superseded. Joining
-the texts would duplicate content when the CLI starts its answer over. These
-observations do not establish the cause of historical interruptions.
+The initial text stays in the local journal. Once the reminder is verified,
+the reader withholds that message alone from interim delivery before the next
+request can promote it. Check the saved result and one outbox row with no
+progress delivery for the opening. A response that starts again with the same
+opening, ignoring surrounding whitespace, appears once with its original
+controls. Otherwise the result shows both texts separated by a continuation
+label. A trailing control line stays literal in this combined answer, including
+when a code fence spans the interruption. Reject empty fragments and results
+that exceed the existing size limit. These fixtures do not establish the cause
+of historical interruptions.
+
+The lifecycle tests in `tests.test_claude_corrections` cover both the earlier
+command shape and the optional millisecond UTC `written_at` field emitted by
+2.1.357. Event order and exact identities still establish command boundaries.
 
 ## Refused synthetic events
 

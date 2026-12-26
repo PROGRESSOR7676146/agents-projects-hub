@@ -259,6 +259,8 @@ class ClaudeCorrectionInput:
             if len(aggregate) > MAX_CLAUDE_VISIBLE_CHARACTERS:
                 raise ClaudeStreamError("claude aggregate result exceeded its limit")
             event["result"] = aggregate
+        elif self.continuation.active:
+            event["result"] = self.continuation.visible_result()
         return True
 
     def diagnostic(self, event: dict[str, object]) -> str:
