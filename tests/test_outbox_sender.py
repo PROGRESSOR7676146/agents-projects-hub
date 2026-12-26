@@ -24,6 +24,7 @@ from hermes_codex_router.project_onboarding import ProjectOnboardingStore
 from hermes_codex_router.root_blockers import persistent_root_blocker
 from hermes_codex_router.service import ProjectHubService
 from hermes_codex_router.state import HubState, StateError
+from hermes_codex_router.state_provider_jobs import ProviderChatActivity
 from hermes_codex_router.telegram import TelegramError
 
 
@@ -734,6 +735,76 @@ class TelegramOutboxSenderTests(unittest.TestCase):
             self.assertEqual(sender.state.get_provider_job(agy_first).status, "completed")
         finally:
             sender.close()
+
+    def test_result_arriving_during_typing_precedes_remaining_actions(self) -> None:
+        typing, delivery = Bot(), Bot()
+        sender = self.sender(opencode=typing, antigravity=delivery)
+        self.addCleanup(sender.close)
+        pending = tuple(
+            ProviderChatActivity("opencode", -1001234567890, i, i) for i in range(2, 10)
+        )
+        jobs: list[str] = []
+
+        def slow_action(*_args: object) -> None:
+            if not jobs:
+                jobs.append(self.ready_outbox("antigravity", 88))
+            raise TelegramError("timeout", operation="chat_action", failure_class="network_timeout")
+
+        with (
+            patch.object(sender.state, "provider_chat_activities", return_value=pending),
+            patch.object(typing, "send_chat_action", side_effect=slow_action) as action,
+        ):
+            sender.run_cycle()
+            self.assertTrue(sender.run_cycle())
+            self.assertEqual(action.call_count, 1)
+            self.assertEqual(len(delivery.sent), 1)
+            row = sender.state.get_telegram_outbox_for_job(jobs[0])
+            self.assertEqual((row.status, row.attempt_count), ("delivered", 1))
+            self.assertIsNone(sender._transport_error)
+
+    def test_typing_fairness_survives_slow_requests_and_topic_churn(self) -> None:
+        bot = Bot()
+        sender = self.sender(opencode=bot, antigravity=Bot())
+        self.addCleanup(sender.close)
+        a, b, c, d = (ProviderChatActivity("opencode", -1001234567890, i, i) for i in range(2, 6))
+        with patch.object(sender.state, "provider_chat_activities") as activities:
+            activities.return_value = (a, b, c)
+            sender._refresh_chat_actions(now_monotonic=0)
+            # Remove a waiting topic and insert another before the overdue topics.
+            activities.return_value = (d, a, c)
+            for tick in (10, 20, 30, 40, 50, 60):
+                sender._refresh_chat_actions(now_monotonic=tick)
+            self.assertEqual([action[1] for action in bot.actions], [2, 4, 2, 5, 4, 2, 5])
+            activities.return_value = ()
+            self.assertFalse(sender._refresh_chat_actions(now_monotonic=61))
+            activities.return_value = (d,)
+            self.assertFalse(sender._refresh_chat_actions(now_monotonic=62))
+            self.assertEqual(len(bot.actions), 8)
+
+    def test_typing_fast_poll_drains_then_idles_and_recovers_exact_topic(self) -> None:
+        bot = Bot()
+        sender = self.sender(opencode=bot, antigravity=Bot())
+        self.addCleanup(sender.close)
+        group = ProviderChatActivity("opencode", -1001234567890, 2, 3)
+        private = ProviderChatActivity("opencode", 123456789, 1, 4)
+        refresh = sender._refresh_chat_actions
+        event = sender.state.latest_runtime_event
+        with (
+            patch.object(sender.state, "provider_chat_activities", return_value=(group, private)),
+            patch.object(
+                bot, "send_chat_action", side_effect=[TimeoutError(), None, None]
+            ) as action,
+        ):
+            self.assertTrue(refresh(now_monotonic=10))
+            self.assertIsNotNone(event("outbox", "chat_action_error"))
+            self.assertFalse(refresh(now_monotonic=11))
+            self.assertEqual(bot.drafts, [(123456789, 1, 4, "")])
+            self.assertIsNone(event("outbox", "chat_action_recovered"))
+            self.assertFalse(refresh(now_monotonic=13.9))
+            self.assertEqual(action.call_count, 2)
+            self.assertFalse(refresh(now_monotonic=14))
+            action.assert_called_with(group.chat_id, group.thread_id)
+            self.assertIsNotNone(event("outbox", "chat_action_recovered"))
 
     def test_accepted_work_refreshes_provider_typing_indicator(self) -> None:
         self.ready_outbox("opencode", 9)
