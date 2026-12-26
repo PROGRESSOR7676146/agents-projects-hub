@@ -5,6 +5,9 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+- Keep a Claude turn open when the CLI continues an interrupted first text
+  response. Require a fresh answer and matching completion before delivery.
+
 - Offer delivery choices on queue reminders as well as the first warning.
   This requires schema 67, a compatible rollback build and archive support.
   The 0.11.82 release stays on schema 66.

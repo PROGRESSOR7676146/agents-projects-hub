@@ -18,8 +18,13 @@ def _command_shape(event: dict[str, object]) -> bool:
     # command IDs establish the boundary between a correction and a later turn.
     if event.keys() == _COMMAND_KEYS:
         return True
-    stamp = event.get("written_at")
-    if event.keys() != _COMMAND_KEYS | {"written_at"} or not isinstance(stamp, str):
+    return event.keys() == _COMMAND_KEYS | {"written_at"} and is_native_timestamp(
+        event.get("written_at")
+    )
+
+
+def is_native_timestamp(stamp: object) -> bool:
+    if not isinstance(stamp, str):
         return False
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", stamp):
         return False
