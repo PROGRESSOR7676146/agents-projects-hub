@@ -100,6 +100,26 @@ with matching tool identity and dimensions. It cannot acknowledge a submitted
 input or complete a turn. The fictional worker test also checks a single saved
 failure notice and retained execution uncertainty when the stream lacks proof.
 
+## Native continuation after interrupted text
+
+In an offline Messages fixture with Claude Code 2.1.357 and 2.1.358, end the first
+SSE response after a text `content_block_stop`, before `message_delta`. In two
+other cases, send the complete stream with `stop_reason` set to `max_tokens` or
+`model_context_window_exceeded`. A normal `end_turn` is the control. All four
+emit the same initial assistant shape with a null stop reason. Only the first
+three emit a fixed synthetic reminder and send another request in that process.
+Answer it with a new message ID, different text and `end_turn`.
+
+`tests.test_claude_stream_continuation` replays these reduced streams. Only an
+exact reminder directly after the initial text replay and its bound assistant
+can keep the turn open. It grants no authority and contributes no receipt or
+result. Later inputs stay queued. The fresh response must match the terminal
+text, the result must name the original input and the command must complete.
+Without that evidence the attempt stays uncertain. This describes the observed
+protocol, not the cause of any particular historical interruption.
+
+## Refused synthetic events
+
 Any other main-turn synthetic user event is refused. Its saved job detail adds
 fixed protocol labels: whether an image note was expected and matched, the block
 count, the ID category, the preceding event kind and an earlier compaction. It
