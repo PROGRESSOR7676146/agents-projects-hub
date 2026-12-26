@@ -16,9 +16,10 @@ from .root_blockers import persistent_root_blocker
 from .state_errors import StateError
 from .state_values import _timestamp
 from .telegram_quoted_context import FORWARDED_PART_SEPARATOR
+from .topic_recipient import RecipientChanged, connected_instead
 
 if TYPE_CHECKING:
-    from .state import HubState
+    from .state import HubState, SessionRecord
 
 BATCH_PAYLOAD_LIMIT = 20000
 
@@ -169,6 +170,68 @@ class BatchPartState:
             (combined, _timestamp(next_attempt), timestamp, job_id),
         )
         return True
+
+    def record_forward_in_transaction(
+        self,
+        *,
+        topic_id: int,
+        chat_id: int,
+        message_id: int,
+        observer: str,
+        text: str,
+        materials: Sequence[IncomingMaterialDraft],
+        session: SessionRecord | None,
+        batch_ms: tuple[int, int],
+        telegram_ingress_identity: str | None,
+        timestamp: str,
+    ) -> None:
+        """Join the collecting turn or keep the forward as passive topic context."""
+        connection = self.state._connection
+        if session is not None and connected_instead(connection, topic_id, session.session_id):
+            raise RecipientChanged("Исполнитель изменился. Проверьте /status.")
+        if batch_ms[0] > 0 and self.join_forward_in_transaction(
+            topic_id=topic_id,
+            chat_id=chat_id,
+            message_id=message_id,
+            text=text,
+            materials=materials,
+            quiet_ms=batch_ms[0],
+            max_ms=batch_ms[1],
+            telegram_ingress_identity=telegram_ingress_identity,
+        ):
+            return
+        connection.execute(
+            "INSERT INTO observed_messages VALUES (?, ?, ?, ?)",
+            (chat_id, message_id, observer, timestamp),
+        )
+        connection.execute(
+            """INSERT INTO external_turn_excerpts
+               (topic_id, agent_id, provider_session_id, model, provider,
+                user_excerpt, response_excerpt, created_at, source_message_id)
+               VALUES (?, 'forwarded-quote', '', 'quoted-context', 'telegram',
+                       'Forwarded message', ?, ?, ?)""",
+            (topic_id, text, timestamp, message_id),
+        )
+        self.state._insert_incoming_materials(
+            job_id=None,
+            topic_id=topic_id,
+            chat_id=chat_id,
+            message_id=message_id,
+            agent_id=None if session is None else session.agent_id,
+            session_id=None if session is None else session.session_id,
+            session_generation=None if session is None else session.generation,
+            materials=materials,
+            timestamp=timestamp,
+            origin="forward",
+        )
+        connection.execute(
+            """DELETE FROM external_turn_excerpts
+               WHERE topic_id = ? AND turn_id NOT IN (
+                 SELECT turn_id FROM external_turn_excerpts
+                 WHERE topic_id = ? ORDER BY turn_id DESC LIMIT 100
+               )""",
+            (topic_id, topic_id),
+        )
 
     def join_forward_in_transaction(
         self,

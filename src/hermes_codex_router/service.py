@@ -10,6 +10,7 @@ import time
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, cast
 
 from .catalog_refresh import native_codex_catalog_source
@@ -79,6 +80,16 @@ from .ingress_decisions import (
     decide_ingress,
 )
 from .inline_codex_execution import commit_inline_codex_completion, run_inline_codex_turn
+from .input_recipient import (
+    SELECTION_LOST,
+    InputRefused,
+    bind_recipient,
+    deliver_inline_refusal,
+    polling_loop_owns_refusals,
+    refuse_if_connected,
+    remember_recipient,
+    retain_refusal,
+)
 from .local_transfer import LocalTransferError, session_resume_command
 from .maintenance_ingress import record_poll_stop, wait_before_polling
 from .model_selection import (
@@ -155,6 +166,7 @@ from .topic_panel_controller import (
     PANEL_CALLBACK_PREFIX,
     handle_topic_panel_callback,
 )
+from .topic_recipient import RecipientChanged
 from .topic_titles import observe_forum_event
 from .turn_observation import TurnObservation, owning_read_client
 from .worker_execution import (
@@ -689,6 +701,9 @@ class ProjectHubService:
                 if not self._uses_external_outbox_sender():
                     self._deliver_embedded_blocker_notice(self.state)
                 return True
+            if result.reason in {"session_connected", "input_before_session_activation"}:
+                self._deliver_input_refusal()
+                return True
             if result.reason == "topic_worktree":
                 from .topic_workspaces import WORKTREE_REFUSAL
 
@@ -702,11 +717,6 @@ class ProjectHubService:
             elif result.reason == "session_changed":
                 self._send_text(
                     message, "Исполнитель изменился. Сообщение не отправлено. Проверьте /status."
-                )
-            elif result.reason == "input_before_session_activation":
-                self._send_text(
-                    message,
-                    "This message predates activation of the attached session. Send a new request after /return.",
                 )
             else:
                 self._send_text(
@@ -780,6 +790,35 @@ class ProjectHubService:
             return False
         self._send_text(message, text)
         return True
+
+    def _refuse_if_connected(
+        self, message: TopicMessage, topic: TopicRecord, session_id: str | None
+    ) -> bool | None:
+        """Answer durably instead of routing the input to the session /connect put here."""
+        # Inline execution claims first. Only this process knows that nothing has started.
+        claimed = getattr(self, "_inline_claim", None) == (message.chat_id, message.message_id)
+        try:
+            refused = refuse_if_connected(
+                self.state,
+                message,
+                topic.topic_id,
+                session_id,
+                self.agent.agent_id,
+                partial(retain_refusal, self),
+                claimed=claimed,
+            )
+        except sqlite3.Error as exc:
+            raise QueueAcceptanceError("connected recipient has no durable disposition") from exc
+        if refused:
+            self._deliver_input_refusal()
+        return refused
+
+    def _deliver_input_refusal(self) -> None:
+        # The external sender delivers these notices only with a Hub bot.
+        if polling_loop_owns_refusals(self):
+            deliver_inline_refusal(self)
+        elif self.config.hub_bot is None or not self._uses_external_outbox_sender():
+            self._deliver_embedded_blocker_notice(self.state)
 
     def _reject_persistent_root_input(
         self, message: TopicMessage, topic: TopicRecord, session: SessionRecord
@@ -2806,6 +2845,8 @@ class ProjectHubService:
         )
         self._discard_terminal_materials(topic)
         active = self.state.active_session(topic.topic_id)
+        if remember_recipient(self, message, active):
+            return bool(self._refuse_if_connected(message, topic, SELECTION_LOST))
         from .controller_retry import ControllerRetryOrchestrator
 
         retry = ControllerRetryOrchestrator(
@@ -2878,24 +2919,38 @@ class ProjectHubService:
                     raise QueueAcceptanceError(
                         "forwarded Telegram material has no durable disposition"
                     ) from exc
-            if forwarded_session is None:
-                forwarded_session = self.state._sessions_state.open_empty_topic(
-                    topic.topic_id,
-                    self.agent.agent_id,
-                    self.agent.default_model,
-                    self.agent.default_effort,
+            try:
+                forwarded_session = bind_recipient(
+                    self,
+                    message,
+                    topic,
+                    lambda: (
+                        forwarded_session
+                        or self.state._sessions_state.open_empty_topic(
+                            topic.topic_id,
+                            self.agent.agent_id,
+                            self.agent.default_model,
+                            self.agent.default_effort,
+                        )
+                    ),
                 )
-            return self.state.record_forwarded_quote(
-                topic_id=topic.topic_id,
-                chat_id=message.chat_id,
-                message_id=message.message_id,
-                observer_agent_id=self.agent.agent_id,
-                text=forwarded_text(message.text, message.forward_origin),
-                materials=forwarded_materials,
-                session=forwarded_session,
-                batch_ms=(self.config.message_batch_quiet_ms, self.config.message_batch_max_ms),
-                telegram_ingress_identity=self._telegram_group_ingress(message),
-            )
+                return self.state.record_forwarded_quote(
+                    topic_id=topic.topic_id,
+                    chat_id=message.chat_id,
+                    message_id=message.message_id,
+                    observer_agent_id=self.agent.agent_id,
+                    text=forwarded_text(message.text, message.forward_origin),
+                    materials=forwarded_materials,
+                    session=forwarded_session,
+                    batch_ms=(self.config.message_batch_quiet_ms, self.config.message_batch_max_ms),
+                    telegram_ingress_identity=self._telegram_group_ingress(message),
+                )
+            except InputRefused as refused:
+                return refused.created
+            except RecipientChanged:
+                # Raised only after the forward's transaction proved the /connect conflict.
+                retain_refusal(self, message)
+                return bool(self._refuse_if_connected(message, topic, SELECTION_LOST))
         if isinstance(decision, EmergencyStopDecision):
             return stop_topic(self, message, topic)
         if isinstance(decision, ControlCommandDecision):
@@ -3394,15 +3449,25 @@ class ProjectHubService:
         if target_agent_id != self.agent.agent_id and not queue_mode:
             external = getattr(self, "external_services", {}).get(target_agent_id)
             return external.handle_update(update) if external is not None else False
-        if not queue_mode and not self.state.claim_message(
-            message.chat_id, message.message_id, observer_agent_id=self.agent.agent_id
-        ):
-            return False
-        session = (
-            self._ensure_default_session(topic)
-            if target_agent_id == self.agent.agent_id
-            else active
-        )
+        if not queue_mode:
+            if not self.state.claim_message(
+                message.chat_id, message.message_id, observer_agent_id=self.agent.agent_id
+            ):
+                return False
+            self._inline_claim = (message.chat_id, message.message_id)
+        try:
+            session = bind_recipient(
+                self,
+                message,
+                topic,
+                lambda: (
+                    self._ensure_default_session(topic)
+                    if target_agent_id == self.agent.agent_id
+                    else active
+                ),
+            )
+        except InputRefused as refused:
+            return refused.created
         if session is None or session.agent_id != target_agent_id:
             return self._refuse_claimed(message, "Исполнитель изменился. Проверьте /status.")
         if session.writer_mode == "local":
@@ -3542,6 +3607,7 @@ class ProjectHubService:
         empty_poll = False
         while not stop.is_set():
             self._publish_runtime_health()
+            deliver_inline_refusal(self)
             provisioning = getattr(getattr(self, "config", None), "project_provisioning", None)
             if ingress_identity == "hub" and getattr(provisioning, "enabled", False):
                 self.run_project_onboarding_outbox_cycle()

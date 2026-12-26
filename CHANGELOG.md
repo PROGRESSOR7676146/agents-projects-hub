@@ -7,7 +7,15 @@ and releases use semantic versioning while the public API is still evolving.
 
 - Offer delivery choices on queue reminders as well as the first warning.
   This requires schema 67, a compatible rollback build and archive support.
-  The 0.11.81 release stays on schema 66.
+  The 0.11.82 release stays on schema 66.
+
+## [0.11.82] - 2026-12-25
+
+- Stop silently losing a first topic message that arrives while `/connect`
+  finishes. When Hub detects the conflict, it does not pass the message to
+  the connected session. A failed write keeps the refusal in the running
+  Controller, including for forwarded messages. Inline delivery can retry
+  a saved warning without rerunning the request. Schema 66 is unchanged.
 
 ## [0.11.81] - 2026-12-25
 

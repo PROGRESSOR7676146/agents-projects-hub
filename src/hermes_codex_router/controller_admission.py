@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -14,6 +16,7 @@ from .incoming_materials import (
     IncomingMaterialDraft,
     receive_incoming_materials,
 )
+from .input_recipient import refuse_before_activation, refuse_if_connected, retain_refusal
 from .provider_queue_capacity import QueueCapacityConfig
 from .state import (
     HubState,
@@ -39,6 +42,7 @@ AdmissionRejection = Literal[
     "persistent_root_blocker",
     "codex_permission_selection_changed",
     "session_changed",
+    "session_connected",
 ]
 AdmissionFailureReason = Literal["material_download", "enqueue_uncommitted"]
 
@@ -98,7 +102,9 @@ class DurableProviderAdmission:
         prepare_task_notices: bool = False,
         queue_capacity: QueueCapacityConfig | None = None,
         telegram_ingress_identity: str | None = None,
+        retain_refusal: Callable[[TopicMessage], None] | None = None,
     ) -> None:
+        self.retain_refusal = retain_refusal
         self.config = config
         self.state = state
         self.telegram = telegram
@@ -157,6 +163,26 @@ class DurableProviderAdmission:
         request: DurableAdmissionRequest,
         *,
         writer_transfer_preflight: WriterTransferPreflight | None = None,
+    ) -> DurableAdmissionResult:
+        try:
+            result = self._admit(request, writer_transfer_preflight)
+        except StateError as exc:
+            refused = self._refuse_connected(request)
+            if refused is not None:
+                return refused
+            if isinstance(exc, RecipientChanged):
+                return self._changed_recipient(request)
+            raise
+        if isinstance(result, DurableAdmissionFailure) and result.reason == "enqueue_uncommitted":
+            refused = self._refuse_connected(request)
+            if refused is not None and not isinstance(refused, DurableAdmissionFailure):
+                return refused
+        return result
+
+    def _admit(
+        self,
+        request: DurableAdmissionRequest,
+        writer_transfer_preflight: WriterTransferPreflight | None,
     ) -> DurableAdmissionResult:
         message = request.message
         handoff = request.session_handoff
@@ -295,7 +321,7 @@ class DurableProviderAdmission:
                     rescue_recipient=recipient,
                 )
         except RecipientChanged:
-            return self._changed_recipient(request)
+            raise
         except CodexPermissionSelectionChanged as exc:
             if model_handoff:
                 return RejectedAdmission("codex_permission_selection_changed")
@@ -319,12 +345,7 @@ class DurableProviderAdmission:
                 # Leave the update unclaimed so ingress retries normal admission.
                 return DurableAdmissionFailure("enqueue_uncommitted", exc)
             if str(exc) == "input_before_session_activation":
-                self.state.claim_message(
-                    message.chat_id,
-                    message.message_id,
-                    observer_agent_id=self.observer_agent_id,
-                )
-                return RejectedAdmission("input_before_session_activation")
+                return self._refuse_before_activation(request)
             if request.take_local_writer:
                 return RejectedAdmission("local_transfer_changed")
             if handoff is not None:
@@ -349,6 +370,40 @@ class DurableProviderAdmission:
         ):
             return DuplicateAdmission()
         return RejectedAdmission("session_changed")
+
+    def _refuse_connected(
+        self, request: DurableAdmissionRequest
+    ) -> DuplicateAdmission | RejectedAdmission | DurableAdmissionFailure | None:
+        """Refuse an ordinary input whose session a finished /connect replaced."""
+        if request.session_handoff is not None:
+            return None
+        try:
+            refused = refuse_if_connected(
+                self.state,
+                request.message,
+                request.topic.topic_id,
+                request.session.session_id,
+                self.observer_agent_id,
+                self.retain_refusal,
+            )
+        except sqlite3.Error as exc:
+            return DurableAdmissionFailure("enqueue_uncommitted", exc)
+        if refused is None:
+            return None
+        return RejectedAdmission("session_connected") if refused else DuplicateAdmission()
+
+    def _refuse_before_activation(
+        self, request: DurableAdmissionRequest
+    ) -> DuplicateAdmission | RejectedAdmission | DurableAdmissionFailure:
+        try:
+            refused = refuse_before_activation(self.state, request.message, self.observer_agent_id)
+        except sqlite3.Error as exc:
+            return DurableAdmissionFailure("enqueue_uncommitted", exc)
+        return (
+            RejectedAdmission("input_before_session_activation")
+            if refused
+            else DuplicateAdmission()
+        )
 
     def _permission_refusal(
         self,
@@ -398,6 +453,7 @@ def controller_provider_admission(
         state_path=config.state_path,
         observer_agent_id=service.agent.agent_id,
         telegram_ingress_identity=service._telegram_group_ingress(message),
+        retain_refusal=partial(retain_refusal, service),
         message_batch_quiet_ms=config.message_batch_quiet_ms,
         message_batch_max_ms=config.message_batch_max_ms,
         queue_capacity=QueueCapacityConfig(

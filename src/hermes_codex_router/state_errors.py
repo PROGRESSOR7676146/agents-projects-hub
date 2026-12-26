@@ -5,6 +5,10 @@ class StateError(RuntimeError):
     pass
 
 
+class EmptyTopicSelectionLost(StateError):
+    """Another writer selected a session before the first message could."""
+
+
 class ControlScopeError(StateError):
     """Retained roots cannot establish one exact control scope."""
 

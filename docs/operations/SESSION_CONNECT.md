@@ -1,7 +1,7 @@
 # Saved Codex session connection
 
 Status: repository-complete; live acceptance pending  
-Last updated: 2026-09-12
+Last updated: 2026-12-25
 
 This procedure connects an existing Codex CLI or Codex VS Code/app conversation
 to one registered Telegram project topic. It invokes no model during selection
@@ -81,6 +81,15 @@ when marker activation commits.
   start `/connect` again. A Telegram send failure retries only that notice.
 - Stale selection or changed destination: start `/connect` again and review the
   new state.
+- First topic message while `/connect` finishes: if Hub detects that the session
+  changed before it accepted the message, it does not pass the message to the
+  connected session and reports the outcome. Check `/status`, then send the
+  message again if it is still needed.
+  A failed write keeps the refusal in the running Controller until it can
+  save the notice. Once saved, the notice survives a restart. If Telegram
+  took it but the confirmation was lost, a duplicate warning is possible.
+  Retrying the warning never starts the request. A crash before the refusal
+  is saved can still lose the warning.
 - Unknown marker send: do not repeat automatically. Inspect the target topic and
   current Hub status before starting a new explicit connection.
 - Unknown topic creation: inspect the registered group before another creation.
