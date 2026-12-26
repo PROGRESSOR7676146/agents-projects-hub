@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Callable, Mapping, TypedDict
 from .claude_permission_binding import require_claude_host_binding
 from .codex_control_predicates import control_owner_for_topic
 from .delivery_control_predicates import result_ready_control_reconciled
-from .state_errors import CodexPermissionSelectionChanged
+from .state_errors import CodexPermissionSelectionChanged, EmptyTopicSelectionLost
 from .state_handoff import (
     clear_model_handoff,
     model_handoff_source_generation,
@@ -551,7 +551,7 @@ class SessionsStateFacade:
         """A first message must not replace a concurrently selected recipient."""
         with self._transaction():
             if self._get_topic(topic_id).active_agent_id is not None:
-                raise self._state_error("Исполнитель темы изменился. Проверьте /status.")
+                raise EmptyTopicSelectionLost("Исполнитель темы изменился. Проверьте /status.")
             self._require_control_snapshot(topic_id, "")
             return self._select_session(topic_id, agent_id, model, effort, control_only=True)
 
