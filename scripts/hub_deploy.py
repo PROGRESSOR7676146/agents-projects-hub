@@ -8,6 +8,7 @@ import copy
 import decimal
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -29,7 +30,6 @@ try:
     from scripts import hub_claude_store as claude_store
     from scripts import hub_handoff_compat as handoff
 except ImportError:  # run as `python3.12 -I scripts/hub_deploy.py`: no script dir on sys.path
-    import importlib.util
 
     def _sibling(name: str) -> Any:
         spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
@@ -3749,6 +3749,40 @@ def _topic_change(before: bytes, after: bytes) -> tuple[tuple[str, ...], tuple[s
     return old, new
 
 
+_STDIO = "codex_stdio_executable"
+
+
+def _stdio_guard() -> Any:
+    # This opt-in operation requires the full reviewed checkout. Never import
+    # from a candidate, its directory or the installed user's search path.
+    source = Path(__file__).resolve().parents[1] / "src/hermes_codex_router/codex_stdio_guard.py"
+    spec = importlib.util.spec_from_file_location("codex_stdio_guard", source)
+    need(spec is not None and spec.loader is not None, "missing stdio guard source")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _check_stdio(before: bytes, after: bytes, tree: str) -> None:
+    left, right = _config_object(before), _config_object(after)
+    old, new = left.pop(_STDIO, None), right.pop(_STDIO, None)
+    need(
+        isinstance(old, str)
+        and isinstance(new, str)
+        and old != new
+        and str(Path(old)) == old
+        and str(Path(new)) == new
+        and _same(left, right)
+        and _HEX.fullmatch(tree) is not None,
+        "expected only a pinned Codex stdio change",
+    )
+    try:
+        _stdio_guard().check_transition(Path(old), Path(new), tree)
+    except (KeyError, OSError, RuntimeError, ValueError) as exc:
+        raise Refused("unverified Codex stdio transition") from exc
+
+
 def reconfigure(
     installation: dict[str, Any],
     manager: Any,
@@ -3760,6 +3794,7 @@ def reconfigure(
     fault: Callable[[str], None] | None = None,
     input_path: str | None = None,
     topic_check: TopicCheck | None = None,
+    stdio_tree: str | None = None,
 ) -> dict[str, Any]:
     """Amend the accepted window's Hub config, or adopt an edit when ``candidate`` is None."""
     with _lock(installation):
@@ -3786,7 +3821,14 @@ def reconfigure(
             )
             need(candidate.is_absolute(), "candidate config path must be absolute")
             before, after = current, _private_bytes(candidate)
-        if topic_check is None:
+        if stdio_tree is not None:
+            need(
+                candidate is not None and topic_check is None,
+                "expected a dedicated stdio candidate",
+            )
+            _check_stdio(before, after, stdio_tree)
+            changed = [_STDIO]
+        elif topic_check is None:
             changed = config_changes(before, after)
         else:
             need(candidate is not None, "cannot adopt a topic worktree change")
@@ -3866,7 +3908,17 @@ def reconfigure(
         staging.rename(path)
         _sync_dir(window)
         return _apply_amendment(
-            window, path, plan, record, reference, manager, runner, sleep, fault, topic_check
+            window,
+            path,
+            plan,
+            record,
+            reference,
+            manager,
+            runner,
+            sleep,
+            fault,
+            topic_check,
+            stdio_tree,
         )
 
 
@@ -3916,8 +3968,18 @@ def _apply_amendment(
     sleep: Callable[[float], None],
     fault: Callable[[str], None] | None,
     topic_check: TopicCheck | None,
+    stdio_tree: str | None,
 ) -> dict[str, Any]:
     installation = plan["installation"]
+
+    def check_stdio() -> None:
+        if stdio_tree is not None:
+            _check_stdio(
+                _amendment_bytes(path, record, "before"),
+                _amendment_bytes(path, record, "after"),
+                stdio_tree,
+            )
+
     manifest = path / MANIFEST
     try:
         _stop(path, plan, manager, fault)
@@ -3930,6 +3992,7 @@ def _apply_amendment(
                 topic_check(copy.deepcopy(plan), old, new, "drained") is True,
                 "topic worktree drain refused",
             )
+        check_stdio()
         _write_config(path, record, "after", fault)
         _effect(
             path,
@@ -3974,6 +4037,9 @@ def _apply_amendment(
             sleep,
             role="new_runtime",
         )
+        check_stdio()
+        if stdio_tree is not None:
+            need(monitor_ok, "monitor failed during stdio transition")
         outcome = "ACCEPTED" if monitor_ok else "CORE_HEALTHY_MONITOR_INCOMPLETE"
         need(
             hashlib.sha256(_private_bytes(manifest)).hexdigest() == manifest_sha256,
@@ -4015,6 +4081,12 @@ def _revert_amendment(
         if untouched is not None:
             _journal(path, "recovery_baseline", untouched=untouched)
         _stop(path, plan, manager, fault)
+        if record["changed_keys"] == [_STDIO]:
+            old, new = (
+                Path(_config_object(_amendment_bytes(path, record, side))[_STDIO])
+                for side in ("before", "after")
+            )
+            _stdio_guard().check_recovery(old, new)
         _write_config(path, record, "before", fault)
         monitor_ok = _start(path, plan, manager, sleep, fault)
         _verify(
@@ -4449,6 +4521,7 @@ def main(
     parser.add_argument("--nightly", action="store_true")
     parser.add_argument("--config")
     parser.add_argument("--adopt", action="store_true")
+    parser.add_argument("--codex-stdio-tree", metavar="SHA256")
     parser.add_argument("--recover", action="store_true")
     parser.add_argument("--drop-amendments", action="store_true")
     parser.add_argument("--candidate")
@@ -4497,6 +4570,13 @@ def main(
         return claude_restore_main(args, runner, runtime_owner)
     if args.action in CLAUDE_ACTIONS:
         return claude_main(args, runner, inspect_process, runtime_owner, manager)
+    if args.codex_stdio_tree is not None and not (
+        args.action == "reconfigure"
+        and args.config is not None
+        and not args.adopt
+        and not args.recover
+    ):
+        parser.error("--codex-stdio-tree requires reconfigure --config")
     try:
         installation = load_installation(Path(args.installation))
         need(
@@ -4531,6 +4611,7 @@ def main(
                     service,
                     runner,
                     sleep,
+                    stdio_tree=args.codex_stdio_tree,
                     candidate=None if args.config is None else Path(args.config),
                     load=load,
                     input_path=args.installation,
