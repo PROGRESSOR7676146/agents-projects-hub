@@ -22,17 +22,25 @@ def prepare(home):
     launcher = version / "bin/codex"
     launcher.parent.mkdir(parents=True)
     launcher.symlink_to("../lib/node_modules/@openai/codex/bin/codex.js")
-    shutil.copy(sys.executable, launcher.with_name("node"))
+    node = launcher.with_name("node")
+    shutil.copyfile(sys.executable, node)
     js = package / "bin/codex.js"
     js.parent.mkdir(parents=True)
     js.write_text("never run")
-    js.chmod(0o755)
     (package / "package.json").write_text(json.dumps({"name": "@openai/codex", "version": "1.2.3"}))
     image = package / guard.IMAGE
     image.parent.mkdir(parents=True)
-    shutil.copy(sys.executable, image)
+    shutil.copyfile(sys.executable, image)
     helper = image.with_name("helper")
     helper.write_text("verified")
+    # A hosted interpreter may be group-writable. Keep fixture modes
+    # independent of the source executable and the runner's umask.
+    (home / ".local/bin").mkdir(parents=True)
+    for root in (home / ".nvm", home / ".local"):
+        root.chmod(0o700)
+        for item in root.rglob("*"):
+            if not item.is_symlink():
+                item.chmod(0o700 if item.is_dir() or item in (image, node, js) else 0o600)
     tree = {
         str(p.relative_to(package)): (
             bool(p.stat().st_mode & 0o111),
@@ -43,7 +51,6 @@ def prepare(home):
     }
     pin = hashlib.sha256(repr(sorted(tree.items())).encode()).hexdigest()
     path = home / ".local/bin" / ("codex-stdio-" + pin)
-    path.parent.mkdir(parents=True)
     shutil.copyfile(guard.__file__, path)
     path.chmod(0o500)
     return launcher, path, pin, helper
@@ -63,8 +70,9 @@ class GuardTests(unittest.TestCase):
         self.old.with_name("node").unlink()
         root.rename(new)
         alias = self.home / ".nvm/alias/default"
-        alias.parent.mkdir()
+        alias.parent.mkdir(mode=0o700)
         alias.write_text("5")
+        alias.chmod(0o600)
         with patch.object(os, "execve", side_effect=AssertionError):
             info = codex_comparison._stdio(self.path)
             self.assertEqual(info["source"], "guarded_npm")
