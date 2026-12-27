@@ -6,7 +6,7 @@ import os
 import stat
 from pathlib import Path
 
-from . import cli_store
+from . import cli_store, codex_stdio_guard
 from .codex_discovery import discover_codex, inspect_codex, native_identity
 from .hub_config import HubConfig
 from .unix_listener_observation import observe_listener
@@ -102,7 +102,7 @@ def _public(item: dict) -> dict:
     status, source, version = item["status"], item.get("source"), item.get("version")
     return {
         "status": "unverified" if status == "observed" and key is None else status,
-        "source": source if source in ("native", "npm") else "unknown",
+        "source": source if source in ("native", "npm", "guarded_npm") else "unknown",
         "version": version
         if isinstance(version, str) and cli_store.VERSION.fullmatch(version)
         else None,
@@ -134,12 +134,26 @@ def _manifest_pin(config: HubConfig, server: dict) -> dict:
     return {"status": "observed", "sha256": digest, "server_digest": result}
 
 
+def _stdio(path: Path) -> dict:
+    if not path.name.startswith(codex_stdio_guard.PREFIX):
+        return inspect_codex(path)
+    try:
+        with codex_stdio_guard.verified(path) as (_, package, fd, version, digest):
+            result = native_identity(package / codex_stdio_guard.IMAGE)
+            image = os.fstat(fd)
+            if _key(result) == (image.st_dev, image.st_ino, digest):
+                return {**result, "source": "guarded_npm", "version": version}
+    except (OSError, KeyError, RuntimeError, ValueError):
+        return {"status": "unverified"}
+    return {"status": "unverified"}
+
+
 def codex_comparison(config: HubConfig) -> dict:
     """Compare the caller's PATH, current listener and explicitly configured fallback."""
     terminal = discover_codex()
     server = _server(config.codex_socket_path)
     path = config.codex_stdio_executable
-    stdio = {"status": "not_configured"} if path is None else inspect_codex(path)
+    stdio = {"status": "not_configured"} if path is None else _stdio(path)
     comparisons = {
         "terminal_server": _compare(terminal, server),
         "terminal_stdio": _compare(terminal, stdio),

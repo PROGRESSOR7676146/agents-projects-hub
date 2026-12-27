@@ -158,3 +158,17 @@ plan. This path has offline fixture coverage; installed behavior is not yet
 accepted. The deployment window, status and explicit recovery are implemented
 and exercised with offline service-manager and runtime fixtures. They are not
 installed or live acceptance evidence.
+
+## Amendment — keep the same Codex package across an NVM move
+
+A release manifest binds the fallback pathname. Editing it directly loses
+both the backup binding and deterministic rollback. Allowing arbitrary path
+edits would also let a config amendment introduce a new program. The
+[guarded stdio amendment](../operations/CODEX_CLI_STORE.md#guarded-codex-stdio)
+therefore permits only the existing NVM entry and a source-identical guard
+pinned to its independently qualified whole package. Verify the pair under
+the deployment lock, again after draining, and before acceptance. Verify
+the destination before restarting on recovery. Use the existing journal,
+manifest, service checks and reverse path. Ordinary amendments and adoption
+keep excluding this key. A changed package needs fresh qualification. The
+server and coordinated updates remain separate under [ADR 0152](0152-shared-host-cli.md).

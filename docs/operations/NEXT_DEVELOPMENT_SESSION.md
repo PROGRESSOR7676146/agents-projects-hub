@@ -179,6 +179,7 @@ Owner requests of 2026-11-18, taken up after the 0.11.24 deployment, in order:
 5. Shared provider tools ([ADR 0152](../decisions/0152-shared-host-cli.md)).
    [Read-only Codex discovery](CODEX_CLI_STORE.md#read-only-discovery) covers
    setup, the caller's PATH, the visible listener and the configured fallback.
+   Qualify the [guarded fallback](CODEX_CLI_STORE.md#guarded-codex-stdio) with an independent host and archive consumer.
    Next cover recovery launchers, service search paths, verified package and
    helper identities, and a machine without a host updater.
    Prove adoption and rollback on isolated user services, then integrate the

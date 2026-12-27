@@ -49,6 +49,10 @@ code. The periodic monitor skips this additional work.
   the configured Unix listener. Missing custody evidence leaves the comparison
   unknown. This does not establish exclusive custody.
 - `stdio` inspects the configured fallback target without starting it.
+  A [guarded NVM entry](#guarded-codex-stdio) reports
+  `guarded_npm` only for the exact reviewed guard, full pinned package and
+  matching open native file. Drift yields `unverified`. This read-only
+  observation does not run the launcher or grant update authority.
   `not_configured` excludes that pair. Invalid configuration, including a
   missing configured executable, still fails configuration loading first.
 - `comparisons` reports `same_native` only for the same device, inode and
@@ -62,6 +66,65 @@ Any observed difference, including a conflicting declared digest, gives
 established. Recheck the intended package, server binding and fallback before
 planning a switch. This snapshot keeps no history and establishes neither
 publisher authenticity nor compatibility. Qualification remains separate.
+
+## Guarded Codex stdio
+
+This optional, attended amendment protects an existing Linux x64 NVM
+fallback when the Node installation moves. It preserves the selected Codex
+package, account, arguments, native server and approval policy. It requires
+a reviewed source checkout, the existing reversible window and an independent
+host outside the Hub worker. Follow the [restart procedure](HUB_RESTART.ru.md)
+including backup, idle checks, ingress hold, observation, return and archive
+adoption. A provider turn cannot restart its own worker. An installation with
+an external updater needs that updater held throughout the change.
+
+1. Verify the original NVM entry, current native image, npm launcher, helpers
+   and package metadata against independently approved publisher artifacts.
+   Qualify server → stdio → server with a disposable home, the current and
+   rollback adapters and no external inference. Confirm both original and
+   rollback configurations still load. Keep the original Node tree for return.
+   The host must supply the approved **tree** digest. Never infer approval
+   from the current directory. Its format is SHA-256 of the UTF-8 Python
+   `repr(sorted(inventory.items()))` for the complete npm package, mapping
+   each relative POSIX filename to `(bool(mode & 0o111), sha256_hex)`.
+   This includes both package manifests, the JS launcher, data and helpers.
+2. Provision an unchanged copy of
+   `src/hermes_codex_router/codex_stdio_guard.py` as
+   `~/.local/bin/codex-stdio-<tree>`, mode 0500, in the service user's
+   trusted home. The name uses the full lowercase digest. Never replace a
+   different file. Check the isolated system Python (3.11 or later) and
+   execute the qualification with this exact copy. Include it in the host's
+   recovery inventory. Retain the source that verifies it for recovery.
+3. In a private candidate change only `codex_stdio_executable` from the
+   selected NVM `bin/codex` link to the absolute guard path. From the
+   reviewed checkout the host invokes
+
+   ```sh
+   python3.12 -I scripts/hub_deploy.py reconfigure --installation /home/example/private/installation.json \
+     --config /home/example/private/stdio.json --codex-stdio-tree "$approved_tree"
+   ```
+
+   The installer verifies the allowed pair before stopping, after drain and
+   before accepting. Mixed edits, adoption, removal and unrelated launchers
+   are refused. A failed monitor also causes return. If the old entry cannot
+   be verified, keep admission closed and reconcile `RECOVERY_REQUIRED` with
+   the same checkout and `reconfigure --recover`.
+4. Recheck the effective manifest with the backup consumer. Verify the
+   listener remained unchanged and the [doctor comparison](#read-only-discovery)
+   identifies the guarded native image. A different server version remains
+   visible. Older deployed doctors may lack this field. For an attended
+   return use the same flag and a private candidate restoring the original
+   NVM entry, with the same verified package and Node available. A release
+   rollback still drops amendments as described in the [amendment runbook](HUB_DEPLOY.md#hub-config-amendments).
+
+Only a numeric NVM default is supported. A missing or stale numeric alias
+requires a single installation. The launcher runs the verified native file
+directly and needs no Node executable at launch. A new or modified package
+fails closed. Before external updates, return under the same maintenance
+controls, qualify the replacement and its previous version, issue a new
+tree pin and repeat the guarded amendment and verification. Never remove
+an old path while any retained release or rollback configuration needs it.
+This procedure does not coordinate automatic updates or change the server.
 
 ## Host interface
 

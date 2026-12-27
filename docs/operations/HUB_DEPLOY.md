@@ -366,7 +366,7 @@ its next run; the external workers read the path at start and match it against
 the monitor's cached evidence; the amendment restarts every service in the
 restart order. Acceptance proves that the services run with the new config, not
 that the route file is readable: the next monitor run records the route
-evidence, and the monitor skips externally managed agents. Other keys stay outside `reconfigure`: Claude
+evidence, and the monitor skips externally managed agents. The [guarded stdio amendment](CODEX_CLI_STORE.md#guarded-codex-stdio) is a separate operation. Other keys stay outside `reconfigure`: Claude
 workers read some from their own copy, a destination such as the alert topic
 is the owner's choice, and the rest are trust, credentials, project
 registration, security profiles, paths, worker counts or the unit set. The
