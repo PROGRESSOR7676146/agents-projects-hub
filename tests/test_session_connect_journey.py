@@ -332,6 +332,23 @@ class SessionConnectJourneyTests(unittest.TestCase):
         self.assertEqual(client.turns, 0)
         self.assertEqual(state.provider_jobs_for_topic(topic.topic_id), ())
 
+        confirm = service_fixtures.callback_values(controller.telegram.markups[-1])[0]
+        session = state.activate_agent(topic.topic_id, "codex", "example-model", "high")
+        for index in (15, 16):
+            self.assertTrue(
+                controller.handle_update(direct_callback(index, f"confirm-{index}", confirm))
+            )
+            self.assertNotIn("target_changed", controller.telegram.callbacks[-1][1])
+        self.assertTrue(sender.run_cycle())
+        self.assertFalse(sender.run_cycle())
+        self.assertEqual(hub.sent[-1][:2], (42, 1))
+        self.assertIn("изменилась", hub.sent[-1][2])
+        self.assertIn("/connect", hub.sent[-1][2])
+        self.assertNotIn("Saved work", hub.sent[-1][2])
+        self.assertEqual(state.active_session(topic.topic_id), session)
+        self.assertEqual(client.turns, 0)
+        self.assertEqual(client.read_calls, 0)
+
     def test_topic_accepts_local_helper_code_without_manual_identifiers(self) -> None:
         fixture = worker_fixtures.CodexQueueWorkerTests()
         fixture.setUp()
