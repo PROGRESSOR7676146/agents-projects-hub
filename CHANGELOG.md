@@ -7,7 +7,16 @@ and releases use semantic versioning while the public API is still evolving.
 
 - Offer delivery choices on queue reminders as well as the first warning.
   This requires schema 67, a compatible rollback build and archive support.
-  The 0.11.82 and 0.11.83 releases stay on schema 66.
+  Releases 0.11.82 through 0.11.84 stay on schema 66.
+
+## [0.11.84] - 2026-12-28
+
+- Keep a long Claude turn running when the CLI verifies automatic context
+  compaction on resume or after a tool result. A private summary cannot
+  confirm input or replace the final response.
+- Explain blocked Codex connections in the chat. Check the confirmation
+  deadline and the selected session again before activation. An old button
+  cannot replace a changed session. Schema 66 is unchanged.
 
 ## [0.11.83] - 2026-12-26
 
