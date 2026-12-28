@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from hermes_codex_router import codex_restart_context as context
 from hermes_codex_router import unix_listener_observation as observation
+from tests.fd_fixture import assert_descriptor_cleanup
 
 
 @contextmanager
@@ -106,16 +107,23 @@ class CodexListenerObservationTests(unittest.TestCase):
                         child.wait(timeout=5)
 
     def test_loss_of_a_watch_or_exception_closes_every_handle(self):
+        # Other tests' SQLite connections can be collected during shared discovery.
+        # Still reject new untracked pidfds/inotify handles and explicit foreign closes.
+        def check_handles():
+            return assert_descriptor_cleanup(
+                self, forbid_preexisting_close=True, forbid_unattributed=True
+            )
+
         for stage in ("_pidfd", "_events", "_watch", "verify_listener"):
-            with self.subTest(stage=stage), patch.object(observation, stage, side_effect=OSError):
-                before = set(os.listdir("/proc/self/fd"))
+            with (
+                self.subTest(stage=stage),
+                patch.object(observation, stage, side_effect=OSError),
+                check_handles(),
+            ):
                 self.assertEqual(context.inspect(self.path, os.getpid()), "unknown")
-                self.assertEqual(set(os.listdir("/proc/self/fd")), before)
-        before = set(os.listdir("/proc/self/fd"))
-        with self.assertRaisesRegex(RuntimeError, "abort"):
+        with check_handles(), self.assertRaisesRegex(RuntimeError, "abort"):
             with observation.observe_listener(self.alias, os.getpid()):
                 raise RuntimeError("abort")
-        self.assertEqual(set(os.listdir("/proc/self/fd")), before)
 
     def test_missing_pidfd_apis_or_denied_native_call_never_downgrade(self):
         with (
