@@ -1,7 +1,7 @@
 # Saved Codex session connection
 
 Status: repository-complete; live acceptance pending  
-Last updated: 2026-12-25
+Last updated: 2026-12-28
 
 This procedure connects an existing Codex CLI or Codex VS Code/app conversation
 to one registered Telegram project topic. It invokes no model during selection
@@ -79,8 +79,16 @@ when marker activation commits.
 - Discovery also runs while the Codex worker is waiting on another turn. If a
   pending search or activation recheck expires, Hub sends a durable notice;
   start `/connect` again. A Telegram send failure retries only that notice.
-- Stale selection or changed destination: start `/connect` again and review the
-  new state.
+- If confirmation expires, the destination changed or project work blocks
+  confirmation, Hub closes that attempt and queues an explanation. A direct
+  selection reports to the owner privately. Topic and code flows use the
+  selected topic. After resolving the cause, start `/connect` in the existing
+  topic and confirm the current selection. A stale button cannot replace it.
+- A missing Telegram receipt for an earlier progress message in another topic
+  of the project can block connection even after the final answer arrived.
+  Inspect each outstanding delivery under [delivery control](DELIVERY_CONTROL.md).
+  Preserve uncertainty and existing receipts. Never replay work or resend a
+  message to clear this check.
 - First topic message while `/connect` finishes: if Hub detects that the session
   changed before it accepted the message, it does not pass the message to the
   connected session and reports the outcome. Check `/status`, then send the

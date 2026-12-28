@@ -134,7 +134,7 @@ from .routing import (
     parse_context_request,
 )
 from .runtime_health import CONTROLLER_INSTANCE_ID
-from .session_connect import SessionConnectStore
+from .session_connect import SessionConnectStore, connect_callback_error
 from .session_controls import bind_controls, validate_control
 from .session_handoff_callback import handle_custom_variant
 from .state import HubState, SessionRecord, StateError, TopicRecord
@@ -2456,7 +2456,7 @@ class ProjectHubService:
                 return True
             raise ServiceError("Недействительное действие подключения")
         except (KeyError, ValueError, ServiceError, StateError) as exc:
-            self.telegram.answer_callback(callback.callback_id, str(exc)[:180])
+            self.telegram.answer_callback(callback.callback_id, connect_callback_error(exc))
             return True
 
     def _handle_hub_direct(self, message: TopicMessage) -> bool:

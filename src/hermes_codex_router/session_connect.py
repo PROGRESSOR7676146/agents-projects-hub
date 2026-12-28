@@ -25,6 +25,35 @@ CODE_RATE_LIMIT = 5
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
+_CONFIRMATION_REFUSALS = {
+    "confirmation_expired": "Время подтверждения истекло.",
+    "pending_delivery": (
+        "В одной из тем проекта осталась незавершённая доставка сообщения. "
+        "Сначала нужно проверить её статус."
+    ),
+    "target_changed": "Сессия в выбранной теме изменилась. Проверьте её перед заменой.",
+    "target_not_empty": "В выбранной теме появилась работа. Проверьте её перед заменой.",
+    "unresolved_work": "Сначала уточните исход прерванного задания в проекте.",
+    "target_busy": "Дождитесь завершения работы и доставки ответа в проекте.",
+    "local_writer": "Сначала верните управление из локального клиента в Telegram.",
+    "pending_stop": "Дождитесь подтверждения остановки задания в проекте.",
+    "lane_not_supported": "Выберите тему без отдельной рабочей копии проекта.",
+    "source_already_bound": "Выбранный диалог уже связан с Hub. Проверьте его привязку.",
+    "binding_superseded": "Прежняя привязка диалога уже недействительна. Выберите другой диалог.",
+    "binding_conflict": "Проверьте текущую привязку и настройки диалога.",
+    "select Codex for this topic before connecting": "Сначала выберите Codex в нужной теме.",
+}
+
+
+def connect_callback_error(error: Exception) -> str:
+    reason = str(error)
+    if reason == "connect_confirmation_stale":
+        return "Эта кнопка уже недействительна. Проверьте состояние подключения."
+    if reason in _CONFIRMATION_REFUSALS:
+        return "Подключение остановлено. " + _CONFIRMATION_REFUSALS[reason]
+    return reason[:180]
+
+
 def _token() -> str:
     return secrets.token_hex(8)
 
@@ -182,7 +211,7 @@ class SessionConnectStore:
         workflow = self._workflow(row)
         if _parse_time(workflow.expires_at) <= datetime.now(timezone.utc):
             with self.state._immediate_transaction():
-                self._expire_worker_requests_locked(_now())
+                self._expire_requests_locked(_now())
                 self.connection.execute(
                     """UPDATE session_connect_workflows SET stage='expired', updated_at=?
                        WHERE workflow_id=? AND stage NOT IN
@@ -192,15 +221,20 @@ class SessionConnectStore:
             return None
         return workflow
 
-    def _expire_worker_requests_locked(self, now: str) -> None:
-        """Record a visible disposition for worker requests that never ran in time."""
+    def _expire_requests_locked(self, now: str) -> None:
+        """Close each outstanding search or confirmation with its notice atomically."""
         rows = self.connection.execute(
-            """SELECT workflow_id,destination_chat_id,destination_thread_id,owner_user_id
+            """SELECT workflow_id,stage,destination_chat_id,destination_thread_id,owner_user_id
                FROM session_connect_workflows
-               WHERE expires_at<=? AND stage IN ('discovering','activation_requested')""",
+               WHERE expires_at<=? AND stage IN ('discovering','confirming','activation_requested')""",
             (now,),
         ).fetchall()
         for row in rows:
+            if row["stage"] == "confirming":
+                self._refuse_confirmation_locked(
+                    self.get(row["workflow_id"]), "confirmation_expired"
+                )
+                continue
             cursor = self.connection.execute(
                 """UPDATE session_connect_workflows SET stage='expired',updated_at=?,
                    lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL
@@ -637,7 +671,7 @@ class SessionConnectStore:
         ):
             return None
         with self.state._immediate_transaction():
-            self._expire_worker_requests_locked(now.isoformat())
+            self._expire_requests_locked(now.isoformat())
             self.connection.execute(
                 """UPDATE session_connect_workflows SET stage='expired',updated_at=?
                    WHERE expires_at<=? AND stage NOT IN
@@ -957,23 +991,62 @@ class SessionConnectStore:
             )
         return self.get(workflow_id)
 
+    def _refuse_confirmation_locked(self, workflow: ConnectWorkflow, reason: str) -> None:
+        stage = "expired" if reason == "confirmation_expired" else "failed"
+        cursor = self.connection.execute(
+            """UPDATE session_connect_workflows SET stage=?,error_code=?,updated_at=?
+               WHERE workflow_id=? AND stage='confirming'""",
+            (stage, reason, _now(), workflow.workflow_id),
+        )
+        if cursor.rowcount != 1:
+            raise StateError("connect_confirmation_stale")
+        if workflow.destination_chat_id is None or workflow.destination_thread_id is None:
+            raise StateError("connect_destination_missing")
+        private = workflow.entrypoint == "direct"
+        self._insert_outbox_locked(
+            workflow.workflow_id,
+            "notice",
+            workflow.owner_user_id if private else workflow.destination_chat_id,
+            1 if private else workflow.destination_thread_id,
+            "Hub не подключил диалог Codex. "
+            + _CONFIRMATION_REFUSALS[reason]
+            + " Для новой попытки отправьте /connect в уже созданной теме.",
+        )
+
+    def _check_confirmation_locked(self, workflow: ConnectWorkflow) -> None:
+        target = CodexSessionOrigins(self.state).preview(self._adoption_request(workflow))
+        current_id = target.session.session_id if target.session else None
+        if current_id != workflow.expected_session_id and not target.already_attached:
+            raise StateError("target_changed")
+
     def request_activation(self, owner_user_id: int, workflow_id: str) -> ConnectWorkflow:
+        refusal: StateError | None = None
         with self.state._immediate_transaction():
             workflow = self.get(workflow_id)
             if workflow.owner_user_id != owner_user_id or workflow.stage != "confirming":
                 raise StateError("connect_confirmation_stale")
             if workflow.destination_chat_id is None or workflow.destination_thread_id is None:
                 raise StateError("connect_destination_missing")
-            request = self._adoption_request(workflow)
-            target = CodexSessionOrigins(self.state).preview(request)
-            current_id = target.session.session_id if target.session else None
-            if current_id != workflow.expected_session_id and not target.already_attached:
-                raise StateError("target_changed")
-            self.connection.execute(
-                """UPDATE session_connect_workflows SET stage='activation_requested',
-                   updated_at=? WHERE workflow_id=?""",
-                (_now(), workflow_id),
-            )
+            if _parse_time(workflow.expires_at) <= datetime.now(timezone.utc):
+                self._refuse_confirmation_locked(workflow, "confirmation_expired")
+                refusal = StateError("connect_confirmation_stale")
+            else:
+                try:
+                    self._check_confirmation_locked(workflow)
+                except StateError as exc:
+                    if str(exc) not in _CONFIRMATION_REFUSALS:
+                        raise
+                    self._refuse_confirmation_locked(workflow, str(exc))
+                    refusal = exc
+                else:
+                    self.connection.execute(
+                        """UPDATE session_connect_workflows SET stage='activation_requested',
+                           updated_at=? WHERE workflow_id=?""",
+                        (_now(), workflow_id),
+                    )
+        # Surface the refusal only after committing the notice and terminal stage.
+        if refusal is not None:
+            raise refusal
         return self.get(workflow_id)
 
     def prepare_marker(
