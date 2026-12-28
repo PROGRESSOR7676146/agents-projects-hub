@@ -69,6 +69,21 @@ holds. It owns all service changes.
    and within the last minute. A release without individual poll evidence
    is ineligible. Reconcile missing evidence without repeating the switch.
 
+## Session card
+
+Send `/widget` in a personal topic to open «Пульс сессии». Use `/widget pin` to
+request one quiet pin of a new card. The body follows the current session.
+An earlier card remains visible and stops updating. `/widget off` stops the current
+card without deleting or unpinning messages. A definitive Telegram widget refusal
+selects an HTML card with «Обновить». A new command tries native delivery again.
+No command changes the bot's topic settings.
+
+Before downgrading to a sender that predates [ADR 0154](../decisions/0154-personal-session-widget.md),
+retire every personal card via `/widget off`, drain the sender and verify that no
+enabled personal panel or in-flight personal operation remains. Preserve unknown
+receipts. If this cannot be established, keep a rollback reader that understands
+personal panels. The normal private workspace rollback checks still apply.
+
 ## Verify and roll back
 
 Use two bots with one owner. Confirm the start card, save a separate draft

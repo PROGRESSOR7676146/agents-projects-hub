@@ -27,6 +27,7 @@ from .antigravity_stream import (
     Progress,
     StreamError,
 )
+from .antigravity_usage import TranscriptBoundary, bounded_usage, read_transcript_usage
 from .claude_cli_capabilities import (
     ClaudeCliCapabilities,
     ClaudeCliCapabilityError,
@@ -125,7 +126,7 @@ class ExternalTurnResult:
     text: str
     provider_session_id: str | None
     model: str | None
-    # Passive per-request Claude usage for this turn; None when not observed.
+    # Passive per-request usage for this turn; None when not observed.
     usage: dict[str, object] | None = None
 
 
@@ -345,6 +346,7 @@ class ExternalCliAdapter:
         self._claude_unreaped: subprocess.Popen[str] | None = None
         self._interrupt_requested = threading.Event()
         self._turn_usage: dict[str, object] | None = None
+        self._agy_boundary: TranscriptBoundary | None = None
         self._claude_capabilities = ClaudeCliCapabilities()
         self._host_scopes = ClaudeHostScopes(ProviderUnavailableError)
         self._agy = AntigravityProcess(
@@ -779,6 +781,7 @@ class ExternalCliAdapter:
         acp: AcpQueue | None,
         prompt: str,
     ) -> tuple[subprocess.CompletedProcess[str], str]:
+        self._agy_boundary = TranscriptBoundary.before(self.runtime_home, session_id)
         try:
             if acp is not None:
                 from .acp_runtime import invoke
@@ -1460,6 +1463,7 @@ class ExternalCliAdapter:
             raise ExternalRuntimeError(f"{self.runtime} returned no structured output")
         provider_session_id: str | None = session_id
         detected_model: str | None = model
+        usage: dict[str, object] | None = None
         text_parts: list[str] = []
         for value in values:
             for key in ("session_id", "sessionId", "sessionID", "conversation_id"):
@@ -1467,6 +1471,8 @@ class ExternalCliAdapter:
                     provider_session_id = str(value[key])
             if isinstance(value.get("model"), str):
                 detected_model = str(value["model"])
+            if self.runtime == "antigravity" and isinstance(result, PrintResult):
+                usage = bounded_usage(value.get("usage"))
             for key in ("response", "text", "content"):
                 if isinstance(value.get(key), str) and value[key]:
                     text_parts.append(str(value[key]))
@@ -1476,4 +1482,8 @@ class ExternalCliAdapter:
         text = "\n".join(dict.fromkeys(text_parts)).strip()
         if not text:
             raise ExternalRuntimeError(f"{self.runtime} completed without visible text")
-        return ExternalTurnResult(self.runtime, text, provider_session_id, detected_model)
+        if self.runtime == "antigravity" and usage is None and self._agy_boundary is not None:
+            usage = read_transcript_usage(
+                self.runtime_home, provider_session_id, self._agy_boundary
+            )
+        return ExternalTurnResult(self.runtime, text, provider_session_id, detected_model, usage)

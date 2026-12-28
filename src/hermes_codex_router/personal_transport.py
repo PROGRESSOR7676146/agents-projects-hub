@@ -59,3 +59,7 @@ class ChatTransport:
     def send_message_draft(self, chat_id: int, *args: Any, **kwargs: Any) -> None:
         bot, owner = self._target(chat_id)
         bot.send_message_draft(owner, *args, **kwargs)
+
+    def create_forum_topic(self, chat_id: int, name: str) -> int:
+        bot, owner = self._target(chat_id)
+        return int(bot.create_forum_topic(owner, name))

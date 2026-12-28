@@ -5,6 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from .controller_install import handle_install_press, try_install
+from .personal_chats import PERSONAL_BASE
+from .personal_session_widget import (
+    handle_personal_widget_callback,
+    try_handle_personal_widget_command,
+)
 from .private_turn_widget_controller import try_handle_private_widget_command
 from .telegram import TopicCallback, TopicMessage
 from .telegram_delivery_hold_ingress import (
@@ -26,6 +31,8 @@ def handle_reserved_message(
         return handled
     if (handled := try_handle_telegram_delivery_hold_command(service, message)) is not None:
         return handled
+    if (handled := try_handle_personal_widget_command(service, message)) is not None:
+        return handled
     if (
         handled := try_handle_private_widget_command(service, message, update["message"])
     ) is not None:
@@ -40,6 +47,8 @@ def handle_reserved_callback(
         from .acp_question_input import press
 
         return press(service, callback, update)
+    if callback.chat_id >= PERSONAL_BASE and callback.data.startswith("pn:"):
+        return handle_personal_widget_callback(service, callback)
     if callback.data.startswith(RESCUE_PREFIX):
         return handle_press(service, callback, update)
     if callback.data.startswith("hi:"):

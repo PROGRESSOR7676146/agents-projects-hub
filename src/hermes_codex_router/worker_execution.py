@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable, Literal, Sequence, TypedDict
 
 from .acp_queue import AcpQueue
+from .antigravity_usage import antigravity_usage_footer_details, antigravity_usage_metadata_json
 from .artifacts import (
     ValidatedArtifact,
     artifact_spool_root,
@@ -697,10 +698,16 @@ def prepare_external_worker_result(
     }
     if runtime == "claude":
         details.update(usage_footer_details(result.usage))
+        metadata = usage_metadata_json(result.usage)
+    elif runtime == "antigravity":
+        details.update(antigravity_usage_footer_details(result.usage))
+        metadata = antigravity_usage_metadata_json(result.usage)
+    else:
+        metadata = None
     return PreparedWorkerResult(
         visible_response=add_answer_notices(visible_text, notices),
         telegram_html=format_agent_response(visible_text, details, notices=notices),
-        safe_metadata_json=usage_metadata_json(result.usage) if runtime == "claude" else None,
+        safe_metadata_json=metadata,
     )
 
 

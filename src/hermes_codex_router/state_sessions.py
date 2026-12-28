@@ -391,7 +391,7 @@ class SessionsStateFacade:
             )
             if cursor.rowcount != 1:
                 raise self._state_error("local writer ownership changed during return")
-            if isinstance(managed, ClaudeWriterTransfer):
+            if managed is not None:
                 # Invalidate only finished measurements. A held job which runs
                 # after return can still supply a fresh observation.
                 self._connection.execute(
@@ -401,7 +401,7 @@ class SessionsStateFacade:
                        ON CONFLICT(checkpoint_key) DO UPDATE SET
                          integer_value=MAX(integer_value,excluded.integer_value),
                          updated_at=excluded.updated_at""",
-                    (f"claude-local-through:{session_id}", now, topic_id, session_id),
+                    (f"{agent_id}-local-through:{session_id}", now, topic_id, session_id),
                 )
             if managed is None:
                 self._activate_origin(session_id, message_id, topic_id)

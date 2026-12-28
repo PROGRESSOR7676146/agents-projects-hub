@@ -6,21 +6,28 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .hub_config import HubConfig
+from .personal_chats import PERSONAL_BASE, for_agent, for_chat
 from .project_resolution import ProjectResolutionError, resolve_project_context
 from .state import HubState
 from .telegram import TopicRename, is_topic_edit, parse_topic_rename
 
 
 def observe_topic_rename(config: HubConfig, state: HubState, rename: TopicRename) -> bool:
-    """Store an authorized rename of a topic in a bound project group.
+    """Store an authorized rename of a topic in a bound project group or personal chat.
 
     Topic identity stays the numeric (chat_id, thread_id); routing, sessions and
     execution scope never depend on the title, so a rename changes display only.
     """
     if not config.is_authorized(rename.sender_id, rename.chat_id, rename.thread_id):
         return False
+    personal = for_chat(config, rename.chat_id) if rename.chat_id >= PERSONAL_BASE else None
     try:
-        resolved = resolve_project_context(config, state, chat_id=rename.chat_id)
+        resolved = resolve_project_context(
+            config,
+            state,
+            chat_id=rename.chat_id,
+            expected_project_id=personal.project_id if personal is not None else None,
+        )
     except ProjectResolutionError:
         return False
     existing = state.find_topic(rename.chat_id, rename.thread_id)
@@ -41,8 +48,19 @@ def observe_forum_event(
     config: HubConfig, state: HubState, update: dict[str, Any], ingress: str | None
 ) -> bool | None:
     if is_topic_edit(update):
-        rename = parse_topic_rename(update)
-        return rename is not None and observe_topic_rename(config, state, rename)
+        personal = for_agent(config, ingress)
+        rename = parse_topic_rename(update, personal=personal is not None)
+        if rename is None:
+            return False
+        if rename.chat_id > 0:
+            if (
+                personal is None
+                or rename.sender_id != personal.owner_user_id
+                or rename.chat_id != personal.owner_user_id
+            ):
+                return False
+            rename = TopicRename(personal.chat_id, rename.thread_id, rename.sender_id, rename.title)
+        return observe_topic_rename(config, state, rename)
     message = update.get("message")
     if not isinstance(message, dict) or "forum_topic_reopened" not in message:
         return None

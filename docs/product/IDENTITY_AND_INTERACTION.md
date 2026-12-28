@@ -193,6 +193,16 @@ addressing (ADR 0111).
     caption for clients that display it. Optional UI operations yield to mandatory deliveries.
     An ambiguous Telegram effect MUST stop automatic replay. The widget grants no execution
     or approval authority. See [ADR 0118](../decisions/0118-personal-turn-widget.md).
+  - In an opted-in provider DM (REQ-ID-008), the owner MAY instead open a read-only
+    session card in the current topic with `/widget`. Each invocation replaces the active
+    card for that bot, owner and topic. `/widget pin` requests a single best-effort pin of
+    the new confirmed card. `/widget off` stops updates there and retires its controls.
+    Private topic creation anchors and verified owner renames affect only the display title.
+  - The external sender MUST use the registered provider bot, yield to mandatory delivery
+    and stop on uncertain sends. Only an explicit widget capability refusal permits an
+    HTML fallback for that instance. Refresh MUST bind the owner, bot, topic, current
+    instance and confirmed message. Neither view grants model, queue or approval actions.
+    See [ADR 0154](../decisions/0154-personal-session-widget.md).
 - **REQ-UX-009 (Implemented for Hub-owned durable queue ingress):** Every supported material MUST
   reach the selected project's exact root/session/turn as verified content, or both provider input
   and visible result MUST explain its absence.

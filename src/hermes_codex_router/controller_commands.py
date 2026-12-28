@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass
 from typing import cast
 
+from .antigravity_usage import AntigravityUsageStatus
 from .claude_usage import last_context_tokens, remaining_context_estimate
 from .claude_usage_state import ClaudeUsageStatus
 from .codex_appserver import LimitWindow, RateLimits
@@ -77,10 +78,12 @@ class ControllerCommandOrchestrator:
         status_model = active.model
         status_effort = active.effort
         status_context = active.context_remaining_percent
-        claude_usage = None
+        turn_usage = None
         if agent.runtime == "claude":
             status_context = None
-            claude_usage = ClaudeUsageStatus(self.state).last_usage(active.session_id)
+            turn_usage = ClaudeUsageStatus(self.state).last_usage(active.session_id)
+        elif agent.runtime == "antigravity":
+            turn_usage = AntigravityUsageStatus(self.state).last_usage(active.session_id)
         status_account = None
         worker_health = next(
             (
@@ -101,7 +104,7 @@ class ControllerCommandOrchestrator:
                 status_model = telemetry.model
             if active.effort == "default" and telemetry.effort:
                 status_effort = telemetry.effort
-            if status_context is None:
+            if status_context is None and turn_usage is None and active.writer_mode == "telegram":
                 status_context = telemetry.context_remaining
             status_account = telemetry.account_hint
             if telemetry.quota_remaining is not None:
@@ -124,8 +127,8 @@ class ControllerCommandOrchestrator:
             timezone_name="Europe/Moscow",
             provider_state=(worker_health.provider_state if worker_health is not None else None),
             provider_error_code=(worker_health.error_code if worker_health is not None else None),
-            context_tokens=last_context_tokens(claude_usage),
-            context_estimate=remaining_context_estimate(claude_usage),
+            context_tokens=last_context_tokens(turn_usage),
+            context_estimate=remaining_context_estimate(turn_usage),
         )
         if active.agent_id == "codex":
             from .turn_continuation_state import TurnContinuationState

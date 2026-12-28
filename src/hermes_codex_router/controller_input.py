@@ -44,6 +44,11 @@ def controller_input(service: Any, update: dict[str, Any]) -> TopicMessage | Top
     if personal is None:
         return item
     origin = update["callback_query" if isinstance(item, TopicCallback) else "message"]
+    raw = origin["message"] if isinstance(item, TopicCallback) else origin
+    if any(
+        key in raw for key in ("guest_query_id", "business_connection_id", "via_bot", "sender_chat")
+    ):
+        return False
     if (
         origin["from"].get("is_bot") is not False
         or item.sender_id != personal.owner_user_id
@@ -103,7 +108,7 @@ def controller_input(service: Any, update: dict[str, Any]) -> TopicMessage | Top
         command
         and not is_emergency_stop(scoped.text)
         and command.name
-        not in {"menu", "model", "status", "accounts", "new", "local", "return", "goal"}
+        not in {"menu", "model", "status", "accounts", "new", "local", "return", "goal", "widget"}
     ):
         if not service.state.claim_message(
             scoped.chat_id, scoped.message_id, observer_agent_id=personal.agent_id
@@ -112,7 +117,7 @@ def controller_input(service: Any, update: dict[str, Any]) -> TopicMessage | Top
         text = (
             f"{service.agent.display_name} · личная папка {personal.root.name}\n"
             "Отправьте задачу или файл. /model — модель, /status — состояние. "
-            "/new начинает новый разговор. Файлы остаются в этой папке."
+            "/widget — пульс сессии. /new начинает новый разговор. Файлы остаются в этой папке."
             if command.name == "start"
             else "Команда недоступна в личном чате. Откройте /menu."
         )
@@ -125,7 +130,7 @@ def controller_input(service: Any, update: dict[str, Any]) -> TopicMessage | Top
 
 def allowed_control(agent_id: str, data: str) -> bool:
     action = data.split("~", 1)[0]
-    if action.startswith(("new:", "ch:", "menu:")):
+    if action.startswith(("new:", "ch:", "menu:", "pn:")):
         return True
     if action.startswith("ho:"):
         return action.split(":")[1] in {"0", "1", "2", "3", "4", "5", "6", "done"}

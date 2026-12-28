@@ -14,6 +14,7 @@ from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
 
+from .antigravity_usage import AntigravityUsageObserver
 from .claude_host_profile import ClaudeHostScopes
 
 MAX_FRAME = 4 * 1024 * 1024
@@ -48,12 +49,17 @@ class VisibleStream:
         self.expected = expected
         self.progress = progress
         self.session: str | None = None
-        self.result: dict[str, str] | None = None
+        self.result: dict[str, object] | None = None
         self.index = -1
         self.text = ""
         self.done = False
         self.total = 0
         self.first_tool = True
+        self._usage = AntigravityUsageObserver()
+
+    @property
+    def usage(self) -> dict[str, object] | None:
+        return self._usage.summary()
 
     def accept(self, line: bytes) -> None:
         event = json.loads(line.decode("utf-8"))
@@ -98,7 +104,14 @@ class VisibleStream:
                 not self.done or not final or not response.rstrip().endswith(final)
             ):
                 raise StreamError("incomplete final response")
-            self.result = {"conversation_id": self.session, "response": final or response}
+            self._usage.observe_result(result)
+            payload: dict[str, object] = {
+                "conversation_id": self.session,
+                "response": final or response,
+            }
+            if (summary := self.usage) is not None:
+                payload["usage"] = summary
+            self.result = payload
 
     def step(self, item: object) -> None:
         if (
@@ -110,6 +123,7 @@ class VisibleStream:
         index = item.get("step_index")
         if type(index) is not int or index < 0:
             raise StreamError("invalid step index")
+        self._usage.observe_step(index, item)
         kind = item.get("step_type")
         if kind == "tool" and index > self.index and (self.first_tool or self.done):
             if self.progress:
