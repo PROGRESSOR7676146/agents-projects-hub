@@ -50,6 +50,10 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
     compaction, leaves it unknown. Local Claude ownership invalidates prior readings until a
     new finished Hub turn supplies fresh usage. Reply footers MAY add a count of suspected large cache writes
     and a `/new` suggestion above a fixed size, without claiming a cause.
+  - Antigravity MAY report the latest observed request from a bound response step or
+    the appended tail of that conversation's local transcript. Keep only bounded numeric
+    counts. Do not substitute cumulative usage or a previous turn for missing observations.
+    Local takeover and return invalidate the saved sample until a new measured turn.
   - A goal footer MAY report exact accepted-turn events as “observed,” preserving distinct states;
     it MUST NOT infer current completion, delivery-time state or fast mode.
   - Observation MUST add no calls or authority and MUST NOT disrupt mandatory processing; retries

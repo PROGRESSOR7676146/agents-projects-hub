@@ -386,7 +386,7 @@ def is_topic_edit(update: dict[str, Any]) -> bool:
     return isinstance(message, dict) and "forum_topic_edited" in message
 
 
-def parse_topic_rename(update: dict[str, Any]) -> TopicRename | None:
+def parse_topic_rename(update: dict[str, Any], *, personal: bool = False) -> TopicRename | None:
     """Telegram posts `forum_topic_edited` in the renamed topic, General included.
 
     Only an absent thread ID means General; any other value must be a positive
@@ -400,13 +400,25 @@ def parse_topic_rename(update: dict[str, Any]) -> TopicRename | None:
     if (
         not isinstance(edited, dict)
         or not isinstance(chat, dict)
-        or chat.get("type") != "supergroup"
-        or not chat.get("is_forum")
         or not isinstance(sender, dict)
         or type(sender.get("id")) is not int
         or type(chat.get("id")) is not int
         or (title := _topic_title(edited.get("name"))) is None
     ):
+        return None
+    is_group_forum = chat.get("type") == "supergroup" and bool(chat.get("is_forum"))
+    is_private_topic = (
+        personal
+        and chat.get("type") == "private"
+        and sender.get("is_bot") is False
+        and chat["id"] > 0
+        and chat["id"] == sender["id"]
+        and not any(
+            k in message
+            for k in ("guest_query_id", "business_connection_id", "via_bot", "sender_chat")
+        )
+    )
+    if not (is_group_forum or is_private_topic):
         return None
     if "message_thread_id" not in message:
         thread_id = 1
@@ -730,6 +742,7 @@ def parse_direct_message(update: dict[str, Any]) -> TopicMessage | None:
         ),
         text_source=parsed_text[1],
         attachments=attachments,
+        topic_name=_topic_anchor_name(message, raw_thread_id),
         media_group_id=(
             str(message["media_group_id"])[:256]
             if isinstance(message.get("media_group_id"), str)
@@ -1093,14 +1106,19 @@ class TelegramBotApi:
 
     def create_forum_topic(self, chat_id: int, name: str) -> int:
         normalized = " ".join(name.split())
-        if chat_id >= 0 or not 1 <= len(normalized) <= 128:
+        if (
+            type(chat_id) is not int
+            or chat_id == 0
+            or abs(chat_id) >= (1 << 52)
+            or not 1 <= len(normalized) <= 128
+        ):
             raise TelegramError(
                 "invalid forum topic request",
                 operation="create_topic",
                 failure_class="local_validation",
             )
         result = self.call("createForumTopic", chat_id=chat_id, name=normalized)
-        if not isinstance(result, dict) or not isinstance(result.get("message_thread_id"), int):
+        if not isinstance(result, dict) or type(result.get("message_thread_id")) is not int:
             raise TelegramError(
                 "createForumTopic returned an invalid result",
                 operation="create_topic",
@@ -1114,6 +1132,40 @@ class TelegramBotApi:
                 failure_class="invalid_response",
             )
         return thread_id
+
+    def set_my_settings(
+        self,
+        *,
+        has_topics_enabled: bool | None = None,
+        allows_users_to_create_topics: bool | None = None,
+        has_topic_sidebar: bool | None = None,
+    ) -> None:
+        params: dict[str, str] = {}
+        for key, value in (
+            ("has_topics_enabled", has_topics_enabled),
+            ("allows_users_to_create_topics", allows_users_to_create_topics),
+            ("has_topic_sidebar", has_topic_sidebar),
+        ):
+            if value is not None:
+                if type(value) is not bool:
+                    raise TelegramError(
+                        "invalid bot settings parameter",
+                        operation="set_my_settings",
+                        failure_class="local_validation",
+                    )
+                params[key] = "true" if value else "false"
+        if not params:
+            raise TelegramError(
+                "setMySettings requires at least one setting",
+                operation="set_my_settings",
+                failure_class="local_validation",
+            )
+        if self.call("setMySettings", **params) is not True:
+            raise TelegramError(
+                "setMySettings returned an invalid result",
+                operation="set_my_settings",
+                failure_class="invalid_response",
+            )
 
     def send_chat_action(self, chat_id: int, thread_id: int, action: str = "typing") -> None:
         params: dict[str, Any] = {"chat_id": chat_id, "action": action}

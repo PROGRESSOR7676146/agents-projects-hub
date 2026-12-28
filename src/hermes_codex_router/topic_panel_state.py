@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+from .personal_chats import PERSONAL_BASE
 from .state import HubState, TopicRecord
 
 PANEL_DUE_BATCH = 20
@@ -80,7 +81,7 @@ class TopicPanelStore:
         self._state = state
         self._connection = state._connection
 
-    def open(self, topic: TopicRecord, *, now: datetime) -> int:
+    def open(self, topic: TopicRecord, *, now: datetime, pin: bool = False) -> int:
         """Start a new instance; it is never skipped as unchanged."""
         at = panel_time(now)
         with self._state._immediate_transaction():
@@ -100,7 +101,53 @@ class TopicPanelStore:
                        unavailable_reason=NULL,updated_at=excluded.updated_at""",
                 (topic.topic_id, topic.chat_id, topic.thread_id, instance, at, at),
             )
+            if pin:
+                if topic.chat_id < PERSONAL_BASE:
+                    raise ValueError("only personal cards may request a pin")
+                self._checkpoint("pin", topic.topic_id, instance, at)
         return instance
+
+    def _checkpoint(self, name: str, topic_id: int, instance: int, at: str) -> None:
+        self._connection.execute(
+            """INSERT INTO runtime_checkpoints(checkpoint_key,integer_value,updated_at)
+               VALUES(?,?,?) ON CONFLICT(checkpoint_key) DO UPDATE SET
+               integer_value=excluded.integer_value,updated_at=excluded.updated_at""",
+            (f"personal-widget-{name}:{topic_id}", instance, at),
+        )
+
+    def html_fallback(self, panel: PanelRecord) -> bool:
+        return (
+            self._connection.execute(
+                "SELECT 1 FROM runtime_checkpoints WHERE checkpoint_key=? AND integer_value=?",
+                (f"personal-widget-html:{panel.topic_id}", panel.instance),
+            ).fetchone()
+            is not None
+        )
+
+    def claim_pin(self, operation: PanelOperation, message_id: int, *, now: datetime) -> bool:
+        """Consume only the current instance's pin, before one best-effort HTTP call."""
+        if operation.chat_id < PERSONAL_BASE or operation.kind != "create":
+            return False
+        with self._state._immediate_transaction():
+            return (
+                self._connection.execute(
+                    """UPDATE runtime_checkpoints SET integer_value=0,updated_at=?
+                   WHERE checkpoint_key=? AND integer_value=? AND EXISTS (
+                     SELECT 1 FROM topic_panels WHERE topic_id=? AND instance=?
+                       AND enabled=1 AND unavailable_reason IS NULL AND message_id=?
+                       AND confirmed_operation_id=?)""",
+                    (
+                        panel_time(now),
+                        f"personal-widget-pin:{operation.topic_id}",
+                        operation.instance,
+                        operation.topic_id,
+                        operation.instance,
+                        message_id,
+                        operation.operation_id,
+                    ),
+                ).rowcount
+                == 1
+            )
 
     def close(self, topic_id: int, *, now: datetime) -> bool:
         """End the current instance; its message and button become stale."""
@@ -169,17 +216,25 @@ class TopicPanelStore:
                 )
         return len(rows)
 
-    def due(self, *, now: datetime, limit: int = PANEL_DUE_BATCH) -> tuple[PanelRecord, ...]:
+    def due(
+        self,
+        *,
+        now: datetime,
+        limit: int = PANEL_DUE_BATCH,
+        personal: bool = False,
+    ) -> tuple[PanelRecord, ...]:
+        chat_filter = "p.chat_id>=?" if personal else "p.chat_id<?"
         rows = self._connection.execute(
-            """SELECT p.topic_id,p.chat_id,p.thread_id,p.instance,p.message_id,
+            f"""SELECT p.topic_id,p.chat_id,p.thread_id,p.instance,p.message_id,
                       p.confirmed_digest,p.refresh_requested_at,p.confirmed_operation_id,
                       t.project_id
                FROM topic_panels p JOIN topics t ON t.topic_id=p.topic_id
                WHERE p.enabled=1 AND p.unavailable_reason IS NULL AND p.next_due_at<=?
+                 AND {chat_filter}
                  AND NOT EXISTS (SELECT 1 FROM topic_panel_operations o
                                  WHERE o.topic_id=p.topic_id AND o.state='sending')
                ORDER BY p.next_due_at,p.topic_id LIMIT ?""",
-            (panel_time(now), max(1, min(limit, PANEL_DUE_BATCH))),
+            (panel_time(now), PERSONAL_BASE, max(1, min(limit, PANEL_DUE_BATCH))),
         ).fetchall()
         return tuple(
             PanelRecord(
@@ -299,6 +354,10 @@ class TopicPanelStore:
             ).fetchone()
             if current is None:
                 return None
+            if panel.chat_id >= PERSONAL_BASE and self.html_fallback(panel) != (
+                reply_markup.get("mode") != "widget"
+            ):
+                return None
             self._connection.execute(
                 """INSERT INTO topic_panel_operations(operation_id,topic_id,instance,kind,
                        chat_id,thread_id,target_message_id,payload_html,reply_markup,
@@ -379,6 +438,12 @@ class TopicPanelStore:
         with self._state._immediate_transaction():
             if not self._settle(operation, "rejected", None, error_code, at):
                 return False
+            if (
+                operation.kind == "create"
+                and operation.chat_id >= PERSONAL_BASE
+                and error_code == "widget_not_allowed"
+            ):
+                self._checkpoint("html", operation.topic_id, operation.instance, at)
             if pause_until is not None:
                 self._connection.execute(
                     """INSERT INTO topic_panel_pause(singleton,paused_until,updated_at)

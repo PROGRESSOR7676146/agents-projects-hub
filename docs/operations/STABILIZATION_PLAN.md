@@ -219,6 +219,11 @@ accounts; the owner accepts what depends on intent, such as the widget's look
 ([ADR 0121](../decisions/0121-agents-run-technical-live-checks.md)).
 
 - [Personal chats](PERSONAL_CHATS.md) — verify file backup before activation, then test two bots, restart and drained rollback.
+- [Personal session card](../decisions/0154-personal-session-widget.md) — on an opted-in
+  test bot, verify two topics and a second bot, rename, turn completion, pin once, restart
+  and off. Check a supported native client and a genuine widget refusal separately.
+  Verify the observed Antigravity request against numeric evidence and confirm that
+  missing data stays unknown. Client layout and pinned preview need owner acceptance.
 - Personal current-turn widget (REQ-UX-011), an owner intent check: the agent first verifies the
   API side in a designated test destination. On an explicitly authorized installation, select a
   registered project in the owner's private Hub chat, scroll away from its pinned card, then

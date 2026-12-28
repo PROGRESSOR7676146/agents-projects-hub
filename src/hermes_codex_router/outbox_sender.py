@@ -21,6 +21,7 @@ from .diagnostic_log import survived
 from .final_delivery import FinalDeliveryResult, deliver_final_part
 from .hub_config import HubConfig
 from .personal_chats import PERSONAL_BASE, for_agent, verify_bot
+from .personal_session_widget import PersonalSessionWidgetSender
 from .personal_transport import ChatTransport
 from .private_turn_widget_sender import PrivateWidgetSender
 from .progress_delivery import ProgressDeliveryQueue
@@ -206,6 +207,19 @@ class TelegramOutboxSender:
                 record_event=self._record_event,
             )
             if config.hub_bot is not None and config.hub_bot.telegram_user_id is not None
+            else None
+        )
+        self.personal_widgets = (
+            PersonalSessionWidgetSender(
+                self.config,
+                self.state,
+                cast(Any, self.telegram_bots["hub"]),
+                transport_success=self._record_transport_success,
+                transport_failure=self._record_transport_failure,
+                record_event=self._record_event,
+                chat_registered=self._panel_chat_registered,
+            )
+            if config.personal_chats and "hub" in self.telegram_bots
             else None
         )
         # Workers may read another configuration copy, so the Hub-config
@@ -491,6 +505,12 @@ class TelegramOutboxSender:
                     return True
             except Exception as error:
                 survived("outbox_sender.private_widget", error)
+        if self.personal_widgets is not None:
+            try:
+                if self.personal_widgets.deliver_one(now=now):
+                    return True
+            except Exception as error:
+                survived("outbox_sender.personal_widget", error)
         # Final results and durable progress have priority over advisory chat actions.
         return self._refresh_chat_actions()
 
