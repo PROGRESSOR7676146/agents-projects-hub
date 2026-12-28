@@ -50,9 +50,30 @@ the proven not-sent error; any transmission, redirect or later failure ends the
 call as before. Each attempt uses its own copy of the original request, because
 urllib changes a request while applying a proxy and a reused one would lose its
 HTTPS tunnel. A stalled call now costs at most three connect limits before it
-fails, for example about 6 seconds for a 2-second chat action. The delivery
+fails. The delivery
 fence, attempt caps and backoff are unchanged, and a custom opener still gets no
 repeats or proof.
+
+## Advisory activity exception (2026-12-29)
+
+A repeated connect for an expiring indicator can delay an answer that arrives
+during the request. Only `sendChatAction` (groups) and `sendMessageDraft`
+(private chats) now use one attempt each, with the existing two-second socket
+timeout. This is not a total request deadline. Admission and inline turns
+use the same single signal as external refresh.
+
+Each process schedules its own optional activity in memory. Healthy refreshes
+wait four seconds after completion. A failure delays the next refresh for that
+active destination by at least 30 seconds, respecting a longer Telegram
+`retry_after`. Flood waits cover the bot's other indicators in the sender.
+Initial signals pause on that ingress bot and inline refresh pauses for that
+turn. Restart forgets advisory timers. No missed updates are replayed.
+
+The sender checks durable work between indicators. It records the first failure
+and summarizes failures, exact-destination recoveries, longest recovery time
+and still pending failures over five minutes or at shutdown. A disappearing
+destination does not count as recovery. Diagnostics are best effort. Delivery
+retries, receipts and health follow their existing rules.
 
 ## Limits and next trigger
 

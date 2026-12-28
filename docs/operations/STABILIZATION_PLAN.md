@@ -189,6 +189,11 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 
 ## Live-acceptance backlog
 
+- [Telegram activity](../decisions/0068-proven-not-sent-telegram-retry.md#advisory-activity-exception-2026-12-29)
+  awaits an installed test in a forum and private chat. Verify the correct bot,
+  a single draft in private, timely final delivery and no duplicate result.
+  Compare the sender summary with delivery receipts after a natural outage.
+
 - [Claude corrections](../testing/CLAUDE_STREAM_INPUT.md) await installed Telegram
   checks for two distinct corrections during tools, a late final correction, one
   delivery, stop and saved-result recovery without replay. First qualify the

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -781,30 +782,69 @@ class TelegramOutboxSenderTests(unittest.TestCase):
             self.assertFalse(sender._refresh_chat_actions(now_monotonic=62))
             self.assertEqual(len(bot.actions), 8)
 
-    def test_typing_fast_poll_drains_then_idles_and_recovers_exact_topic(self) -> None:
+    def test_typing_cooldown_and_summary_track_only_the_failed_topic(self) -> None:
         bot = Bot()
         sender = self.sender(opencode=bot, antigravity=Bot())
         self.addCleanup(sender.close)
         group = ProviderChatActivity("opencode", -1001234567890, 2, 3)
         private = ProviderChatActivity("opencode", 123456789, 1, 4)
         refresh = sender._refresh_chat_actions
-        event = sender.state.latest_runtime_event
         with (
-            patch.object(sender.state, "provider_chat_activities", return_value=(group, private)),
+            patch.object(sender.state, "provider_chat_activities") as active,
             patch.object(
-                bot, "send_chat_action", side_effect=[TimeoutError(), None, None]
+                bot, "send_chat_action", side_effect=[TimeoutError(), None, TimeoutError(), None]
             ) as action,
+            patch.object(sender.state, "record_runtime_event") as log,
         ):
+            active.return_value = (group, private)
             self.assertTrue(refresh(now_monotonic=10))
-            self.assertIsNotNone(event("outbox", "chat_action_error"))
             self.assertFalse(refresh(now_monotonic=11))
             self.assertEqual(bot.drafts, [(123456789, 1, 4, "")])
-            self.assertIsNone(event("outbox", "chat_action_recovered"))
-            self.assertFalse(refresh(now_monotonic=13.9))
-            self.assertEqual(action.call_count, 2)
-            self.assertFalse(refresh(now_monotonic=14))
-            action.assert_called_with(group.chat_id, group.thread_id)
-            self.assertIsNotNone(event("outbox", "chat_action_recovered"))
+            active.return_value = (group,)
+            for tick in (14, 39.9, 40, 44, 73.9):
+                self.assertFalse(refresh(now_monotonic=tick))
+            self.assertEqual(action.call_count, 3)
+            self.assertEqual(log.call_count, 1)
+            self.assertEqual(log.call_args.args[2], "chat_action_error")
+            refresh(now_monotonic=74)
+            self.assertEqual(action.call_count, 4)
+            active.return_value = ()
+            refresh(now_monotonic=310)
+            self.assertEqual(log.call_count, 2)
+            self.assertEqual(log.call_args.args[2], "chat_action_summary")
+            for field in ("failures=2", "recoveries=2", "longest_recovery_seconds=30"):
+                self.assertIn(field, log.call_args.args[3])
+            self.assertIsNone(sender._transport_error)
+
+    def test_draft_flood_wait_starts_at_completion_survives_churn_and_spares_other_bots(
+        self,
+    ) -> None:
+        bot, other = Bot(), Bot()
+        sender = self.sender(opencode=bot, antigravity=other)
+        self.addCleanup(sender.close)
+        private = ProviderChatActivity("opencode", 123456789, 1, 4)
+        group = ProviderChatActivity("opencode", -1001234567890, 2, 3)
+        second = replace(group, agent_id="antigravity")
+        error = TelegramError("private", operation="message_draft", status_code=429, retry_after=60)
+        with (
+            patch.object(sender.state, "provider_chat_activities") as active,
+            patch.object(bot, "send_message_draft", side_effect=error),
+            patch.object(
+                sender.state, "record_runtime_event", side_effect=sqlite3.OperationalError()
+            ),
+            patch("hermes_codex_router.telegram_activity.time") as clock,
+        ):
+            clock.monotonic.side_effect = [10, 12]
+            active.return_value = (private, group)
+            self.assertFalse(sender._refresh_chat_actions())
+            active.return_value = ()
+            sender._refresh_chat_actions(now_monotonic=15)
+            active.return_value = (group, second)
+            self.assertFalse(sender._refresh_chat_actions(now_monotonic=71.99))
+            self.assertEqual(len(other.actions), 1)
+            self.assertEqual(bot.actions, [])
+            self.assertFalse(sender._refresh_chat_actions(now_monotonic=72))
+            self.assertEqual(bot.actions, [(group.chat_id, group.thread_id, "typing")])
 
     def test_accepted_work_refreshes_provider_typing_indicator(self) -> None:
         self.ready_outbox("opencode", 9)
@@ -854,7 +894,7 @@ class TelegramOutboxSenderTests(unittest.TestCase):
         try:
             sender._refresh_chat_actions(now_monotonic=10.0)
             self.assertEqual(open_bot.drafts, [(123456789, 1, 44, "")])
-            self.assertEqual(open_bot.actions, [(123456789, 1, "typing")])
+            self.assertEqual(open_bot.actions, [])
         finally:
             sender.close()
 

@@ -125,7 +125,7 @@ class _HTTPSHandler(urllib.request.HTTPSHandler):
         return self.do_open(connection, req, context=getattr(self, "_context", None))
 
 
-def _open_once(request: urllib.request.Request, *, timeout: float) -> Any:
+def urlopen_once(request: urllib.request.Request, *, timeout: float) -> Any:
     # One fresh witness covers all redirects/proxy steps in this call. Never
     # reuse a process-global opener, attempt state or previously connected socket.
     attempt = _Attempt()
@@ -152,7 +152,7 @@ def urlopen_with_send_proof(request: urllib.request.Request, *, timeout: float) 
     """Repeat only attempts proven to have failed before any HTTP transmission."""
     for remaining in range(CONNECT_ATTEMPTS - 1, -1, -1):
         try:
-            return _open_once(_fresh_copy(request), timeout=timeout)
+            return urlopen_once(_fresh_copy(request), timeout=timeout)
         except urllib.error.URLError as error:
             if not remaining or not isinstance(error.reason, _InitialConnectNotSent):
                 raise

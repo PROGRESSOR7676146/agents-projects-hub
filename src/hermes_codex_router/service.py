@@ -152,6 +152,7 @@ from .telegram import (
     parse_topic_callback,
     parse_topic_message,
 )
+from .telegram_activity import activity_delay, activity_failure_detail, publish_activity
 from .telegram_interaction import (
     telegram_contract_checkpoint,
     telegram_contract_version,
@@ -205,6 +206,7 @@ class _WriterTransferPreflightError(Exception):
 
 class ProjectHubService:
     MODEL_PAGE_SIZE = 8
+    _initial_activity_due = 0.0
 
     def __init__(
         self,
@@ -732,32 +734,24 @@ class ProjectHubService:
             raise QueueAcceptanceError("durable provider enqueue did not commit") from result.error
         assert isinstance(result, CommittedAdmission)
         ingress_agent_id = getattr(self, "ingress_identity", self.agent.agent_id)
-        if message.chat_id > 0 or result.job.agent_id == ingress_agent_id:
+        if (
+            message.chat_id > 0 or result.job.agent_id == ingress_agent_id
+        ) and time.monotonic() >= self._initial_activity_due:
             try:
-                if message.chat_id > 0:
-                    self.telegram.send_message_draft(
-                        message.chat_id,
-                        message.thread_id,
-                        draft_id=message.message_id,
-                    )
-                else:
-                    self.telegram.send_chat_action(message.chat_id, message.thread_id)
+                publish_activity(
+                    self.telegram, message.chat_id, message.thread_id, message.message_id
+                )
             except Exception as exc:
-                error = (
-                    exc
-                    if isinstance(exc, TelegramError)
-                    else TelegramError(
-                        "Telegram advisory request failed",
-                        operation="message_draft" if message.chat_id > 0 else "chat_action",
-                        failure_class="unexpected_client",
+                self._initial_activity_due = time.monotonic() + activity_delay(exc)
+                try:
+                    self.state.record_runtime_event(
+                        "telegram",
+                        "warning",
+                        "initial_chat_action_error",
+                        activity_failure_detail(exc, message.chat_id),
                     )
-                )
-                self.state.record_runtime_event(
-                    "telegram",
-                    "warning",
-                    "initial_chat_action_error",
-                    error.safe_detail(consecutive_failures=1, last_success=None),
-                )
+                except Exception as log_error:
+                    survived("service.initial_activity_log", log_error)
         return True
 
     def _reject_permission_changed_input(

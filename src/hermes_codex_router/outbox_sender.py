@@ -37,6 +37,7 @@ from .state import HubState, StateError
 from .task_activity import TaskActivityState
 from .task_notice_sender import deliver_task_notice
 from .telegram import TELEGRAM_HEALTH_FAILURE_THRESHOLD, TelegramBotApi, TelegramError
+from .telegram_activity import ActivityRefresh
 from .topic_panel_sender import TopicPanelSender, panel_agent_names
 from .topic_recovery_sender import deliver_recovery, send_warning
 from .topic_rescue import send_notice
@@ -84,7 +85,6 @@ class TelegramOutboxSender:
     """Deliver durable provider results and Hub control notices."""
 
     _LOCAL_QUEUE_RUNTIMES = frozenset({"codex", "claude", "gemini", "opencode", "antigravity"})
-    _CHAT_ACTION_INTERVAL_SECONDS = 4.0
 
     def __init__(
         self,
@@ -177,8 +177,7 @@ class TelegramOutboxSender:
         self._transport_success_at: datetime | None = None
         self._transport_reported_signature: tuple[str, str, int | None] | None = None
         self._last_health_publish_monotonic = 0.0
-        self._chat_action_due: dict[tuple[str, int, int], float] = {}
-        self._chat_action_failures: dict[tuple[str, int, int], tuple[str, str, int | None]] = {}
+        self._activity = ActivityRefresh()
         self._final_deliveries_since_command_scope = 0
         self.panels = (
             TopicPanelSender(
@@ -229,6 +228,7 @@ class TelegramOutboxSender:
 
     def close(self) -> None:
         self.stop()
+        self._activity.flush(self._record_event)
         self.state.close()
 
     def stop(self) -> None:
@@ -620,63 +620,12 @@ class TelegramOutboxSender:
 
     def _refresh_chat_actions(self, *, now_monotonic: float | None = None) -> bool:
         """Refresh one indicator. Return whether another is due for a fast poll."""
-        current = time.monotonic() if now_monotonic is None else now_monotonic
-        activities = self.state.provider_chat_activities(self.provider_agent_ids)
-        active_keys = {
-            (activity.agent_id, activity.chat_id, activity.thread_id) for activity in activities
-        }
-        self._chat_action_due = {
-            key: due for key, due in self._chat_action_due.items() if key in active_keys
-        }
-        self._chat_action_failures = {
-            key: signature
-            for key, signature in self._chat_action_failures.items()
-            if key in active_keys
-        }
-        # Keep the first due time even when an earlier topic consumes a whole interval.
-        # Recheck durable deliveries between requests, including after a timeout.
-        for key in active_keys:
-            self._chat_action_due.setdefault(key, current)
-        earliest = min(self._chat_action_due.values(), default=current)
-        for activity in activities:
-            key = (activity.agent_id, activity.chat_id, activity.thread_id)
-            if earliest > current or self._chat_action_due[key] != earliest:
-                continue
-            try:
-                telegram = self.telegram_bots[activity.agent_id]
-                telegram.send_chat_action(activity.chat_id, activity.thread_id)
-                if activity.chat_id > 0:
-                    try:
-                        telegram.send_message_draft(
-                            activity.chat_id,
-                            activity.thread_id,
-                            draft_id=activity.message_id,
-                        )
-                    except Exception as survived_error:
-                        survived("outbox_sender.message_draft", survived_error)
-            except Exception as exc:
-                error = (
-                    exc
-                    if isinstance(exc, TelegramError)
-                    else TelegramError(
-                        "Telegram advisory request failed",
-                        operation="chat_action",
-                        failure_class="unexpected_client",
-                    )
-                )
-                if self._chat_action_failures.get(key) != error.signature:
-                    self._record_event(
-                        "warning",
-                        "chat_action_error",
-                        error.safe_detail(consecutive_failures=1, last_success=None),
-                    )
-                    self._chat_action_failures[key] = error.signature
-            else:
-                if self._chat_action_failures.pop(key, None) is not None:
-                    self._record_event("info", "chat_action_recovered", "operation=chat_action")
-            self._chat_action_due[key] = current + self._CHAT_ACTION_INTERVAL_SECONDS
-            return any(due <= current for due in self._chat_action_due.values())
-        return False
+        return self._activity.refresh(
+            self.state.provider_chat_activities(self.provider_agent_ids),
+            self.telegram_bots,
+            self._record_event,
+            now_monotonic=now_monotonic,
+        )
 
     def _deliver_one(self, agent_id: str, *, now: datetime | None = None) -> bool:
         outbox = self.state.lease_telegram_outbox(agent_id, self.sender_id, now=now)

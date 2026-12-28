@@ -22,6 +22,7 @@ from .telegram_quoted_context import forward_origin_label, reply_context
 from .telegram_transport import (
     _InitialConnectNotSent,
     document_upload_timeout,
+    urlopen_once,
     urlopen_with_send_proof,
 )
 
@@ -1023,6 +1024,9 @@ class TelegramBotApi:
         body = urllib.parse.urlencode(params).encode("utf-8")
         request = urllib.request.Request(self._base + method, data=body, method="POST")
         opener = self._opener
+        if opener is urlopen_with_send_proof and method in ("sendChatAction", "sendMessageDraft"):
+            # A future activity refresh supersedes this one. Never hold a result for retries.
+            opener = urlopen_once
         try:
             with opener(request, timeout=request_timeout) as response:
                 document = json.load(response)
