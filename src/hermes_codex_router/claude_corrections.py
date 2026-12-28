@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable
 
+from .claude_compaction import ClaudeCompaction
 from .claude_continuation import ClaudeContinuation
 from .claude_input_lifecycle import ClaudeInputLifecycle
 from .claude_read_image import ClaudeReadImage
@@ -104,6 +105,7 @@ class ClaudeCorrectionInput:
         self.lifecycle = ClaudeInputLifecycle(session_id, self.initial.uuid, "text")
         self.read_image = ClaudeReadImage(session_id)
         self.continuation = ClaudeContinuation(self.lifecycle)
+        self.compaction = ClaudeCompaction(self.lifecycle)
         self.sealed = False
         self.complete = False
         self._persist(lambda: callbacks.prepare(self.initial))
@@ -127,6 +129,7 @@ class ClaudeCorrectionInput:
         # Preserve the first correction window, then wait for each exact replay.
         if (
             self.sealed
+            or self.compaction.in_progress
             or (len(self.frames) > 1 and len(self.frames) != len(self.receipts))
             or len(self.frames) > MAX_CORRECTIONS
         ):
@@ -153,12 +156,18 @@ class ClaudeCorrectionInput:
         if not isinstance(kind, str):
             raise ClaudeStreamError("claude returned an invalid event type")
         input_ids = {frame.uuid for frame in self.frames}
+        single = not self.has_images and len(self.frames) == 1 and not self.results
+        if self.compaction.observe(
+            event,
+            eligible=single and not self.continuation.active,
+            acknowledged=self.receipts == [1],
+        ):
+            self.sealed = True
+            self.lifecycle.observe_activity(event)
+            return False
         if self.continuation.observe(
             event,
-            eligible=not self.has_images
-            and len(self.frames) == 1
-            and self.receipts == [1]
-            and not self.results,
+            eligible=single and not self.compaction.active and self.receipts == [1],
         ):
             # Keep later work in FIFO. The reminder belongs to the CLI alone.
             self.sealed = True
@@ -292,5 +301,6 @@ class ClaudeCorrectionInput:
     def finish(self) -> None:
         self.lifecycle.finish()
         self.continuation.finish()
+        self.compaction.finish()
         if not self.complete:
             raise ClaudeStreamError("claude text input has no complete processed result")

@@ -28,7 +28,7 @@ _REMINDER_KEYS = {
 }
 
 
-def _text(event: dict[str, object]) -> tuple[str, str] | None:
+def assistant_text(event: dict[str, object]) -> tuple[str, str] | None:
     message = event.get("message")
     if not isinstance(message, dict):
         return None
@@ -105,7 +105,7 @@ class ClaudeContinuation:
             ):
                 raise ClaudeStreamError("claude continuation event identity is unverified")
             if kind == "assistant" and event.get("parent_tool_use_id") is None:
-                answer = _text(event)
+                answer = assistant_text(event)
                 self._reply = (
                     answer[1]
                     if main
@@ -136,7 +136,7 @@ class ClaudeContinuation:
             and self.lifecycle.history.get(parent) == ["queued", "started"]
         ):
             return False
-        if after_replay and first_assistant and bound and (answer := _text(event)):
+        if after_replay and first_assistant and bound and (answer := assistant_text(event)):
             self._previous_request, self._prefix = answer
             self._prefix_id = identity if isinstance(identity, str) else None
         if (
