@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from . import artifact_capabilities
 from .delivery_control_predicates import result_ready_control_reconciled
+from .state_errors import StateError
 from .uncertain_decision import (
     CONTINUATION_PROMPT,
     PromptAction,
@@ -39,6 +40,12 @@ class UncertainDecision:
     continuation_job_id: str | None
     held_count: int
     created: bool
+
+
+class ContinuationRefused(StateError):
+    def __init__(self, reason: str, message: str) -> None:
+        self.card_reason = reason
+        super().__init__(message)
 
 
 class UncertainDecisionState:
@@ -68,7 +75,6 @@ class UncertainDecisionState:
 
     def attach_prompt_in_transaction(self, outbox_id: str, job: sqlite3.Row) -> None:
         """Append the decision prompt after every part of the uncertainty notice."""
-        from .state import StateError
 
         if not self.connection.in_transaction:
             raise StateError("uncertain decision prompt requires its notice transaction")
@@ -114,7 +120,6 @@ class UncertainDecisionState:
         canonical_root: Path,
     ) -> UncertainDecision:
         from .codex_control_predicates import require_control_scope_clear
-        from .state import StateError
 
         if not artifact_capabilities.REMOTE_UNCERTAIN_DECISION:
             raise StateError("Решение кнопкой выключено в этой версии Hub")
@@ -204,7 +209,9 @@ class UncertainDecisionState:
                 try:
                     require_control_scope_clear(self.connection, scope)
                 except Exception:
-                    raise StateError("Операция управления в проекте ещё не подтверждена") from None
+                    raise ContinuationRefused(
+                        "control", "Операция управления в проекте ещё не подтверждена"
+                    ) from None
                 self._require_root_free(scope, job_id, str(job["session_id"]))
                 held = self._hold_tail(scope, job_id, now)
                 continuation_id = self._insert_continuation(job, prompt_message_id, now)
@@ -235,7 +242,6 @@ class UncertainDecisionState:
             return UncertainDecision(job_id, action, continuation_id, held, True)
 
     def _require_root_free(self, scope: str, job_id: str, session_id: str) -> None:
-        from .state import StateError
 
         conflict = self.connection.execute(
             f"""SELECT 1 FROM provider_jobs jobs
@@ -268,7 +274,9 @@ class UncertainDecisionState:
             (scope,),
         ).fetchone()
         if conflict or writer or dispatch:
-            raise StateError("В проекте есть другая активная или неопределённая работа")
+            raise ContinuationRefused(
+                "busy", "В проекте есть другая активная или неопределённая работа"
+            )
 
     def _hold_tail(self, scope: str, job_id: str, now: str) -> int:
         """Keep earlier accepted work behind the inspection; the owner releases it.
@@ -277,7 +285,6 @@ class UncertainDecisionState:
         be held again without reusing that old decision, and it would run before
         the inspection. "Continue" then refuses and rolls back; "close" remains.
         """
-        from .state import StateError
 
         self.connection.execute(
             """INSERT OR IGNORE INTO provider_job_holds (job_id, cause_job_id, held_at)
@@ -295,14 +302,14 @@ class UncertainDecisionState:
             (scope,),
         ).fetchone()
         if int(counts["held"]) != int(counts["total"]):
-            raise StateError(
+            raise ContinuationRefused(
+                "tail",
                 "В очереди проекта есть уже подтверждённые запросы; "
-                "проверка не встанет перед ними. Выберите «Закрыть без повтора»"
+                "проверка не встанет перед ними. Выберите «Закрыть без повтора»",
             )
         return int(counts["held"])
 
     def _insert_continuation(self, job: sqlite3.Row, message_id: int, now: str) -> str:
-        from .state import StateError
 
         counter = self.connection.execute(
             "SELECT next_sequence FROM topic_queue_counters WHERE topic_id = ?",

@@ -40,6 +40,7 @@ class RescueUpgradeTests(unittest.TestCase):
                 "telegram_request_owners",
                 "telegram_private_rescues",
                 "telegram_recovery_cards",
+                "decision_card_edits",
             ):
                 self.assertEqual(after.pop(table), [])
             self.assertEqual(after, self.before)

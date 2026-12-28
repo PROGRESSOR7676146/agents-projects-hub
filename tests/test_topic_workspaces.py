@@ -343,7 +343,7 @@ class TopicWorktreeTests(unittest.TestCase):
         self.assertEqual(leased.job_id, sibling.job_id)
         self.assertIsNone(self.lease(3))
 
-    def test_direct_waits_for_general_and_uncertain_topic_execution(self):
+    def test_direct_waits_for_general_but_not_independent_uncertainty(self):
         self.send(101, 1)
         general = self.lease(1)
         assert general and general.lease_token
@@ -358,8 +358,8 @@ class TopicWorktreeTests(unittest.TestCase):
             other.job_id, other.lease_token, error_code="example", error_detail="example"
         )
         self.s.release_provider_job_lease(general.job_id, general.lease_token)
-        self.assertEqual(self.wait_reason(direct), "root_uncertain")
-        self.assertIsNone(self.lease(3))
+        self.assertEqual(self.wait_reason(direct), "worker_unknown")
+        self.assertIsNotNone(self.lease(3))
 
     def test_direct_fails_closed_for_mismatched_roots_and_non_project_chats(self):
         from datetime import datetime, timezone
@@ -770,16 +770,141 @@ class TopicWorktreeTests(unittest.TestCase):
             self.assertIsNotNone(take("opencode", slot))
         self.assertIsNone(take("opencode", 3))
 
-    def test_uncertainty_still_blocks_a_different_worktree(self):
+    def test_interruption_after_effect_preserves_checkout_and_inspects_once(self):
+        from types import SimpleNamespace
+
+        from hermes_codex_router.owner_decision_callback import handle_owner_decision_callback
+        from hermes_codex_router.telegram import TopicCallback
+        from hermes_codex_router.uncertain_decision import CONTINUATION_PROMPT, parse_prompt_part
+        from tests import test_uncertain_decision as fixtures
+        from tests.fault_matrix_support import OWNER_ID
+
+        self.h.select_topic_agent(28, "antigravity")
+        self.send(501, 28, "apply once")
+        topic = self.topic(28)
+        job = self.s.lease_provider_job("antigravity", "example")
+        assert job and job.lease_token
+        self.s.mark_provider_job_executing(job.job_id, job.lease_token)
+        effect = self.path(28) / "effect.txt"
+        effect.write_text("once")
+        with fixtures.enabled():
+            self.s.terminate_provider_job_with_notice(
+                job.job_id,
+                job.lease_token,
+                status="indeterminate",
+                error_class="ambiguous_execution",
+                error_code="ExampleError",
+                sender_agent_id="antigravity",
+                telegram_html="Interrupted",
+                decision_prompt=True,
+            )
+            db = self.s._connection
+            part = db.execute(
+                "SELECT outbox_id,part_index,telegram_html FROM telegram_outbox_parts ORDER BY part_index DESC LIMIT 1"
+            ).fetchone()
+            snapshot = parse_prompt_part(part["telegram_html"])
+            assert snapshot
+            with db:
+                db.execute(
+                    "UPDATE telegram_outbox_parts SET telegram_message_id=905,receipt_validation_version=1 WHERE outbox_id=? AND part_index=?",
+                    (part[0], part[1]),
+                )
+            self.send(502, 29, "unrelated")
+            sibling = self.lease(2)
+            assert sibling
+            self.assertEqual(sibling.topic_id, self.topic(29).topic_id)
+            self.assertFalse((self.path(29) / "effect.txt").exists())
+            bot = self.h.config.hub_bot
+            assert bot
+            service = SimpleNamespace(
+                config=replace(self.h.config, hub_bot=replace(bot, telegram_user_id=777000)),
+                state=self.s,
+                registry=self.h.registry,
+                telegram=fixtures.FakeTelegram(),
+            )
+            cb = TopicCallback(
+                callback_id="decision",
+                chat_id=topic.chat_id,
+                thread_id=28,
+                message_id=905,
+                sender_id=OWNER_ID,
+                message_sender_id=777000,
+                data=f"ud:c:{snapshot}",
+            )
+            for _ in range(2):
+                handle_owner_decision_callback(service, cb)
+            jobs = self.s.provider_jobs_for_topic(topic.topic_id)
+            self.assertEqual(len(jobs), 2, service.telegram.answers)
+            self.assertEqual(jobs[0].status, "indeterminate")
+            self.assertEqual(jobs[0].attempt_count, 1)
+            self.assertEqual(jobs[1].session_id, job.session_id)
+            self.assertEqual(jobs[1].payload_text, CONTINUATION_PROMPT)
+            self.assertEqual(effect.read_text(), "once")
+
+    def test_uncertainty_and_held_tail_do_not_block_independent_worktrees(self):
         self.send(101, 10)
-        self.send(102, 11)
         lease = self.lease(1)
+        self.send(102, 10, "second")
+        self.send(103, 11)
         assert lease and lease.lease_token
         self.s.mark_provider_job_executing(lease.job_id, lease.lease_token)
         self.s.mark_provider_job_indeterminate(
             lease.job_id, lease.lease_token, error_code="example", error_detail="example"
         )
-        self.assertIsNone(self.lease(2))
+        self.assertEqual(self.s.materialize_held_provider_jobs(), 1)
+        self.assertEqual(self.s.held_provider_job_count(self.topic(10).topic_id), 1)
+        self.assertEqual(self.s.held_provider_job_count(self.topic(11).topic_id), 0)
+        self.assertIsNotNone(self.s.root_blocker_for_topic(self.topic(10).topic_id))
+        self.assertIsNone(self.s.root_blocker_for_topic(self.topic(11).topic_id))
+        self.send(104, 11, "new request")
+        self.send(105, 12, "fresh checkout")
+        self.assertTrue(self.s.provider_jobs_for_topic(self.topic(12).topic_id))
+        sibling = self.s.provider_jobs_for_topic(self.topic(11).topic_id)[0]
+        self.assertEqual(self.wait_reason(sibling), "worker_unknown")
+        restarted = HubState.open(self.h.config.state_path, codex_permission_profile=None)
+        try:
+            chosen = restarted.lease_provider_job(
+                "codex", "codex-worker-2", max_parallel_roots=8, agent_capacities={"codex": 8}
+            )
+            assert chosen is not None
+            self.assertEqual(chosen.job_id, sibling.job_id)
+            self.assertEqual(restarted.get_provider_job(lease.job_id).status, "indeterminate")
+            self.assertEqual(restarted.get_provider_job(lease.job_id).attempt_count, 1)
+        finally:
+            restarted.close()
+        self.s.resolve_indeterminate_job(lease.job_id, "acknowledged")
+        third = self.lease(3)
+        assert third
+        self.assertEqual(third.topic_id, self.topic(12).topic_id)
+        self.assertIsNone(self.lease(4))
+
+    def test_unknown_execution_requires_a_complete_lane_pair_and_distinct_roots(self):
+        self.send(101, 10)
+        self.send(102, 11)
+        active = self.lease(1)
+        assert active and active.lease_token
+        self.s.mark_provider_job_executing(active.job_id, active.lease_token)
+        self.s.mark_provider_job_indeterminate(
+            active.job_id, active.lease_token, error_code="example", error_detail="example"
+        )
+        topic = self.topic(11)
+        db = self.s._connection
+        for sql, args in (
+            ("UPDATE worktree_lanes SET branch_name='other' WHERE topic_id=?", (topic.topic_id,)),
+            ("UPDATE topics SET execution_scope=NULL WHERE topic_id=?", (topic.topic_id,)),
+            (
+                "UPDATE topics SET execution_scope=?,project_id='other' WHERE topic_id=?",
+                (self.topic(10).execution_scope, topic.topic_id),
+            ),
+        ):
+            with self.subTest(sql=sql):
+                db.execute("SAVEPOINT invalid_lane")
+                try:
+                    db.execute(sql, args)
+                    self.assertIsNotNone(self.s.root_blocker_for_topic(topic.topic_id))
+                finally:
+                    db.execute("ROLLBACK TO invalid_lane")
+                    db.execute("RELEASE invalid_lane")
 
     def test_exact_archived_scope_can_be_retired_only_by_local_rotation(self):
         from hermes_codex_router.topic_workspaces import isolate_topic, prepare_topic_workspace

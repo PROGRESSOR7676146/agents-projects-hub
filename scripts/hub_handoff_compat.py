@@ -1,4 +1,4 @@
-"""Read-only guard for the schema-63 through schema-68 handoff transitions (ADR 0131–0134, 0137).
+"""Read-only guard for the schema-63 through schema-69 handoff transitions (ADR 0131–0134, 0137).
 
 Standalone: a stopped or broken candidate cannot be our state inspector.
 No provider input, session text or deployment path is returned to the journal.
@@ -87,6 +87,7 @@ def _require_clear(
                 (66,),
                 (67,),
                 (68,),
+                (69,),
             ):
                 if _clear(db, legacy=legacy, project_entry=project_entry, returning=returning):
                     return

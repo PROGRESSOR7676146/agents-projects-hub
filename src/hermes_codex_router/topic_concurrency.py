@@ -32,17 +32,23 @@ def _direct_and_worktree(direct: str, topic: str) -> str:
     )"""
 
 
-def execution_conflict(active: str, candidate: str, job: str) -> str:
-    """SQL aliases are constants. Unknown outcomes retain project-wide exclusion."""
+def execution_conflict(active: str, candidate: str) -> str:
+    """Queue jobs and their unresolved outcomes share one isolation proof (ADR 0153)."""
     return f"""(
         COALESCE({active}.execution_scope, 'project:' || {active}.project_id) =
         COALESCE({candidate}.execution_scope, 'project:' || {candidate}.project_id)
         OR ({active}.project_id={candidate}.project_id AND NOT COALESCE((
-            {job}.status IN ('executing','leased')
-            AND (({active}.chat_id={candidate}.chat_id AND {active}.chat_id<0)
+            (({active}.chat_id={candidate}.chat_id AND {active}.chat_id<0)
                  OR {_direct_and_worktree(active, candidate)}
                  OR {_direct_and_worktree(candidate, active)})
             AND {active}.topic_id!={candidate}.topic_id
             AND {_independent_root(active)} AND {_independent_root(candidate)}
         ),0))
     )"""
+
+
+def predecessor_conflict(active: str, candidate: str, hold: str) -> str:
+    """Only uncertainty tails gain the queue exception, never control or local holds."""
+    return f"""({execution_conflict(active, candidate)}
+        OR ({active}.project_id={candidate}.project_id
+            AND ({hold}.hold_reason!='uncertainty' OR {hold}.control_job_id IS NOT NULL)))"""

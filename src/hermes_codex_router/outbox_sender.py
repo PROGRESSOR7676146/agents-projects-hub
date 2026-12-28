@@ -15,6 +15,7 @@ from .agent_letter_state import AgentLetterStore
 from .blocker_notice_sender import deliver_root_blocker_notice
 from .claude_activity import ClaudeActivityState
 from .command_menu import group_commands
+from .decision_cards import deliver_card
 from .delivery_retry import delivery_retry_delay
 from .diagnostic_log import survived
 from .final_delivery import FinalDeliveryResult, deliver_final_part
@@ -439,7 +440,7 @@ class TelegramOutboxSender:
         ):
             return True
         # A busy notice stream must not prevent already-completed work reaching
-        # Telegram. Each durable class gets a turn within five active cycles.
+        # Telegram. Each durable class gets a turn within six active cycles.
         deliveries = (
             (
                 self._deliver_task_notice_one,
@@ -447,6 +448,7 @@ class TelegramOutboxSender:
                 self._deliver_final_one,
                 self._deliver_recovery_one,
                 self._deliver_rescue_one,
+                self._edit_decision_one,
             )
             if self.config.hub_bot is not None
             else (self._deliver_final_one,)
@@ -535,6 +537,14 @@ class TelegramOutboxSender:
             self.state.delivery.recovery.discover(
                 hub.telegram_user_id, self.config.owner_user_ids, now or datetime.now(timezone.utc)
             )
+
+    def _edit_decision_one(self, *, now: datetime | None = None) -> bool:
+        return deliver_card(
+            self.state,
+            self.telegram_bots["hub"],
+            now=now,
+            chat_registered=self._panel_chat_registered,
+        )
 
     def _deliver_recovery_one(self, *, now: datetime | None = None) -> bool:
         return deliver_recovery(

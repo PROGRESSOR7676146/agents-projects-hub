@@ -2,7 +2,7 @@
 
 from .codex_control_predicates import control_scope_is_clear
 from .delivery_hold_predicates import job_blocks_topic_fifo
-from .topic_concurrency import execution_conflict
+from .topic_concurrency import execution_conflict, predecessor_conflict
 
 ELIGIBLE_PROVIDER_JOB_SQL = f"""SELECT candidate.* FROM provider_jobs candidate
    JOIN topics candidate_topic ON candidate_topic.topic_id = candidate.topic_id
@@ -32,21 +32,19 @@ ELIGIBLE_PROVIDER_JOB_SQL = f"""SELECT candidate.* FROM provider_jobs candidate
           OR NOT EXISTS (
        SELECT 1 FROM provider_jobs earlier
        JOIN topics earlier_topic ON earlier_topic.topic_id=earlier.topic_id
-       WHERE (earlier_topic.project_id=candidate_topic.project_id OR
-             COALESCE(earlier_topic.execution_scope, 'project:' || earlier_topic.project_id) =
-             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
+       JOIN provider_job_holds held ON held.job_id=earlier.job_id
+       WHERE held.decision='pending'
+         AND {predecessor_conflict("earlier_topic", "candidate_topic", "held")}
          AND (earlier.created_at < candidate.created_at
               OR (earlier.created_at=candidate.created_at
                   AND earlier.job_id<candidate.job_id))
          AND earlier.status IN ('queued','retry_wait')
-         AND EXISTS (SELECT 1 FROM provider_job_holds held
-                     WHERE held.job_id=earlier.job_id AND held.decision='pending')
      ))
      AND NOT EXISTS (
        SELECT 1 FROM provider_jobs active
        JOIN topics active_topic ON active_topic.topic_id = active.topic_id
        WHERE active.job_id != candidate.job_id
-         AND {execution_conflict("active_topic", "candidate_topic", "active")}
+         AND {execution_conflict("active_topic", "candidate_topic")}
          AND (
            active.status = 'executing'
            OR (active.status = 'leased' AND active.lease_expires_at > ?)

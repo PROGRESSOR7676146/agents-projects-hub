@@ -6,8 +6,10 @@ Fictional state, fictional Telegram; no provider is invoked.
 from __future__ import annotations
 
 import sqlite3
+import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -493,7 +495,12 @@ class CallbackHandlerTests(_StateFixture):
             hub_uncertain_decision_enabled=enabled_config,
             project_for_chat=lambda chat_id: SimpleNamespace(project_id="example-project"),
         )
-        registry = SimpleNamespace(require_project=lambda project_id: SimpleNamespace(root=root))
+        from hermes_codex_router.models import Project, ProjectRegistry
+
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        registry = ProjectRegistry(
+            1, (root.parent,), (Project("example-project", "Example", "Example", root),)
+        )
         return SimpleNamespace(
             config=config, registry=registry, state=self.state, telegram=FakeTelegram()
         )
@@ -526,8 +533,10 @@ class CallbackHandlerTests(_StateFixture):
         self.assertEqual(answers[1], "Решение уже принято: закрыто без повтора")
         self.assertEqual(answers[2], "Решение уже принято")
         method, kwargs = service.telegram.calls[0]
-        self.assertEqual(method, "editMessageReplyMarkup")
-        self.assertIn("✓ Закрыть без повтора", kwargs["reply_markup"])
+        self.assertEqual(method, "editMessageText")
+        self.assertIn("Закрыто без повтора", kwargs["text"])
+        self.assertEqual(kwargs["reply_markup"], '{"inline_keyboard": []}')
+        self.assertEqual(len(service.telegram.calls), 1)
         self.assertEqual(
             self.state._connection.execute(
                 "SELECT COUNT(*) FROM provider_job_owner_decisions"
@@ -563,7 +572,107 @@ class CallbackHandlerTests(_StateFixture):
             service = self.service()
             self.press(service, f"ud:c:{snapshot}")
         self.assertEqual(service.telegram.answers, ["Задача уже решена другим способом"])
-        self.assertEqual(service.telegram.calls, [])
+        self.assertIn("локально", service.telegram.calls[0][1]["text"])
+        self.assertNotIn("callback_data", service.telegram.calls[0][1]["reply_markup"])
+
+    def test_sender_recovers_failed_edit_and_tracks_continuation_after_restart(self) -> None:
+        from hermes_codex_router.decision_cards import deliver_card
+        from hermes_codex_router.telegram import TelegramError
+
+        with enabled():
+            job = self.uncertain(43)
+            snapshot = self.deliver_prompt(job.job_id)
+            service = self.service()
+            with mock.patch.object(service.telegram, "call", side_effect=TelegramError("offline")):
+                self.press(service, f"ud:c:{snapshot}")
+            now = datetime.now(timezone.utc) + timedelta(minutes=15)
+            peer = HubState.open(self.state_path, codex_permission_profile=None)
+            self.addCleanup(peer.close)
+            self.assertTrue(deliver_card(peer, service.telegram, now=now))
+            self.assertIn("очереди", service.telegram.calls[-1][1]["text"])
+            self.assertFalse(deliver_card(peer, service.telegram, now=now))
+            self.press(service, f"ud:x:{snapshot}")
+            child = peer.lease_provider_job("claude", "worker-claude")
+            assert child and child.lease_token
+            self.assertNotEqual(child.job_id, job.job_id)
+            self.assertEqual(child.payload_text, CONTINUATION_PROMPT)
+            peer.mark_provider_job_executing(child.job_id, child.lease_token)
+            self.assertTrue(deliver_card(peer, service.telegram, now=now + timedelta(minutes=1)))
+            self.assertIn("выполняется", service.telegram.calls[-1][1]["text"])
+            peer.mark_provider_job_indeterminate(
+                child.job_id, child.lease_token, error_code="example", error_detail="example"
+            )
+            self.assertTrue(deliver_card(peer, service.telegram, now=now + timedelta(minutes=2)))
+            self.assertIn("не подтверждён", service.telegram.calls[-1][1]["text"])
+            peer.resolve_indeterminate_job(child.job_id, "acknowledged")
+            self.assertTrue(deliver_card(peer, service.telegram, now=now + timedelta(minutes=3)))
+            self.assertIn("ожидание решения снято", service.telegram.calls[-1][1]["text"])
+            self.assertEqual({call[1]["message_id"] for call in service.telegram.calls}, {900})
+            self.assertEqual(
+                peer._connection.execute("SELECT COUNT(*) FROM provider_jobs").fetchone()[0], 2
+            )
+
+    def test_closed_locally_without_press_and_stale_session_clear_actions(self) -> None:
+        from hermes_codex_router.decision_cards import deliver_card
+
+        with enabled():
+            job = self.uncertain(44)
+            self.deliver_prompt(job.job_id)
+            service = self.service()
+            with self.state._connection:
+                self.state._connection.execute(
+                    "UPDATE agent_sessions SET generation=generation+1 WHERE session_id=?",
+                    (self.session.session_id,),
+                )
+            self.assertTrue(deliver_card(self.state, service.telegram))
+            self.assertIn("устарел", service.telegram.calls[-1][1]["text"])
+            self.state.resolve_indeterminate_job(job.job_id, "acknowledged")
+            self.assertTrue(
+                deliver_card(
+                    self.state,
+                    service.telegram,
+                    now=datetime.now(timezone.utc) + timedelta(minutes=1),
+                )
+            )
+            self.assertIn("локально", service.telegram.calls[-1][1]["text"])
+            self.assertNotIn("callback_data", service.telegram.calls[-1][1]["reply_markup"])
+            self.assertFalse(deliver_card(self.state, service.telegram))
+
+    def test_held_card_refusal_confirm_and_repeated_cancel(self) -> None:
+        from hermes_codex_router.owner_decision_callback import handle_owner_decision_callback
+        from hermes_codex_router.telegram import TopicCallback
+
+        with enabled():
+            job = self.uncertain(45, follower=46)
+            self.state.materialize_held_provider_jobs()
+            notice = self.state.lease_root_blocker_notice("fixture")
+            assert notice and notice.job_id
+            self.state.complete_root_blocker_notice(notice, 901)
+            service = self.service()
+
+            def press(key: str) -> None:
+                handle_owner_decision_callback(
+                    service,
+                    TopicCallback(
+                        callback_id="held",
+                        chat_id=CHAT,
+                        thread_id=THREAD,
+                        message_id=901,
+                        sender_id=OWNER,
+                        message_sender_id=self.HUB_BOT,
+                        data=f"bh:{key}:{notice.job_id}",
+                    ),
+                )
+
+            press("c")
+            self.assertIn("паузе", service.telegram.calls[-1][1]["text"])
+            self.assertIn("bh:x:", service.telegram.calls[-1][1]["reply_markup"])
+            self.state.resolve_indeterminate_job(job.job_id, "acknowledged")
+            press("c")
+            press("x")
+            self.assertIn("очереди", service.telegram.calls[-1][1]["text"])
+            self.assertNotIn("callback_data", service.telegram.calls[-1][1]["reply_markup"])
+            self.assertEqual(self.state.get_provider_job(notice.job_id).status, "queued")
 
 
 class OwnedExitProofTests(unittest.TestCase):
