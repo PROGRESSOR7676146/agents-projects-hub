@@ -5,7 +5,8 @@ Release: v0.11.84
 
 The release tag identifies the schema-66 maintenance build. Development
 includes [schema 67](../decisions/0147-delivery-warning-actions.md) and
-[schema 68](../decisions/0150-serial-claude-corrections.md). It
+[schema 68](../decisions/0150-serial-claude-corrections.md) plus
+[schema 69](../decisions/0153-isolated-recovery.md) for decision card edits. It
 needs a new install and rollback pair before promotion.
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries

@@ -33,6 +33,8 @@ from .schema_codex_permissions import (
 )
 from .schema_codex_turn_controls import CODEX_TURN_CONTROLS_SCHEMA as MIGRATION_48
 from .schema_compatibility import TARGET_SCHEMA_VERSION
+from .schema_decision_cards import DECISION_CARD_SCHEMA as MIGRATION_69
+from .schema_decision_cards import MIGRATION_35, ensure_hold_decision_columns
 from .schema_delivery_certainty import DELIVERY_CERTAINTY_SCHEMA as MIGRATION_43
 from .schema_delivery_control import DELIVERY_CONTROL_SCHEMA as MIGRATION_46
 from .schema_delivery_control_activation import DELIVERY_CONTROL_ACTIVATION_SCHEMA as MIGRATION_47
@@ -1358,40 +1360,6 @@ ON provider_turn_observations(next_check_at, attempt_count);
 """
 
 
-MIGRATION_35 = """
-CREATE TABLE IF NOT EXISTS hub_blocker_outbox (
-    outbox_id TEXT PRIMARY KEY,
-    event_key TEXT NOT NULL UNIQUE,
-    kind TEXT NOT NULL CHECK(kind IN ('rejected', 'held', 'released')),
-    chat_id INTEGER NOT NULL,
-    thread_id INTEGER NOT NULL,
-    reply_to_message_id INTEGER,
-    telegram_html TEXT NOT NULL,
-    reply_markup_json TEXT,
-    blocker_topic_id INTEGER REFERENCES topics(topic_id),
-    blocker_session_id TEXT,
-    blocker_generation INTEGER,
-    blocker_kind TEXT CHECK(blocker_kind IN ('local', 'terminal', 'uncertain')),
-    blocker_job_id TEXT REFERENCES provider_jobs(job_id),
-    job_id TEXT REFERENCES provider_jobs(job_id),
-    status TEXT NOT NULL DEFAULT 'pending'
-        CHECK(status IN ('pending', 'sending', 'delivered', 'failed')),
-    attempt_count INTEGER NOT NULL DEFAULT 0,
-    available_at TEXT NOT NULL,
-    lease_owner TEXT,
-    lease_token TEXT,
-    lease_expires_at TEXT,
-    telegram_message_id INTEGER,
-    error_code TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    delivered_at TEXT
-);
-CREATE INDEX IF NOT EXISTS hub_blocker_outbox_due
-ON hub_blocker_outbox(status, available_at, created_at);
-"""
-
-
 @dataclass(frozen=True, slots=True)
 class MigrationResult:
     previous_version: int
@@ -1421,22 +1389,6 @@ def _ensure_input_group_key_column(connection: sqlite3.Connection) -> None:
                    input_group_key IS NULL OR length(input_group_key) BETWEEN 1 AND 256
                )"""
         )
-
-
-def _ensure_hold_decision_columns(connection: sqlite3.Connection) -> None:
-    columns = {row[1] for row in connection.execute("PRAGMA table_info(provider_job_holds)")}
-    if "hold_reason" not in columns:
-        connection.execute(
-            """ALTER TABLE provider_job_holds ADD COLUMN hold_reason TEXT NOT NULL
-               DEFAULT 'uncertainty' CHECK(hold_reason IN ('uncertainty','local','terminal'))"""
-        )
-    if "decision" not in columns:
-        connection.execute(
-            """ALTER TABLE provider_job_holds ADD COLUMN decision TEXT NOT NULL
-               DEFAULT 'pending' CHECK(decision IN ('pending','confirmed','cancelled'))"""
-        )
-    if "decided_at" not in columns:
-        connection.execute("ALTER TABLE provider_job_holds ADD COLUMN decided_at TEXT")
 
 
 def migrate_connection(connection: sqlite3.Connection) -> tuple[int, int]:
@@ -1517,6 +1469,7 @@ def migrate_connection(connection: sqlite3.Connection) -> tuple[int, int]:
         MIGRATION_66,
         MIGRATION_67,
         MIGRATION_68,
+        MIGRATION_69,
     )
     if previous < LATEST_SCHEMA_VERSION:
         try:
@@ -1529,7 +1482,7 @@ def migrate_connection(connection: sqlite3.Connection) -> tuple[int, int]:
                 if version == 33:
                     _ensure_input_group_key_column(connection)
                 if version == 35:
-                    _ensure_hold_decision_columns(connection)
+                    ensure_hold_decision_columns(connection)
                 if version == 39:
                     ensure_codex_permission_columns(connection)
                 if version == 53:

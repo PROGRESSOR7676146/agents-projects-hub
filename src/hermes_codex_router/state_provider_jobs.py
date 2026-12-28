@@ -29,6 +29,7 @@ from .provider_queue_capacity import (
 from .queue_visibility import QueueVisibilityState
 from .stop_coverage import STOP_COVERS_JOB_SQL, pending_stop_for_job, stop_covers
 from .telegram_turn_provenance import TelegramTurnProvenance
+from .topic_concurrency import execution_conflict, predecessor_conflict
 
 # Refresh well before the two-minute scheduler freshness window, including
 # while the worker has no queued jobs. A changed capacity is never deferred.
@@ -240,9 +241,7 @@ class ProviderJobsStateFacade:
                        JOIN provider_job_holds held ON held.job_id = earlier.job_id
                        WHERE held.decision = 'pending'
                          AND earlier.status IN ('queued', 'retry_wait')
-                         AND (earlier_topic.project_id=candidate_topic.project_id OR
-                             COALESCE(earlier_topic.execution_scope, 'project:' || earlier_topic.project_id) =
-                             COALESCE(candidate_topic.execution_scope, 'project:' || candidate_topic.project_id))
+                         AND {predecessor_conflict("earlier_topic", "candidate_topic", "held")}
                          AND (earlier.created_at < candidate.created_at
                               OR (earlier.created_at = candidate.created_at
                                   AND earlier.job_id < candidate.job_id))
@@ -257,10 +256,7 @@ class ProviderJobsStateFacade:
                        JOIN topics uncertain_topic
                          ON uncertain_topic.topic_id = uncertain.topic_id
                        WHERE uncertain.status = 'indeterminate'
-                         AND (uncertain_topic.project_id=candidate_topic.project_id OR COALESCE(uncertain_topic.execution_scope,
-                                      'project:' || uncertain_topic.project_id) =
-                             COALESCE(candidate_topic.execution_scope,
-                                      'project:' || candidate_topic.project_id))
+                         AND {execution_conflict("uncertain_topic", "candidate_topic")}
                          AND NOT EXISTS (
                            SELECT 1 FROM provider_job_resolutions resolutions
                            WHERE resolutions.job_id = uncertain.job_id

@@ -23,7 +23,7 @@ from .delivery_hold_predicates import job_blocks_topic_fifo
 from .delivery_wait import DELIVERY_WAIT_EXPLANATION
 from .provider_queue_capacity import QueueCapacityConfig, read_queue_capacity
 from .task_lifecycle import TaskLifecycleState
-from .topic_concurrency import execution_conflict
+from .topic_concurrency import execution_conflict, predecessor_conflict
 
 QUEUE_NOTICE_DELAY = timedelta(seconds=120)
 # These blockers need an owner decision or action, so the snapshot is sent at once.
@@ -229,12 +229,13 @@ class QueueVisibilityState:
             held = self.db.execute(
                 "SELECT topic.chat_id, topic.thread_id FROM provider_jobs earlier "
                 "JOIN topics topic ON topic.topic_id=earlier.topic_id "
+                "JOIN topics candidate ON candidate.topic_id=? "
                 "JOIN provider_job_holds held ON held.job_id=earlier.job_id "
                 "WHERE held.decision='pending' AND earlier.status IN ('queued','retry_wait') "
-                "AND (topic.project_id=? OR COALESCE(topic.execution_scope,'project:' || topic.project_id)=?) "
+                f"AND {predecessor_conflict('topic', 'candidate', 'held')} "
                 "AND (earlier.created_at<? OR (earlier.created_at=? AND earlier.job_id<?)) "
                 "ORDER BY earlier.created_at,earlier.job_id LIMIT 1",
-                (job["project_id"], job["scope"], job["created_at"], job["created_at"], job_id),
+                (job["topic_id"], job["created_at"], job["created_at"], job_id),
             ).fetchone()
             if held is not None:
                 return QueueWaitSnapshot(
@@ -248,7 +249,7 @@ class QueueVisibilityState:
             "JOIN topics topic ON topic.topic_id=other.topic_id "
             "JOIN topics candidate ON candidate.topic_id=? "
             "WHERE other.job_id!=? "
-            f"AND {execution_conflict('topic', 'candidate', 'other')} "
+            f"AND {execution_conflict('topic', 'candidate')} "
             "AND (other.status='executing' OR (other.status='leased' AND other.lease_expires_at>?) "
             "OR (other.status='indeterminate' "
             "AND NOT EXISTS (SELECT 1 FROM provider_job_resolutions r WHERE r.job_id=other.job_id) "

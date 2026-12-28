@@ -73,6 +73,7 @@ class SerialCorrectionMigrationTests(unittest.TestCase):
             self.before = snapshot(db)
             self.schema = objects(db)
 
+    @patch.object(migrations, "LATEST_SCHEMA_VERSION", 68)
     def test_preserve_existing_receipt_and_verified_backup(self) -> None:
         migration = migrations.migrate_database(self.path)
         self.assertEqual((migration.previous_version, migration.current_version), (67, 68))

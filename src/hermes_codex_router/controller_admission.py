@@ -216,6 +216,19 @@ class DurableProviderAdmission:
             return RejectedAdmission("input_too_long")
 
         if not request.take_local_writer and not model_handoff:
+            # A fresh opted-in topic has no isolation proof until its first checkout.
+            # Never provision past local ownership or a pending native control.
+            if self.config and self.config.topic_worktree_projects:
+                blocker = self.state.root_blocker_for_topic(request.topic.topic_id)
+                if (
+                    blocker is not None
+                    and blocker.kind == "uncertain"
+                    and blocker.topic_id != request.topic.topic_id
+                    and not prepare_topic_workspace(
+                        self.config, self.state, request.topic, message.sender_id
+                    )
+                ):
+                    return RejectedAdmission("topic_worktree")
             try:
                 blocked = self.state.reject_blocked_provider_input(
                     chat_id=message.chat_id,

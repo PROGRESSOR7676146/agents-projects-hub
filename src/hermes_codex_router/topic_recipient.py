@@ -49,7 +49,7 @@ def require_dispatch_slot(state: Any, topic_id: int, agent: str) -> None:
     if topic.chat_id < 0 and topic.active_agent_id not in (None, agent):
         raise RecipientChanged("Исполнитель изменился. Проверьте /status.")
     if (
-        persistent_root_blocker(db, topic_id=topic_id)
+        persistent_root_blocker(db, topic_id=topic_id, inline=True)
         or db.execute(
             """SELECT 1 FROM topics t WHERE (t.project_id=? OR t.execution_scope=?) AND (
           EXISTS(SELECT 1 FROM turn_dispatches d WHERE d.topic_id=t.topic_id AND d.status='running')

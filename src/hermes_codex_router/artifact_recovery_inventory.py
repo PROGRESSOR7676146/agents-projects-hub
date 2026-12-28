@@ -37,7 +37,8 @@ _MIN_RECEIPT_SCHEMA = 54
 # Schema 66 widens the incoming material kind only. Outbound receipts are unchanged.
 # Schema 67 binds warning decisions only. It neither adds files nor retires them.
 # Schema 68 changes Claude text input ownership only, with no spool or receipt changes.
-_MAX_SCHEMA = 68
+# Schema 69 adds only decision card edit scheduling.
+_MAX_SCHEMA = 69
 
 Availability = Literal[
     "present_required",

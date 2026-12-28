@@ -13,6 +13,7 @@ from typing import Callable, Literal, cast
 from .codex_control_predicates import control_owner_for_topic
 from .state_errors import ControlScopeError
 from .state_provider_jobs import COMPLETE_FINISHED_STOPS_SQL
+from .topic_concurrency import execution_conflict
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +28,9 @@ class RootBlocker:
     scope_error: str | None = None
 
 
-def persistent_root_blocker(connection: sqlite3.Connection, *, topic_id: int) -> RootBlocker | None:
+def persistent_root_blocker(
+    connection: sqlite3.Connection, *, topic_id: int, inline: bool = False
+) -> RootBlocker | None:
     """Find a durable writer/uncertainty on this project or execution root.
 
     The caller owns an immediate transaction. Topic titles are deliberately not
@@ -87,18 +90,21 @@ def persistent_root_blocker(connection: sqlite3.Connection, *, topic_id: int) ->
             int(writer["generation"]),
             None,
         )
+    conflict = execution_conflict("topics", "candidate")
+    if inline:
+        conflict = f"(topics.project_id=candidate.project_id OR {conflict})"
     uncertain = connection.execute(
-        """SELECT jobs.job_id, topics.topic_id, topics.chat_id, topics.thread_id
+        f"""SELECT jobs.job_id, topics.topic_id, topics.chat_id, topics.thread_id
            FROM provider_jobs jobs
            JOIN topics ON topics.topic_id = jobs.topic_id
-           WHERE jobs.status = 'indeterminate'
-             AND (topics.project_id=? OR COALESCE(topics.execution_scope, 'project:' || topics.project_id) = ?)
+           JOIN topics candidate ON candidate.topic_id=?
+           WHERE jobs.status = 'indeterminate' AND {conflict}
              AND NOT EXISTS (SELECT 1 FROM provider_job_resolutions r
                              WHERE r.job_id = jobs.job_id)
              AND NOT EXISTS (SELECT 1 FROM provider_turn_terminal_evidence e
                              WHERE e.job_id = jobs.job_id)
            ORDER BY jobs.created_at, jobs.job_id LIMIT 1""",
-        (topic["project_id"], scope),
+        (topic_id,),
     ).fetchone()
     if uncertain is None:
         return None
@@ -629,7 +635,7 @@ class RootBlockerState:
                 held = self.held_count_for_topic(topic_id)
                 if held:
                     text = (
-                        "Исход прежнего хода подтверждён. Сохранённый запрос остаётся "
+                        "Прежний ход больше не удерживает очередь. Сохранённый запрос остаётся "
                         "на паузе: подтвердите запуск или отмените в уведомлении выше."
                     )
                 elif int(row["had_rejected"]):
@@ -677,9 +683,11 @@ class RootBlockerState:
         with self.transaction():
             row = self.db.execute(
                 """SELECT jobs.status, jobs.chat_id, jobs.topic_id, topics.thread_id,
-                          holds.decision, notice.telegram_message_id
+                          holds.decision, notice.telegram_message_id, jobs.session_generation,
+                          sessions.status session_status, sessions.generation
                    FROM provider_jobs jobs
                    JOIN topics ON topics.topic_id=jobs.topic_id
+                   JOIN agent_sessions sessions ON sessions.session_id=jobs.session_id AND sessions.topic_id=jobs.topic_id
                    JOIN provider_job_holds holds ON holds.job_id=jobs.job_id
                    JOIN hub_blocker_outbox notice ON notice.event_key='held:'||jobs.job_id
                    WHERE jobs.job_id=? AND notice.status='delivered'""",
@@ -699,11 +707,12 @@ class RootBlockerState:
             if current != "pending" or str(row["status"]) not in {"queued", "retry_wait"}:
                 raise self.state_error("held job was already decided or started")
             if action == "confirm":
-                topic = self.db.execute(
-                    "SELECT topic_id FROM provider_jobs WHERE job_id=?", (job_id,)
-                ).fetchone()
-                assert topic is not None
-                blocker = persistent_root_blocker(self.db, topic_id=int(topic["topic_id"]))
+                if row["generation"] != row["session_generation"] or row["session_status"] not in (
+                    "active",
+                    "satellite",
+                ):
+                    raise self.state_error("held request session has changed")
+                blocker = persistent_root_blocker(self.db, topic_id=int(row["topic_id"]))
                 if blocker is not None and blocker.kind == "scope_unconfirmed":
                     raise self.state_error(
                         "topic root is unconfirmed; verify its binding before retrying"

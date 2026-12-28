@@ -139,7 +139,10 @@ def legacy_selection_columns(path: Path):
 
 def remove_delivery_receipts_schema(connection: sqlite3.Connection) -> None:
     """Remove only empty schema54 proof from fictional historical fixtures."""
+    connection.execute("DROP TRIGGER IF EXISTS decision_card_prompt")
+    connection.execute("DROP TRIGGER IF EXISTS decision_card_hold")
     for table in (
+        "decision_card_edits",
         "telegram_recovery_cards",
         "telegram_recovery_outcomes",
         "telegram_recovery_attempts",

@@ -9,17 +9,17 @@ without new effects.
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 from . import claude_retry
 from .agent_letter_callback import handle_letter_process
 from .agent_mail import LETTER_CALLBACK_PREFIX
+from .decision_cards import deliver_card
 from .diagnostic_log import survived
 from .state import StateError
 from .telegram import TelegramError, TopicCallback
-from .uncertain_decision import DONE_CALLBACK, done_keyboard, parse_callback
+from .topic_execution import resolve_topic_execution_root
+from .uncertain_decision import DONE_CALLBACK, parse_callback
 from .uncertain_decision_state import UncertainDecision, UncertainDecisionState
 
 OWNER_DECISION_PREFIXES = ("bh:", "ud:", LETTER_CALLBACK_PREFIX, claude_retry.PREFIX)
@@ -47,7 +47,7 @@ def handle_owner_decision_callback(service: Any, callback: TopicCallback) -> boo
 
 def _retry_claude(service: Any, callback: TopicCallback) -> bool:
     from .preexecution_retry_state import PreexecutionRetryState
-    from .topic_execution import ExecutionRootError, resolve_topic_execution_root
+    from .topic_execution import ExecutionRootError
 
     bot = service.config.hub_bot
     if (
@@ -106,15 +106,18 @@ def _held(service: Any, callback: TopicCallback) -> bool:
             thread_id=callback.thread_id,
             notice_message_id=callback.message_id,
         )
-    except (ValueError, StateError) as exc:
-        service.telegram.answer_callback(callback.callback_id, str(exc)[:180])
+    except (ValueError, StateError):
+        _answer(service, callback, "Действие недоступно. Проверьте состояние запроса на карточке.")
+        deliver_card(service.state, service.telegram, callback=callback)
         return True
-    service.telegram.answer_callback(
-        callback.callback_id,
+    _answer(
+        service,
+        callback,
         "Запуск подтверждён; запрос ожидает своей очереди"
         if decision == "confirmed"
         else "Запрос отменён",
     )
+    deliver_card(service.state, service.telegram, callback=callback)
     return True
 
 
@@ -136,7 +139,10 @@ def _uncertain(service: Any, callback: TopicCallback) -> bool:
     action, snapshot = parsed
     try:
         project = service.config.project_for_chat(callback.chat_id)
-        root = Path(service.registry.require_project(project.project_id).root)
+        topic = service.state.find_topic(callback.chat_id, callback.thread_id)
+        if topic is None or topic.project_id != project.project_id:
+            raise ValueError("topic binding changed")
+        root = resolve_topic_execution_root(service.state, service.registry, topic)
         decision = UncertainDecisionState(service.state).decide(
             action=action,
             snapshot=snapshot,
@@ -149,21 +155,19 @@ def _uncertain(service: Any, callback: TopicCallback) -> bool:
         )
     except StateError as exc:
         _answer(service, callback, str(exc)[:180])
+        deliver_card(
+            service.state,
+            service.telegram,
+            callback=callback,
+            refusal=getattr(exc, "card_reason", None),
+        )
         return True
     except (KeyError, ValueError, OSError):
-        _answer(service, callback, "Проект этой темы не найден; кнопка не применена")
+        _answer(service, callback, "Не удалось проверить рабочую папку. Решение не принято.")
+        deliver_card(service.state, service.telegram, callback=callback, refusal="binding")
         return True
-    try:
-        service.telegram.call(
-            "editMessageReplyMarkup",
-            chat_id=callback.chat_id,
-            message_id=callback.message_id,
-            reply_markup=json.dumps(done_keyboard(decision.action), ensure_ascii=False),
-        )
-    except TelegramError as error:
-        # The decision is committed; a stale keyboard returns it again.
-        survived("uncertain_decision.markup", error)
     _answer(service, callback, _outcome(decision))
+    deliver_card(service.state, service.telegram, callback=callback)
     return True
 
 

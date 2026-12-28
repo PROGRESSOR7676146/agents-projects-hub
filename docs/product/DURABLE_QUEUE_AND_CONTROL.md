@@ -37,7 +37,8 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#durable-queue-and-co
     independent roots.
 - **REQ-QUEUE-003 (Implemented for Hub-owned queue consumers):** Topics MUST execute strict FIFO,
   with at most one Hub-owned productive writer per canonical root across topics/providers.
-  Project exclusion MAY relax for live queue leases between distinct verified numeric topic
+  Project exclusion MAY relax for queue admission, leases, uncertain executions and their
+  held predecessors between distinct verified numeric topic
   worktrees in the same bound group, or between such a worktree and its project's
   primary checkout (General or the owner's configured project direct chat). A direct
   chat MUST match the exact parent project of the managed checkout. General and
@@ -54,8 +55,10 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#durable-queue-and-co
     provider/session/model/effort selections MUST remain immutable.
   - Capacity reduction MUST drain existing work; durable fair service MUST exclude stale workers
     after a bounded interval.
-  - Expired unstarted leases free capacity; uncertain execution MUST block its project and root without
-    occupying global capacity or exposing private identity through monitoring.
+  - Expired unstarted leases free capacity; uncertain execution MUST block the same topic, canonical
+    root and any project peer lacking the isolation proof above. It MUST NOT consume global
+    capacity, pause independent queues or expose private identity through monitoring.
+    Local/terminal ownership, control fences and inline dispatch keep their existing exclusions.
   - Blocked new input MUST receive a durable disposition, not silently queue; previously accepted
     work MUST keep history/FIFO, remain held and require exact owner confirmation/cancellation after
     writer return.
@@ -91,6 +94,10 @@ Supporting detail: [reference](REQUIREMENT_DETAILS_QUEUE.md#durable-queue-and-co
     session snapshot, job and root in one transaction and append an immutable decision; repeats
     return it without effects (ADRs 0107 and 0142, default-off artifact switch).
     Antigravity requires a reaped leader and a verified inactive scope for this invocation.
+  - Delivered decision and held-request cards MUST reflect the saved action, current job phase
+    or reason for refusal in place. Remove obsolete actions even after local resolution.
+    Reconcile edits after failures and restart without resending messages or invoking work
+    ([ADR 0153](../decisions/0153-isolated-recovery.md)).
   - Later exact terminal proof MAY correct a notice without erasing its history; active/unknown work
     remains blocked, and failed/interrupted continuations require explicit inspection-first new work
     in the same session with queued tails held.
