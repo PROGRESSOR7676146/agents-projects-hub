@@ -475,6 +475,98 @@ class WorkflowContractTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "skip|tolerate"):
                         _assert_validation_contract(workflows)
 
+    def test_verified_recovery_guide_precedes_release(self) -> None:
+        steps = _workflow(WORKFLOWS / "release.yml")["jobs"]["release"]["steps"]
+        (gate,) = [step for step in steps if "publish-recovery-capsule.py" in step.get("run", "")]
+        (upload,) = [
+            step
+            for step in steps
+            if step.get("with", {}).get("name") == "recovery-guide-${{ github.run_attempt }}"
+        ]
+        release = next(step for step in steps if "gh release create" in step.get("run", ""))
+        self.assertLess(steps.index(gate), steps.index(upload))
+        self.assertLess(steps.index(upload), steps.index(release))
+        self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertEqual(
+            upload["with"]["path"],
+            "${{ runner.temp }}/hub-recovery/agents-projects-hub/versions/${{ github.sha }}",
+        )
+        self.assertEqual(gate["env"]["EVENT_SHA"], "${{ github.sha }}")
+        self.assertEqual(gate["env"]["RELEASE_TAG"], "${{ github.ref_name }}")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "fixture"
+            source = root / "recovery/agents-projects-hub"
+            source.mkdir(parents=True)
+            (source / "RUNBOOK.md").write_text("Example recovery guide")
+            (source / "manifest.json").write_text(
+                '{"capsule_id":"agents-projects-hub","maintained_release":"0.0.1",'
+                '"state_schema":42,"max_age_days":30}'
+            )
+            (root / "scripts").mkdir()
+            for action in ("publish", "verify"):
+                script = f"{action}-recovery-capsule.py"
+                shutil.copyfile(ROOT / "scripts" / script, root / "scripts" / script)
+            package = root / "src/hermes_codex_router"
+            package.mkdir(parents=True)
+            (package / "__init__.py").touch()
+            schema = package / "schema_compatibility.py"
+            schema.write_text("TARGET_SCHEMA_VERSION = 42")
+
+            def commit() -> str:
+                subprocess.run(["git", "add", "."], cwd=root, check=True)
+                subprocess.run(
+                    [
+                        "git",
+                        "-c",
+                        "user.name=Example",
+                        "-c",
+                        "user.email=release@example.com",
+                        "-c",
+                        "commit.gpgsign=false",
+                        "commit",
+                        "-qm",
+                        "Example release",
+                    ],
+                    cwd=root,
+                    check=True,
+                )
+                return subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], cwd=root, text=True
+                ).strip()
+
+            def run(sha: str, tag: str = "v0.0.1") -> int:
+                env = dict(os.environ, **gate["env"])
+                env.update(
+                    EVENT_SHA=sha,
+                    RELEASE_TAG=tag,
+                    RUNNER_TEMP=directory,
+                    XDG_DATA_HOME=str(Path(directory) / "installed"),
+                )
+                return subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", gate["run"]],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    check=False,
+                ).returncode
+
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            candidate = commit()
+            self.assertEqual(run(candidate), 0)
+            published = Path(directory) / "hub-recovery/agents-projects-hub/versions" / candidate
+            self.assertEqual(
+                (published / "RUNBOOK.md").read_bytes(), (source / "RUNBOOK.md").read_bytes()
+            )
+            self.assertFalse((Path(directory) / "installed").exists())
+            self.assertNotEqual(run("0" * 40), 0)
+            self.assertNotEqual(run(candidate, "v0.0.2"), 0)
+            (published / "RUNBOOK.md").write_text("tampered")
+            self.assertNotEqual(run(candidate), 0)
+            schema.write_text("TARGET_SCHEMA_VERSION = 43")
+            self.assertNotEqual(run(candidate), 0)
+            self.assertNotEqual(run(commit()), 0)
+
     def test_release_revision_guard_checks_head_event_and_annotated_tag(self) -> None:
         release = _workflow(WORKFLOWS / "release.yml")
         guard = next(

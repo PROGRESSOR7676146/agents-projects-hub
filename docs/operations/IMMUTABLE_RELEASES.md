@@ -62,12 +62,10 @@ location and exact intended candidate revision in the local release checklist.
    Check the checkout's package/schema declarations against the candidate
    artifact and the separately retained compatible rollback artifact. This
    operation must not import new code against live state or migrate a database.
-5. Verify the owning [recovery capsule](RECOVERY_CAPSULES.md) separately with
-   the exact clean source SHA, package version and target schema. When the
-   release changes its guide, topology, schema or recovery commands, publish
-   and verify a fresh capsule from the clean owner revision through that
-   procedure. Matching old hashes or freshness alone do not establish release
-   compatibility.
+5. Before tagging, [publish and verify the recovery guide](RECOVERY_CAPSULES.md#publish-the-hub-guide-before-every-release)
+   for every candidate, including maintenance and rollback releases. Recheck
+   that evidence before cutover. After deployment or rollback, complete the
+   installed guide check in the same procedure before closing the operation.
 
 Keep the before/after revisions, clean-tree check and capsule verification
 privately with the release evidence. An outdated or unverified recovery
