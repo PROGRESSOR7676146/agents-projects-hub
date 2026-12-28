@@ -350,6 +350,33 @@ class IngressAcceptanceTests(unittest.TestCase):
             finally:
                 service.close()
 
+    def test_failed_initial_activity_cools_down_even_when_its_log_is_busy(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            harness = FaultMatrixHarness(Path(directory))
+            first = harness.update(181, 881, "@example_codex_bot fictional task")
+            second = harness.update(182, 882, "@example_codex_bot another task")
+            service = harness.controller(ingress_identity="codex")
+            self.addCleanup(service.close)
+            original = service.state.record_runtime_event
+
+            def busy(component: str, severity: str, code: str, detail: str) -> None:
+                if code == "initial_chat_action_error":
+                    raise sqlite3.OperationalError("database is locked")
+                original(component, severity, code, detail)
+
+            with (
+                patch.object(service.state, "record_runtime_event", side_effect=busy),
+                patch.object(
+                    RecordingActionTelegram, "send_chat_action", side_effect=TimeoutError()
+                ) as send,
+            ):
+                self.run_batches(
+                    service, [[first], [second]], telegram_type=RecordingActionTelegram
+                )
+            self.assertEqual(service.state.get_bot_offset("codex"), 183)
+            self.assertEqual(len(self.input_rows(service)), 2)
+            send.assert_called_once()
+
     def test_diagnostic_fault_cannot_ack_failed_admission_or_remove_backoff(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             harness = FaultMatrixHarness(Path(directory))

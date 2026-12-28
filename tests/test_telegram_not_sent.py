@@ -31,6 +31,23 @@ def response_socket(body: bytes = b'{"ok":true,"result":{"message_id":71}}') -> 
 
 
 class NativeNotSentTests(unittest.TestCase):
+    def test_activity_does_not_repeat_even_a_proven_unsent_connect(self) -> None:
+        bot = TelegramBotApi("123456:example")
+        for private in (False, True):
+            with (
+                self.subTest(private=private),
+                patch.dict(os.environ, {}, clear=True),
+                patch("socket.create_connection", side_effect=TimeoutError()) as connect,
+            ):
+                with self.assertRaises(TelegramError) as caught:
+                    if private:
+                        bot.send_message_draft(123456789, 1, draft_id=7)
+                    else:
+                        bot.send_chat_action(-1001234567890, 77)
+                self.assertEqual(caught.exception.failure_class, "network_timeout")
+                self.assertEqual(connect.call_count, 1)
+                self.assertEqual(connect.call_args.args[1], 2)
+
     def test_initial_connection_failures_retry_text_and_document(self) -> None:
         for failure in (
             socket.gaierror(socket.EAI_AGAIN, "private DNS detail"),
