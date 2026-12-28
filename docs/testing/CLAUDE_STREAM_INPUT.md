@@ -136,6 +136,31 @@ The lifecycle tests in `tests.test_claude_corrections` cover both the earlier
 command shape and the optional millisecond UTC `written_at` field emitted by
 2.1.357. Event order and exact identities still establish command boundaries.
 
+## Native automatic compaction
+
+Use an isolated Claude Code CLI with a fictional Messages server. On 2.1.316
+report 190,000 input tokens for a saved session, then resume with a fresh
+submission. In a second case report 175,000 input tokens and a successful
+tool call. On 2.1.358 with a larger window repeat both cases at 990,000.
+These counts induce compaction in the fixture. They are not acceptance
+thresholds. Serve the summary request and a distinct final answer.
+
+Check both sequences with `tests.test_claude_compaction` and the native
+fixtures. Compaction starts and succeeds before a boundary and one synthetic
+summary. On resume the verified input replay precedes the boundary and the
+preserved segment binds that input to the summary. After a tool, the boundary
+names the result of an observed tool call. Keep subsequent input in FIFO.
+Only the original replay supplies a receipt. Neither the summary nor its
+instructions enter visible output, diagnostics or result evidence.
+Require a fresh matching answer, a successful result bound to that submission,
+command completion and process exit. Break the sequence, parent, anchor,
+session, receipt or result and check that the worker never replays the job.
+
+This covers one automatic compaction of a single text input. Manual summaries,
+overlapping corrections and unknown synthetic input remain unverified.
+A saved transcript can end before the native summary is written. An earlier
+large input count alone cannot identify the cause of an interruption.
+
 ## Refused synthetic events
 
 Any other main-turn synthetic user event is refused. Its saved job detail adds
