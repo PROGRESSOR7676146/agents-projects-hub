@@ -158,6 +158,10 @@ revision and highest proven level.
   Routine deployment, service restarts and merged-branch deletion follow
   [Autonomous upkeep](#autonomous-upkeep); credential changes and everything
   else that section reserves keep their separate authorization.
+- Before creating or pushing any release tag, follow the
+  [recovery guide publication procedure](docs/operations/RECOVERY_CAPSULES.md#publish-the-hub-guide-before-every-release).
+  Stop if the candidate guide has not been published and verified. Check the
+  installed guide again when closing deployment or rollback.
 - Provider work may proceed while live acceptance is pending (ADR 0045), but
   never present repository evidence as deployment evidence; track open live
   acceptance in `docs/operations/STABILIZATION_PLAN.md`.

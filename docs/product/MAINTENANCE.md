@@ -59,6 +59,12 @@ unsupported. Topic creation requires Telegram Manage Topics permission.
     state, then report (ADR 0087). A daytime deploy MUST have the owner's explicit request; other
     releases wait for the installation's deploy window (ADR 0115). Backup restores, credentials,
     permanent deletion and trust changes MUST remain owner decisions.
+19. Before tagging any Hub release, the publisher MUST publish and verify its
+    [recovery guide](../operations/RECOVERY_CAPSULES.md#publish-the-hub-guide-before-every-release)
+    for the exact clean commit, package version and target schema in isolation.
+    Release publication MUST fail if this evidence is missing or invalid.
+    The installed guide MUST remain bound to the running release. Deployment
+    and rollback closeout MUST verify that binding against the observed runtime.
 
 ## 20. Provenance
 
