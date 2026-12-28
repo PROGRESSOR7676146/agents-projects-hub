@@ -544,6 +544,7 @@ class TelegramOutboxSender:
             self.telegram_bots["hub"],
             now=now,
             chat_registered=self._panel_chat_registered,
+            prompts_enabled=self.config.hub_uncertain_decision_enabled,
         )
 
     def _deliver_recovery_one(self, *, now: datetime | None = None) -> bool:

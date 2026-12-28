@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -13,7 +14,13 @@ from .delivery_retry import delivery_retry_delay
 from .diagnostic_log import survived
 from .state import HubState
 from .telegram import TelegramError, TopicCallback
-from .uncertain_decision import keyboard, parse_callback, parse_prompt_part, snapshot_binding
+from .uncertain_decision import (
+    PROMPT_HTML,
+    keyboard,
+    parse_callback,
+    parse_prompt_part,
+    snapshot_binding,
+)
 from .uncertain_decision_state import UncertainDecisionState
 
 
@@ -191,6 +198,7 @@ def deliver_card(
     callback: TopicCallback | None = None,
     refusal: str | None = None,
     chat_registered: Callable[[int, str], bool] | None = None,
+    prompts_enabled: bool = True,
 ) -> bool:
     """Reserve an exact edit. Re-read on every attempt, including after a crash."""
     now = now or datetime.now(timezone.utc)
@@ -246,10 +254,24 @@ def deliver_card(
             if snapshot
             else _held(state, row)
         )
+        if snapshot and not prompts_enabled and (view is None or view.markup):
+            view = View("Решение кнопкой отключено. Проверьте /status.", watch=True)
+        if snapshot and view is None and (row["shown"] is not None or row["lease"]):
+            # A temporary writer or executor change can become valid again. Only
+            # the exact original session, generation and native snapshot reach here.
+            view = View(PROMPT_HTML, keyboard(snapshot), True)
         next_check = (
             (now + timedelta(seconds=10)).isoformat() if view is None or view.watch else None
         )
-        if view is None or (row["shown"] == view.text and not row["lease"]):
+        markup = json.dumps(
+            view.markup if view and view.markup else {"inline_keyboard": []},
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        fingerprint = (
+            hashlib.sha256((view.text + "\n" + markup).encode()).hexdigest() if view else None
+        )
+        if view is None or (row["shown"] == fingerprint and not row["lease"]):
             db.execute(
                 "UPDATE decision_card_edits SET due=? WHERE kind=? AND job_id=?", (next_check, *key)
             )
@@ -267,7 +289,8 @@ def deliver_card(
             chat_id=row["chat_id"],
             message_id=row["message_id"],
             text=view.text,
-            reply_markup=json.dumps(view.markup or {"inline_keyboard": []}, ensure_ascii=False),
+            parse_mode="HTML",
+            reply_markup=markup,
         )
     except Exception as error:
         if not isinstance(error, TelegramError) or not error.message_not_modified:
@@ -283,7 +306,9 @@ def deliver_card(
             (
                 next_check,
                 row["attempts"] + 1 if retry else 0,
-                row["shown"] if retry else view.text,
+                # NULL means untouched. An ambiguous edit may have replaced the old
+                # view, so even returning to the preceding view must issue an edit.
+                "" if retry else fingerprint,
                 *key,
                 token,
             ),
