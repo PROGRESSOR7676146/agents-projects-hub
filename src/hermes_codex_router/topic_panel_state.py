@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+from .personal_chats import PERSONAL_BASE
 from .state import HubState, TopicRecord
 
 PANEL_DUE_BATCH = 20
@@ -176,10 +177,11 @@ class TopicPanelStore:
                       t.project_id
                FROM topic_panels p JOIN topics t ON t.topic_id=p.topic_id
                WHERE p.enabled=1 AND p.unavailable_reason IS NULL AND p.next_due_at<=?
+                 AND p.chat_id<?
                  AND NOT EXISTS (SELECT 1 FROM topic_panel_operations o
                                  WHERE o.topic_id=p.topic_id AND o.state='sending')
                ORDER BY p.next_due_at,p.topic_id LIMIT ?""",
-            (panel_time(now), max(1, min(limit, PANEL_DUE_BATCH))),
+            (panel_time(now), PERSONAL_BASE, max(1, min(limit, PANEL_DUE_BATCH))),
         ).fetchall()
         return tuple(
             PanelRecord(

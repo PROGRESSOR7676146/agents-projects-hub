@@ -677,9 +677,11 @@ class RootBlockerState:
         with self.transaction():
             row = self.db.execute(
                 """SELECT jobs.status, jobs.chat_id, jobs.topic_id, topics.thread_id,
-                          holds.decision, notice.telegram_message_id
+                          holds.decision, notice.telegram_message_id, jobs.session_generation,
+                          sessions.status session_status, sessions.generation
                    FROM provider_jobs jobs
                    JOIN topics ON topics.topic_id=jobs.topic_id
+                   JOIN agent_sessions sessions ON sessions.session_id=jobs.session_id AND sessions.topic_id=jobs.topic_id
                    JOIN provider_job_holds holds ON holds.job_id=jobs.job_id
                    JOIN hub_blocker_outbox notice ON notice.event_key='held:'||jobs.job_id
                    WHERE jobs.job_id=? AND notice.status='delivered'""",
@@ -699,11 +701,12 @@ class RootBlockerState:
             if current != "pending" or str(row["status"]) not in {"queued", "retry_wait"}:
                 raise self.state_error("held job was already decided or started")
             if action == "confirm":
-                topic = self.db.execute(
-                    "SELECT topic_id FROM provider_jobs WHERE job_id=?", (job_id,)
-                ).fetchone()
-                assert topic is not None
-                blocker = persistent_root_blocker(self.db, topic_id=int(topic["topic_id"]))
+                if row["generation"] != row["session_generation"] or row["session_status"] not in (
+                    "active",
+                    "satellite",
+                ):
+                    raise self.state_error("held request session has changed")
+                blocker = persistent_root_blocker(self.db, topic_id=int(row["topic_id"]))
                 if blocker is not None and blocker.kind == "scope_unconfirmed":
                     raise self.state_error(
                         "topic root is unconfirmed; verify its binding before retrying"

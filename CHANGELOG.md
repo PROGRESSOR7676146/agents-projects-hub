@@ -5,6 +5,16 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.85] - 2026-12-29
+
+- Provide the restricted schema-69 rollback for the attended upgrade from
+  schema 66. Preserve confirmed delivery choices, serial Claude inputs,
+  personal panels and interruption decisions. Keep uncertain projects on
+  hold and leave decision-card edits to the install release.
+- Accept at most one new Claude correction per launch. Retain the original
+  single-copy recovery action for new warnings. Disable new artifact loss
+  declarations and receipt-based file deletion.
+
 ## [0.11.84] - 2026-12-28
 
 - Keep a long Claude turn running when the CLI verifies automatic context

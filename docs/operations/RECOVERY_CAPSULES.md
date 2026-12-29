@@ -43,6 +43,47 @@ release/schema, restore commands, or safety boundaries change. Installer
 publication plus peer-side daily auditing provides the normal exchange loop;
 Git review remains the maintenance and provenance boundary.
 
+## Publish the Hub guide before every release
+
+The Hub release owner publishes the guide twice, once for the release and
+once for each installation that adopts it. A tag can exist while a machine
+still runs an older release. Its recovery instructions must keep working.
+
+1. **Before creating or pushing the tag**, review the runbook and manifest
+   in `recovery/agents-projects-hub/`. Check service topology, recovery steps,
+   rollback limits, package version and schema against the reviewed commit.
+   Use that clean checkout even for a patch with unchanged instructions.
+   Set `GUIDE_ROOT` to a fresh private directory outside the checkout and
+   the installed capsule store. Take the three expected values from the
+   reviewed commit, package metadata and target schema independently of the
+   capsule. Run with error checking enabled.
+
+   ```bash
+   set -eu
+   python scripts/publish-recovery-capsule.py --destination "${GUIDE_ROOT:?}"
+   python scripts/verify-recovery-capsule.py agents-projects-hub --root "$GUIDE_ROOT" \
+     --expected-source-git-sha "$CANDIDATE_SHA" \
+     --expected-package-version "$PACKAGE_VERSION" \
+     --expected-state-schema "$TARGET_SCHEMA"
+   ```
+
+   Keep the guide, manifest, receipt and verification result with the release
+   evidence. Stop on missing files, a dirty checkout, a mismatch or a failed
+   check. Repeat for any changed commit. Leave the installed `current` alone.
+2. **Before GitHub Release creation**, the Release workflow repeats publication
+   and verification for the tag commit in isolation and uploads the verified
+   generation as a workflow artifact. Any failure blocks the release. An
+   artifact on a runner cannot update a machine's installed guide.
+3. **After verified activation or rollback**, read the running revision,
+   version and schema. Verify the shared `current` against all three using the
+   command above without `--root`. If it still points to the previous release,
+   preserve that generation, publish from the clean checkout of the observed
+   release with `python scripts/publish-recovery-capsule.py` and verify again.
+   When an installer already published it, verify the existing generation.
+   Record the result before closing the operation. If the pointer is unexpected,
+   the generation is damaged or verification fails, leave closeout open and
+   investigate. Never replay the deployment to repair a guide.
+
 ## Trusted reciprocal repair
 
 [ADR 0072](../decisions/0072-trusted-personal-installation.md) keeps Hermes as an

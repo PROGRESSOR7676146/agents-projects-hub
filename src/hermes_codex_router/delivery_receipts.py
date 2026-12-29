@@ -252,12 +252,15 @@ class DeliveryReceipts:
         kind, target, part = a["target_kind"], a["target_id"], a["part_index"]
         if self._binding(kind, target, part) != a["binding_hash"]:
             return False
-        # A separate transmission owns the suffix once fenced. Keep even a late
-        # original receipt in its immutable ledger, never schedule the suffix twice.
+        # A card decision either declines the suffix or assigns it to recovery.
+        # Keep late proof in the immutable ledger without re-blocking the queue.
         if (
             kind == "final"
             and self.db.execute(
-                "SELECT 1 FROM telegram_recovery_attempts WHERE source=?", (token,)
+                """SELECT 1 FROM telegram_recovery_attempts WHERE source=?
+                   UNION ALL SELECT 1 FROM telegram_recovery_cards
+                   WHERE source=? AND decision IS NOT NULL""",
+                (token, token),
             ).fetchone()
         ):
             return False

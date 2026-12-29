@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from .claude_corrections import MAX_CORRECTION_CHARACTERS, ClaudeInputFrame
+from .claude_corrections import MAX_CORRECTION_CHARACTERS, MAX_CORRECTIONS, ClaudeInputFrame
 from .codex_control_predicates import control_owner_for_topic
 from .delivery_hold_predicates import job_blocks_topic_fifo
 from .state_errors import StateError
@@ -51,11 +51,20 @@ class ClaudeCorrectionState:
         if not self.db.in_transaction:
             raise StateError("Claude input requires its owning state transaction")
 
-    def child(self, parent: str) -> sqlite3.Row | None:
+    def children(self, parent: str) -> list[sqlite3.Row]:
         if not self.available():
-            return None
+            return []
         return self.db.execute(
-            "SELECT * FROM claude_input_children WHERE parent_job_id=?", (parent,)
+            """SELECT c.* FROM claude_input_children c
+               LEFT JOIN provider_jobs j ON j.job_id=c.child_job_id
+               WHERE c.parent_job_id=? ORDER BY j.topic_sequence""",
+            (parent,),
+        ).fetchall()
+
+    def pending_child(self, parent: str) -> sqlite3.Row | None:
+        return self.db.execute(
+            "SELECT * FROM claude_input_children WHERE parent_job_id=? AND receipt_terminal IS NULL",
+            (parent,),
         ).fetchone()
 
     def _owner(self, parent: str, token: str) -> sqlite3.Row:
@@ -101,21 +110,26 @@ class ClaudeCorrectionState:
         run = self.db.execute(
             "SELECT * FROM claude_input_runs WHERE parent_job_id=?", (parent,)
         ).fetchone()
+        children = self.children(parent)
         if (
             run is None
             or str(row["idempotency_key"]).startswith("handoff-close:")
             or row["model"] != row["current_model"]
             or row["effort"] != row["current_effort"]
             or run["terminal_count"] != 0
-            or self.child(parent) is not None
+            or (children and run["initial_receipt_terminal"] != 1)
+            or len(children) >= MAX_CORRECTIONS
+            or any(child["receipt_terminal"] != 1 for child in children)
             or pending_stop_for_job(self.db, parent) is not None
             or control_owner_for_topic(self.db, int(row["topic_id"])) is not None
         ):
             return None
         candidate = self.db.execute(
             f"""SELECT * FROM provider_jobs j WHERE j.topic_id=? AND j.topic_sequence>?
+               AND NOT EXISTS (SELECT 1 FROM claude_input_children c
+                               WHERE c.parent_job_id=? AND c.child_job_id=j.job_id)
                AND {job_blocks_topic_fifo("j")} ORDER BY j.topic_sequence LIMIT 1""",
-            (row["topic_id"], row["topic_sequence"]),
+            (row["topic_id"], row["topic_sequence"], parent),
         ).fetchone()
         if candidate is None or (
             candidate["status"] != "queued"
@@ -166,10 +180,12 @@ class ClaudeCorrectionState:
         if frame.uuid == run["initial_input_uuid"]:
             return None
         timestamp = datetime.now(timezone.utc).isoformat()
-        self.db.execute(
+        inserted = self.db.execute(
             "INSERT INTO claude_input_children(parent_job_id,child_job_id,child_lease_token,input_uuid,input_digest) VALUES(?,?,?,?,?)",
             (parent, candidate["job_id"], child_token, frame.uuid, _digest(frame.text)),
         )
+        if inserted.rowcount != 1:
+            raise StateError("Claude correction reservation was not saved")
         changed = self.db.execute(
             """UPDATE provider_jobs SET status='executing',attempt_count=attempt_count+1,
                provider_started_at=?,updated_at=?,lease_owner=?,lease_token=?,lease_expires_at=?,next_attempt_at=NULL
@@ -193,7 +209,7 @@ class ClaudeCorrectionState:
         run = self.db.execute(
             "SELECT * FROM claude_input_runs WHERE parent_job_id=?", (parent,)
         ).fetchone()
-        child = self.child(parent)
+        child = self.pending_child(parent)
         if run is None or type(boundary) is not int or boundary != run["terminal_count"] + 1:
             raise StateError("Claude input receipt boundary changed")
         if (
@@ -201,30 +217,40 @@ class ClaudeCorrectionState:
             and boundary == 1
             and run["initial_receipt_terminal"] is None
         ):
-            self.db.execute(
+            changed = self.db.execute(
                 "UPDATE claude_input_runs SET initial_receipt_terminal=1 WHERE parent_job_id=?",
                 (parent,),
             )
         elif (
             child is not None
             and identifier == child["input_uuid"]
-            and child["receipt_terminal"] is None
             and run["initial_receipt_terminal"] == 1
         ):
-            self.db.execute(
-                "UPDATE claude_input_children SET receipt_terminal=? WHERE parent_job_id=?",
-                (boundary, parent),
+            changed = self.db.execute(
+                "UPDATE claude_input_children SET receipt_terminal=? WHERE parent_job_id=? AND input_uuid=? AND receipt_terminal IS NULL",
+                (boundary, parent, identifier),
             )
         else:
             raise StateError("Claude input receipt binding changed")
+        if changed.rowcount != 1:
+            raise StateError("Claude input receipt was not saved")
 
     def result(self, parent: str, token: str, boundary: int) -> None:
         self._owner(parent, token)
+        if (
+            type(boundary) is not int
+            or boundary not in (1, 2)
+            or (
+                boundary == 2
+                and not any(child["receipt_terminal"] == 2 for child in self.children(parent))
+            )
+        ):
+            raise StateError("Claude input terminal sequence changed")
         changed = self.db.execute(
             "UPDATE claude_input_runs SET terminal_count=? WHERE parent_job_id=? AND terminal_count=? AND initial_receipt_terminal=1",
             (boundary, parent, boundary - 1),
         )
-        if type(boundary) is not int or boundary not in (1, 2) or changed.rowcount != 1:
+        if changed.rowcount != 1:
             raise StateError("Claude input terminal sequence changed")
 
     def validate_completion(self, parent: str) -> None:
@@ -236,15 +262,12 @@ class ClaudeCorrectionState:
         ).fetchone()
         if run is None:
             return
-        child = self.child(parent)
+        receipts = [child["receipt_terminal"] for child in self.children(parent)]
         if (
             run["initial_receipt_terminal"] != 1
             or not run["terminal_count"]
-            or child is not None
-            and (
-                child["receipt_terminal"] is None
-                or child["receipt_terminal"] > run["terminal_count"]
-            )
+            or any(receipt != 1 for receipt in receipts[:-1])
+            or (receipts[-1] if receipts else 1) != run["terminal_count"]
         ):
             raise StateError("Claude input completion is unconfirmed")
         self.db.execute(
@@ -263,8 +286,8 @@ class ClaudeCorrectionState:
 
     def settle(self, parent: str, disposition: str, timestamp: str) -> None:
         self._transaction()
-        child = self.child(parent)
-        if child is None:
+        children = self.children(parent)
+        if not children:
             return
         if disposition == "completed":
             run = self.db.execute(
@@ -279,6 +302,10 @@ class ClaudeCorrectionState:
                 raise StateError("Claude correction has no saved completion")
         elif disposition != "cancelled":
             disposition = "indeterminate"
+        for child in children:
+            self._settle_child(child, disposition, timestamp)
+
+    def _settle_child(self, child: sqlite3.Row, disposition: str, timestamp: str) -> None:
         changed = self.db.execute(
             """UPDATE provider_jobs SET status=?,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,
                error_class=?,error_code=?,updated_at=? WHERE job_id=? AND status='executing' AND lease_token=?""",
@@ -310,7 +337,7 @@ class ClaudeCorrectionState:
         return [
             str(row[0])
             for row in self.db.execute(
-                "SELECT j.payload_text FROM claude_input_children c JOIN provider_jobs j ON j.job_id=c.child_job_id WHERE c.parent_job_id=?",
+                "SELECT j.payload_text FROM claude_input_children c JOIN provider_jobs j ON j.job_id=c.child_job_id WHERE c.parent_job_id=? ORDER BY j.topic_sequence",
                 (parent,),
             ).fetchall()
         ]

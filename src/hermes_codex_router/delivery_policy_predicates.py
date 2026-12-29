@@ -32,15 +32,20 @@ def standing_final_release(outbox: str) -> str:
         ))"""
 
 
-def recovered_final(outbox: str) -> str:
-    """A completed recovery closes just its source delivery wait (ADR 0136)."""
+def recovered_final(outbox: str, *, include_decision: bool = False) -> str:
+    """Only FIFO and session checks may also use the explicit card decision."""
+    permission = "tr.state='complete'"
+    if include_decision:
+        permission += """ OR (tr.actor IS NOT NULL AND EXISTS (
+            SELECT 1 FROM telegram_recovery_cards card
+            WHERE card.source=tr.source AND card.decision IS NOT NULL))"""
     return f"""({outbox}.status='unknown' AND {outbox}.purpose='provider_result'
       AND EXISTS (SELECT 1 FROM telegram_topic_recoveries tr
         JOIN telegram_send_attempts ta ON ta.attempt_id=tr.source
         JOIN provider_jobs tj ON tj.job_id=tr.job_id
         JOIN topics tt ON tt.topic_id=tj.topic_id
         JOIN provider_job_results rr ON rr.job_id=tj.job_id
-        WHERE tr.outbox_id={outbox}.outbox_id AND tr.state='complete'
+        WHERE tr.outbox_id={outbox}.outbox_id AND ({permission})
         AND tr.job_id={outbox}.job_id AND tr.agent={outbox}.sender_agent_id
         AND ta.target_id=tr.outbox_id AND ta.started_at={outbox}.send_started_at
         AND tr.chat_id={outbox}.chat_id AND tr.thread_id={outbox}.thread_id

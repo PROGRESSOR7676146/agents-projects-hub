@@ -41,6 +41,26 @@ jobs:
         env:
           PYTHONPATH: src
         run: python -m hermes_codex_router.release_metadata .
+      - name: Publish and verify the recovery guide in isolation
+        env:
+          PYTHONPATH: src
+          EVENT_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          guide_root="$RUNNER_TEMP/hub-recovery"
+          schema=$(python -B -c 'from hermes_codex_router.schema_compatibility import TARGET_SCHEMA_VERSION; print(TARGET_SCHEMA_VERSION)')
+          python scripts/publish-recovery-capsule.py --destination "$guide_root"
+          python scripts/verify-recovery-capsule.py agents-projects-hub --root "$guide_root" \
+            --expected-source-git-sha "$EVENT_SHA" \
+            --expected-package-version "${RELEASE_TAG#v}" \
+            --expected-state-schema "$schema"
+      - name: Retain the verified recovery guide before publishing Hub
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recovery-guide-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hub-recovery/agents-projects-hub/versions/${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 90
       - name: Build and verify immutable release assets
         run: python scripts/release_assets.py --output "$RUNNER_TEMP/hub-release-assets"
       - name: Bind the published catalog to this validated run

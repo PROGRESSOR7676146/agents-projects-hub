@@ -297,7 +297,7 @@ class ProviderJobsStateFacade:
             f"""SELECT 1 FROM provider_jobs jobs
                WHERE jobs.topic_id = ?
                  AND jobs.status IN ('queued', 'leased', 'executing', 'retry_wait', 'result_ready')
-                 AND NOT {result_ready_control_reconciled("jobs")}
+                 AND NOT {result_ready_control_reconciled("jobs", session=True)}
                LIMIT 1""",
             (topic_id,),
         ).fetchone()
@@ -308,7 +308,7 @@ class ProviderJobsStateFacade:
             f"""SELECT 1 FROM provider_jobs jobs
                WHERE jobs.topic_id = ?
                  AND jobs.status IN ('queued', 'leased', 'executing', 'retry_wait', 'result_ready')
-                 AND NOT {result_ready_control_reconciled("jobs")}
+                 AND NOT {result_ready_control_reconciled("jobs", session=True)}
                  AND NOT EXISTS (
                    SELECT 1 FROM provider_job_holds holds WHERE holds.job_id = jobs.job_id
                      AND holds.decision = 'pending'

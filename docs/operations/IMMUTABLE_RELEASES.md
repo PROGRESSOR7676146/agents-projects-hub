@@ -158,6 +158,30 @@ The report states `temporary_state_only: true`, `service_actions: false`, and
 gate is synthetic fault/release evidence, not permission or evidence for a live
 rollout.
 
+## Schema 69 rollback qualification
+
+Use the restricted 0.11.85 reader only for runtime rollback after migration.
+Qualify it alongside 0.11.86 on a populated copy before the attended change.
+Keep the old runtime available while the database still reports schema 66.
+Schemas 67 and 68 are intermediate steps of one transaction. Exercise a
+failure at each step and require the original schema and rows on failure.
+
+Check both runtimes against the same migrated file. Keep receipted warning
+choices bound to their original messages. On return, allow only the older
+copy action on a fresh primary warning and leave reminders without new grants.
+Settle all previously submitted Claude inputs, including the last uncertain
+receipt. Admit at most one new correction per launch. Never replay a job.
+Check the artifact ledger with both cleanup and loss declarations off.
+
+Drain work before switching. Preserve callback history, held requests and
+all personal panel operations. Check that group batches exclude private
+cards before the limit. Expect project-wide holds on uncertain jobs during
+rollback. An approved continuation can be held again by a different unresolved
+job. Decision cards can show an older view until the install sender returns.
+Check the queue with `/status` and inspect the recovery audit before acting.
+Confirm that outstanding decisions have an available recovery path before
+returning. A missing button is never permission to repeat a request.
+
 ## Schema 66 rollback qualification
 
 Use 0.11.75 only for rollback after migration. Its 0.11.74 reader includes the
