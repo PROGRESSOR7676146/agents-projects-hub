@@ -22,6 +22,11 @@ MAX_TEXT = 200_000
 Progress = Callable[[str, int, str], None]
 
 
+def fits_print_argument(prompt: str) -> bool:
+    # Linux limits one exec argument to 32 pages, including the NUL terminator.
+    return "\x00" not in prompt and len(os.fsencode(prompt)) < 32 * os.sysconf("SC_PAGESIZE")
+
+
 class PrintFailure(Enum):
     """Only fixed, locally observed causes may reach the direct chat or dispatch journal."""
 

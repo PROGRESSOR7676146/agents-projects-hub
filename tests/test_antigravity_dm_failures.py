@@ -181,6 +181,61 @@ class DirectFailureTests(unittest.TestCase):
             )
         self.assertEqual(turn.text, "OK")
 
+    def test_unrepresentable_print_prompt_fails_before_process_start(self) -> None:
+        adapter = ExternalCliAdapter("antigravity", executable="fixture")
+        with patch.object(adapter._agy, "run", side_effect=AssertionError("process launch")) as run:
+            for prompt in ("Я" * 65_536, "text\x00data"):
+                with self.assertRaises(ProviderUnavailableError) as caught:
+                    adapter.run_turn(cwd=Path.cwd(), prompt=prompt)
+                self.assertEqual(caught.exception.code, "antigravity_print_input")
+            run.assert_not_called()
+
+    def test_inline_dm_refuses_files_before_dispatch_even_with_caption_or_forward(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            harness = FaultMatrixHarness(base)
+            agent = dataclasses.replace(
+                harness.config.require_agent("antigravity"), token_file=base / "unused"
+            )
+            config = dataclasses.replace(
+                harness.config, agents=(agent,), direct_message_project_id="example-project"
+            )
+            service = external_service.ExternalAgentService(
+                config, agent.agent_id, direct_messages_only=True, response_transport=False
+            )
+            self.addCleanup(service.close)
+            bot = RecordingBot()
+            service.telegram = cast(Any, bot)
+            document = {"file_id": "example", "file_name": "private.pdf"}
+            cases = (
+                {"document": document, "caption": "Summarize"},
+                {"document": document},
+                {"document": document, "caption": "/new", "forward_origin": {}},
+                {"voice": {"file_id": "example"}},
+            )
+            with patch.object(
+                service.adapter, "run_turn", side_effect=AssertionError("unexpected turn")
+            ) as run:
+                for index, fields in enumerate(cases, 1):
+                    update: dict[str, object] = {
+                        "update_id": index,
+                        "message": {
+                            "message_id": index,
+                            "chat": {"id": OWNER_ID, "type": "private"},
+                            "from": {"id": OWNER_ID, "is_bot": False},
+                            **fields,
+                        },
+                    }
+                    self.assertTrue(service.handle_update(update))
+                    self.assertFalse(service.handle_update(update))
+                    self.assertEqual(len(bot.sent), index)
+                    self.assertIn("Вложение", bot.sent[-1][2])
+                    self.assertNotIn("private.pdf", bot.sent[-1][2])
+                run.assert_not_called()
+            self.assertIsNone(
+                service.state._connection.execute("SELECT 1 FROM turn_dispatches").fetchone()
+            )
+
     def test_direct_dispatch_records_fixed_code_once_without_copying_provider_output(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
