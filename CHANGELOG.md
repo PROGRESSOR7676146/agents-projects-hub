@@ -5,9 +5,27 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
-- Offer delivery choices on queue reminders as well as the first warning.
-  This requires schema 67, a compatible rollback build and archive support.
-  Releases 0.11.82 through 0.11.84 stay on schema 66.
+## [0.11.86] - 2026-12-29
+
+- Keep independent topic queues moving after a verified interruption and
+  update the original decision card without starting a second job.
+- Offer delivery choices on queue reminders and accept ordered Claude
+  corrections with individual receipts. Migrate schemas 67, 68 and 69 in
+  one transaction when upgrading from 66. Use 0.11.85 for runtime rollback.
+- Show session cards in configured personal chats. Limit typing requests
+  to a single attempt and back off on failure so answers can leave sooner.
+- Verify the recovery guide before publication and retain evidence for
+  the exact release. Keep provider registrations and personal chat settings.
+
+## [0.11.85] - 2026-12-29
+
+- Provide the restricted schema-69 rollback for the attended upgrade from
+  schema 66. Preserve confirmed delivery choices, serial Claude inputs,
+  personal panels and interruption decisions. Keep uncertain projects on
+  hold and leave decision-card edits to the install release.
+- Accept at most one new Claude correction per launch. Retain the original
+  single-copy recovery action for new warnings. Disable new artifact loss
+  declarations and receipt-based file deletion.
 
 ## [0.11.84] - 2026-12-28
 

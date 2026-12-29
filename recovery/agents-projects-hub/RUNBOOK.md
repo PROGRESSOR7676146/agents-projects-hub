@@ -1,6 +1,6 @@
 # Agents Projects Hub recovery capsule
 
-Maintained for Hub `0.11.84`, state schema `69`. This capsule is a bounded local
+Maintained for Hub `0.11.86`, state schema `69`. This capsule is a bounded local
 recovery guide, not authority to weaken policy, retry ambiguous work, expose
 private state, or perform a rollout.
 
@@ -60,6 +60,9 @@ or package version alone is not deployment identity.
   when late receipts arrive. Preserve all original spool files and recovery evidence.
 - Keep unavailable-topic results, private notice claims and waiting work intact.
   Verify the queue barrier and completed local decisions before resuming a rejected send.
+- Keep the v0.11.85 return runtime available after migration. It leaves
+  personal cards and decision edits pending. Verify the queue and decisions
+  in Hub state before switching back. Preserve prior receipts and pin requests.
 - Schema 69 records edits for delivered interruption and held-request cards.
   Keep the original receipts and decisions. Retry only the edit on its original
   message. An unavailable card never authorizes a second job or a fresh send.
