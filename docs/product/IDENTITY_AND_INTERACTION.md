@@ -77,10 +77,12 @@ addressing (ADR 0111).
   - Explicit local Codex `full` MAY steer compatible queued Telegram text into the exact running
     socket turn. Missing pre-send proof MUST leave the text in FIFO. A mismatched turn receipt
     MUST prevent replay. A correction never grants approval or creates a second writer.
-  - Opt-in queued Antigravity ACP MAY steer compatible Telegram text on Gemini 3.8 Flash low.
+  - Opt-in queued Antigravity ACP MAY steer compatible Telegram text on qualified explicit
+    model and level pairs. The worker MUST verify both in ACP and on the streaming request,
+    using the same route snapshot and exact upstream ID as the print launch (REQ-CMD-002A).
     Each input MUST be reserved durably before transmission. Only an exact selected-route
     receipt MAY absorb it. Unconfirmed writes MUST remain uncertain. Unsent input keeps FIFO.
-    Unselected models, materials and explicit context retain the print path. Native forms and
+    Unqualified selections, materials and explicit context retain the print path. Native forms and
     permission requests MUST NOT receive automatic replies. See [ADR 0145](../decisions/0145-antigravity-acp-queue.md).
   - Explicit default-off Claude streamed input MAY deliver up to eight compatible text-only FIFO
     successors through the same owned external process. Only one correction MAY await a receipt.

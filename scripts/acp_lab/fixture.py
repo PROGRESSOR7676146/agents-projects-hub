@@ -9,7 +9,11 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from dialogue import LEVEL, MODE, MODEL, Dialogue, check_config, request, require
+from dialogue import MODE, Dialogue, Target, request, require
+
+scenario, *choice = sys.argv[1].split(":")
+MODEL, LEVEL = choice or ("gemini-3.8-flash", "low")
+TARGET = Target(MODEL, LEVEL, MODEL)
 
 FIRST = "Read example.txt and report."
 CORRECTIONS = ["Use blue.", "Actually use red."]
@@ -125,8 +129,8 @@ def connect():
     result = setup(
         5, "session/set_config_option", sessionId=session, configId="thought_level", value=LEVEL
     )
-    check_config(result["configOptions"])
-    return Dialogue(session)
+    TARGET.check_config(result["configOptions"])
+    return Dialogue(session, TARGET)
 
 
 def exercise(turn):
@@ -160,13 +164,17 @@ def exercise(turn):
 
 def verify(turn):
     require(blocked == [(True, True)])
-    require(all(c["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "LOW" for c in calls))
+    require(
+        all(
+            c["generationConfig"]["thinkingConfig"]["thinkingLevel"] == LEVEL.upper() for c in calls
+        )
+    )
     if scenario in {"cancel", "stop", "disconnect"}:
         require(turn.state == ("uncertain" if scenario == "disconnect" else "cancelled"))
         require(len(calls) == 1 and turn.final is None)
         if scenario == "disconnect":
             try:
-                exercise(Dialogue(turn.session))
+                exercise(Dialogue(turn.session, TARGET))
             except FileExistsError:
                 return
             raise AssertionError("replayed")
@@ -199,7 +207,6 @@ def verify(turn):
 if __name__ == "__main__":
     require(socket.if_nameindex() == [(1, "lo")] and os.getcwd() == "/tmp/work")
     require(Path(__file__) == Path("/lab/fixture.py") and Path.home() == Path("/tmp/home"))
-    scenario = sys.argv[1]
     require(scenario in QUESTIONS | STEERING | {"edit"})
     config = Path.home() / ".gemini/antigravity-cli"
     config.mkdir(parents=True)

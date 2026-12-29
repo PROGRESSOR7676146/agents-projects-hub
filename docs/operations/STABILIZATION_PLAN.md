@@ -213,7 +213,8 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
 
 - [ACP canary](../decisions/0145-antigravity-acp-queue.md) awaits installed opt-in. Use the
   [isolated lab](../testing/ACCEPTANCE_LAB.md) for changed boundaries first.
-  Check title refusal,
+  Verify the selected family, level and exact upstream ID per qualified pair
+  before opting in. A Flash-only trial cannot qualify another model. Check title refusal,
   two ordered corrections, one final, print/local continuity, stop, scope cleanup, loss without
   replay and rollback. For [forms](../decisions/0146-acp-native-questions.md) check a button and
   a text Reply in separate turns, one job each, retained unrelated text and stale taps after stop.

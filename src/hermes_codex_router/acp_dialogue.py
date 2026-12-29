@@ -1,10 +1,24 @@
 """Antigravity 1.6.2 protocol state shared with the offline ACP lab."""
 
 import hashlib
+from dataclasses import dataclass
 
-MODEL = "gemini-3.8-flash"
 MODE = "accept-edits"
-LEVEL = "low"
+
+# Native ACP 1.6.2 selectors exercised in the offline lab. A catalog entry
+# alone cannot establish ACP compatibility (including its thought level).
+_STANDARD = ("low", "medium", "high")
+_EXTENDED = (*_STANDARD, "xhigh")
+_LEVELS = {
+    "gemini-3.8-flash": _STANDARD,
+    "gemini-4-neon": _EXTENDED,
+    "gemini-4-carbon": _STANDARD,
+    "gemini-4-hydrogen": _EXTENDED,
+}
+
+
+def supported(model: str | None, level: str | None) -> bool:
+    return model is not None and level in _LEVELS.get(model, ())
 
 
 def fingerprint(text: str) -> bytes:
@@ -20,10 +34,27 @@ def require(condition):
         raise ProtocolError("unexpected ACP evidence")
 
 
-def check_config(options):
-    values = {o["id"]: o["currentValue"] for o in options}
-    require(len(values) == len(options))
-    require(values == {"model": MODEL, "mode": MODE, "thought_level": LEVEL})
+@dataclass(frozen=True)
+class Target:
+    model: str
+    level: str
+    route_id: str
+
+    def __post_init__(self) -> None:
+        require(supported(self.model, self.level))
+        require(self.route_id in (self.model, f"{self.model}-{self.level}"))
+
+    def check_config(self, options: list[dict]) -> None:
+        values = {o["id"]: o["currentValue"] for o in options}
+        require(len(values) == len(options))
+        require(values == {"model": self.model, "mode": MODE, "thought_level": self.level})
+
+
+# Standalone Flash fixtures import these names directly. Worker launches
+# always supply the target pinned by the queue.
+MODEL, LEVEL = "gemini-3.8-flash", "low"
+_FLASH = Target(MODEL, LEVEL, MODEL)
+check_config = _FLASH.check_config
 
 
 def request(number, method, **params):
@@ -31,8 +62,9 @@ def request(number, method, **params):
 
 
 class Dialogue:
-    def __init__(self, session: str):
+    def __init__(self, session: str, target: Target = _FLASH):
         self.session = session
+        self.target = target
         self.state = "new"
         self.pending: set[int] = set()
         self.number = 10
@@ -142,7 +174,7 @@ class Dialogue:
         if kind == "current_mode_update":
             require(update["currentModeId"] == MODE)
         elif kind == "config_option_update":
-            check_config(update["configOptions"])
+            self.target.check_config(update["configOptions"])
         elif self.state == "running" and kind == "agent_message_chunk":
             part = update["content"]
             mid = update["messageId"]

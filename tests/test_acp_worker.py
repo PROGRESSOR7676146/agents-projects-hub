@@ -72,6 +72,79 @@ class WorkerTest(unittest.TestCase):
         finally:
             c.close()
 
+    def test_qualified_pairs_only_and_single_catalog_snapshot(self):
+        from unittest.mock import Mock
+
+        from hermes_codex_router.acp_queue import for_turn
+        from hermes_codex_router.external_runtime import ExternalCliAdapter
+        from hermes_codex_router.served_models import LaunchRoute
+
+        checked = []
+
+        def exercise(parent):
+            for model, levels in (
+                ("gemini-3.8-flash", ("low", "medium", "high")),
+                ("gemini-4-neon", ("low", "medium", "high", "xhigh")),
+                ("gemini-4-carbon", ("low", "medium", "high")),
+                ("gemini-4-hydrogen", ("low", "medium", "high", "xhigh")),
+                ("gemini-4-hydrogen-tiered", ()),
+                ("gemini-4-argon", ()),
+            ):
+                for level in ("low", "medium", "high", "xhigh", "default", "max", None):
+                    job = replace(parent.job, model=model, effort=level)
+                    queue = for_turn(
+                        parent.config, parent.state, parent.agent, job, parent.token, parent.root
+                    )
+                    if level not in levels:
+                        self.assertIsNone(queue)
+                        continue
+                    assert queue is not None
+                    exact = model if "flash" in model else f"{model}-{level}"
+                    route = Mock(return_value=LaunchRoute(frozenset({model, exact}), True))
+                    adapter = ExternalCliAdapter("antigravity", route_ids=route)
+                    argv = adapter.build_argv(
+                        cwd=parent.root, prompt="text", model=model, effort=level, acp=queue
+                    )
+                    route.assert_called_once_with()
+                    self.assertIn("gemini-api://" + exact, argv)
+                    assert queue.target is not None
+                    self.assertEqual(queue.target.route_id, exact)
+                    checked.append((model, level))
+
+        self.run_job(exercise)
+        self.assertEqual(len(checked), 14)
+        self.assertEqual(self.statuses(), ["result_ready"])
+
+    def test_unserved_or_mismatched_launch_cannot_bind_a_route(self):
+        from hermes_codex_router.acp_dialogue import ProtocolError
+        from hermes_codex_router.external_runtime import (
+            ExternalCliAdapter,
+            ProviderUnavailableError,
+        )
+        from hermes_codex_router.served_models import LaunchRoute
+
+        def exercise(queue):
+            model = queue.job.model
+            served = frozenset({model + "-high"})
+            adapter = ExternalCliAdapter("antigravity", route_ids=lambda: LaunchRoute(served, True))
+            with self.assertRaises(ProviderUnavailableError):
+                adapter.build_argv(
+                    cwd=queue.root, prompt="text", model=model, effort="low", acp=queue
+                )
+            self.assertIsNone(queue.target)
+            with self.assertRaises(ProtocolError):
+                adapter.build_argv(
+                    cwd=queue.root, prompt="text", model=model, effort="high", acp=queue
+                )
+            self.assertIsNone(queue.target)
+            queue.bind_route(model, "low", None)
+            self.assertEqual(queue.target.route_id, model)
+            with self.assertRaises(ProtocolError):
+                queue.bind_route(model, "low", frozenset({model + "-low"}))
+
+        self.run_job(exercise)
+        self.assertEqual(self.statuses(), ["result_ready"])
+
     def test_order_and_reopen(self):
         seen = []
 

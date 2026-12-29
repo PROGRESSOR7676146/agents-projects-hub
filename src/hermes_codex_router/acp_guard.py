@@ -10,13 +10,24 @@ from typing import AsyncIterator, Callable
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from .acp_dialogue import MODEL, fingerprint, require
+from .acp_dialogue import MODEL, Target, fingerprint, require
 
-PATH = f"/v1beta/models/{MODEL}:streamGenerateContent?alt=sse"
+
+def _path(model: str) -> str:
+    return f"/v1beta/models/{model}:streamGenerateContent?alt=sse"
+
+
+# Existing standalone fixtures import the Flash endpoint.
+PATH = _path(MODEL)
 
 
 class ModelGuard:
-    def __init__(self, receipt: Callable[[], None]):
+    def __init__(self, receipt: Callable[[], None], target: Target):
+        self.target = target
+        # ACP only emits the native family. Never forward a client-supplied
+        # URL or substitute the bare family for the selected catalog ID.
+        self.client_path = _path(target.model)
+        self.upstream_path = _path(target.route_id)
         self.key = secrets.token_hex(32)
         self.receipt = receipt
         self.first = ""
@@ -71,7 +82,7 @@ class ModelGuard:
                     or not self.first
                     or self.failed
                     or self.busy
-                    or req.raw_path != PATH
+                    or req.raw_path != self.client_path
                     or req.method != "POST"
                     or req.headers.get("X-Goog-Api-Key") != self.key
                     or req.headers.get("Content-Encoding")
@@ -83,11 +94,14 @@ class ModelGuard:
                     raw = await req.read()
                     data = json.loads(raw)
                     require(self._position(data, self.first) is not None)
-                    require(data["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "LOW")
+                    require(
+                        data["generationConfig"]["thinkingConfig"]["thinkingLevel"]
+                        == self.target.level.upper()
+                    )
                     matched = self._position(data, self.pending) if self.pending else None
                     require(self.enabled)
                     async with client.post(
-                        base + PATH,
+                        base + self.upstream_path,
                         data=raw,
                         allow_redirects=False,
                         headers={"X-Goog-Api-Key": token, "Content-Type": "application/json"},

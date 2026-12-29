@@ -7,6 +7,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .acp_dialogue import Target, require, supported
+from .antigravity_model import exact_route_id
 from .codex_control_predicates import control_owner_for_topic
 from .delivery_hold_predicates import job_blocks_topic_fifo
 from .hub_config import AgentDefinition, HubConfig
@@ -29,9 +31,19 @@ class AcpQueue:
     ):
         self.config, self.state, self.agent = config, state, agent
         self.job, self.token, self.root = job, token, root
+        self.target: Target | None = None
         self.pending: tuple[str, str] | None = None
         self.renew_at = 0.0
         self.turn = "acp-" + uuid.uuid4().hex
+
+    def bind_route(
+        self, model: str | None, effort: str | None, served: frozenset[str] | None
+    ) -> None:
+        """Pin the same snapshot used by the launch preflight, before starting agy."""
+        require(self.target is None and (model, effort) == (self.job.model, self.job.effort))
+        assert model and effort
+        exact = exact_route_id(model, effort, served) if served is not None else None
+        self.target = Target(model, effort, exact or model)
 
     def claim(self, session: str) -> str | None:
         from .worker_execution import (
@@ -160,7 +172,7 @@ def for_turn(
     if (
         agent.runtime != "antigravity"
         or not agent.acp_route_environment
-        or (job.model, job.effort) != ("gemini-3.8-flash", "low")
+        or not supported(job.model, job.effort)
         or not job.idempotency_key.startswith("telegram:")
         or job.context_watermark is not None
         or job.handoff_id is not None

@@ -414,7 +414,9 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   it. Token-bearing tlive dashboard URLs are neither returned nor logged by the
   probe.
 - [Queued Antigravity ACP](../decisions/0145-antigravity-acp-queue.md) is opt-in. The offline
-  worker exercise covers two corrections, a single final delivery, native resume and stream loss.
+  [worker matrix](../research/ANTIGRAVITY_ACP.md#reproduce-the-model-checks) covers
+  14 explicit Flash, Neon, Carbon and Hydrogen selections with ordered corrections,
+  exact route checks, a single final delivery and native resume. Separate cases cover stream loss.
   [Native questions](../decisions/0146-acp-native-questions.md) add optional Hub buttons
   and a free-text Reply within the same invocation. The isolated single-bot
   exercise at `5fb44d4` covered both with a live model, unrelated input, stop,

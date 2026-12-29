@@ -2,7 +2,9 @@
 
 import unittest
 
-from hermes_codex_router.acp_dialogue import Dialogue, ProtocolError
+from hermes_codex_router.acp_dialogue import Dialogue, ProtocolError, Target
+
+FLASH = Target("gemini-3.8-flash", "low", "gemini-3.8-flash")
 
 
 def reply(number, reason="end_turn"):
@@ -46,7 +48,7 @@ def question():
 
 class ProtocolTests(unittest.TestCase):
     def setUp(self):
-        self.turn = Dialogue("example")
+        self.turn = Dialogue("example", FLASH)
         self.turn.start("first")
 
     def test_serial_steering_and_last_reply(self):
@@ -87,7 +89,7 @@ class ProtocolTests(unittest.TestCase):
     def test_tool_first_followup_preserves_answer_even_at_progress_cap(self):
         for count in (0, 32):
             with self.subTest(progress=count):
-                turn = Dialogue("example")
+                turn = Dialogue("example", FLASH)
                 turn.start("Question A")
                 for n in range(count):
                     turn.receive(chunk(f"Step {n}", str(n)))
@@ -179,6 +181,27 @@ class ProtocolTests(unittest.TestCase):
             turn.receive(reply(10))
         self.assertEqual(turn.state, "uncertain")
 
+    def test_native_settings_must_stay_pinned_after_setup(self):
+        target = Target("gemini-4-carbon", "medium", "gemini-4-carbon-medium")
+        for field, value in (
+            ("model", "gemini-3.8-flash"),
+            ("thought_level", "low"),
+            ("mode", "default"),
+        ):
+            turn = Dialogue("example", target)
+            turn.start("first")
+            values = {"model": "gemini-4-carbon", "thought_level": "medium", "mode": "accept-edits"}
+
+            def packet():
+                options = [{"id": k, "currentValue": v} for k, v in values.items()]
+                return update("config_option_update", configOptions=options)
+
+            turn.receive(packet())
+            values[field] = value
+            with self.assertRaises(ProtocolError):
+                turn.receive(packet())
+            self.assertEqual(turn.state, "uncertain")
+
     def test_invalid_evidence(self):
         foreign = chunk("foreign")
         foreign["params"]["sessionId"] = "foreign"
@@ -196,7 +219,7 @@ class ProtocolTests(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 10, "error": {"code": -1}},
         ):
             with self.subTest(packet=packet):
-                turn = Dialogue("example")
+                turn = Dialogue("example", FLASH)
                 turn.start("first")
                 with self.assertRaises(ProtocolError):
                     turn.receive(packet)
