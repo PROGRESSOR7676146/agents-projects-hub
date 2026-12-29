@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable, Literal, Sequence, TypedDict
 
 from .acp_queue import AcpQueue
+from .antigravity_stream import fits_print_argument
 from .antigravity_usage import antigravity_usage_footer_details, antigravity_usage_metadata_json
 from .artifacts import (
     ValidatedArtifact,
@@ -350,13 +351,24 @@ def external_provider_prompt(
     staging_dir: Path,
     contacts: str = "",
 ) -> str:
-    return telegram_turn_prompt(
-        job.payload_text + prepared.prompt_suffix,
-        runtime=runtime,
-        new_session=full_contract,
-        staging_dir=staging_dir,
-        contacts=contacts,
-    )
+    def render(suffix: str) -> str:
+        return telegram_turn_prompt(
+            job.payload_text + suffix,
+            runtime=runtime,
+            new_session=full_contract,
+            staging_dir=staging_dir,
+            contacts=contacts,
+        )
+
+    prompt = render(prepared.prompt_suffix)
+    # agy --print takes the entire rendered turn as one argv string.
+    if (
+        runtime == "antigravity"
+        and prepared.antigravity_file_suffix is not None
+        and not fits_print_argument(prompt)
+    ):
+        return render(prepared.antigravity_file_suffix)
+    return prompt
 
 
 def validate_codex_job_selection(

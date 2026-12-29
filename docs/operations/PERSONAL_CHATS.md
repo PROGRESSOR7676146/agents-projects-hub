@@ -5,6 +5,13 @@ The optional `personal_chats` array defaults to empty. Each entry selects one
 owner and one locally managed bot with an external worker. The central Hub bot,
 Hermes, project groups and unselected provider bots retain their existing roles.
 
+The legacy Antigravity DM listener handles text only. It rejects attachments
+with a visible notice, including captions and forwarded files. Queued chats
+and project topics can deliver verified copies. If the full Antigravity
+print prompt would exceed the host's single-argument limit or contain a NUL,
+Hub points to the verified UTF-8 files instead of inlining their text.
+If the request still cannot fit, Hub refuses it before starting the CLI.
+
 ## Prepare one bot
 
 1. Use a qualified release with the same registrations for ingress, workers,

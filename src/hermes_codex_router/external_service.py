@@ -506,6 +506,21 @@ class ExternalAgentService:
         )
         send_telegram_html_parts(self.telegram, chat_id, thread_id, response)
 
+    def _reject_direct_material(self, message: TopicMessage) -> bool:
+        # The legacy DM poller has no verified material spool (ADR 0032).
+        # Never run a caption alone or retain it as a forwarded file.
+        if not self.state.claim_message(
+            message.chat_id, message.message_id, observer_agent_id=self.agent.agent_id
+        ):
+            return False
+        self.telegram.send_html(
+            message.chat_id,
+            message.thread_id,
+            "Вложение и подпись не переданы модели. В этом личном чате доступен только "
+            "текст. Вставьте текст сообщением или отправьте файл в проектную тему с Antigravity.",
+        )
+        return True
+
     def handle_update(self, update: dict[str, object]) -> bool:
         if self.direct_messages_only:
             callback = parse_direct_callback(update)
@@ -554,6 +569,12 @@ class ExternalAgentService:
                     f"chat_id={message.chat_id}; title={title}",
                 )
                 return False
+        if (
+            self.direct_messages_only
+            and self.agent.runtime == "antigravity"
+            and (message.attachments or message.unavailable_materials)
+        ):
+            return self._reject_direct_material(message)
         if message.is_forwarded:
             topic = self._direct_topic(message.chat_id, message.thread_id, binding.project_id)
             return self.state.record_forwarded_quote(

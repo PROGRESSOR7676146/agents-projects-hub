@@ -26,6 +26,7 @@ from .antigravity_stream import (
     PrintResult,
     Progress,
     StreamError,
+    fits_print_argument,
 )
 from .antigravity_usage import TranscriptBoundary, bounded_usage, read_transcript_usage
 from .claude_cli_capabilities import (
@@ -803,6 +804,12 @@ class ExternalCliAdapter:
                     timeout,
                     progress,
                 ), ""
+            if not fits_print_argument(prompt):
+                raise ProviderUnavailableError(
+                    "antigravity_print_input",
+                    "Antigravity не запущен. Текст запроса слишком длинный или содержит нулевой "
+                    "байт. Сократите сообщение или начните новую сессию с кратким контекстом.",
+                )
             return self._agy.run(
                 below_hub_priority(argv),
                 cwd,

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -46,6 +48,34 @@ class AntigravityMaterialsTests(unittest.TestCase):
                 return adapter.calls[0]
             finally:
                 worker.close()
+
+    def test_multibyte_document_fits_one_print_argument_without_truncation(self) -> None:
+        # Linux limits each argument separately, including the terminating NUL.
+        text = "Я" * 70_000
+        prompt = self.execute("x.txt", text.encode(), "text/plain")
+        self.assertLess(len(os.fsencode(prompt)), 128 * 1024)
+        self.assertNotIn("Я" * 100, prompt)
+        self.assertIn("read_file", prompt)
+        self.assertIn("material-01.txt", prompt)
+        subprocess.run(["/bin/true", prompt], check=True)
+
+    def test_print_budget_includes_contract_and_turn(self) -> None:
+        text = "Я" * 65_000
+        self.assertLess(len(text.encode()), 128 * 1024)
+        prompt = self.execute("x.txt", text.encode(), "text/plain")
+        self.assertLess(len(os.fsencode(prompt)), 128 * 1024)
+        self.assertIn("read_file", prompt)
+
+    def test_document_with_embedded_nul_uses_verified_copy(self) -> None:
+        prompt = self.execute("x.txt", b"part\x00two", "text/plain")
+        self.assertNotIn("\x00", prompt)
+        self.assertIn("read_file", prompt)
+        self.assertIn("material-01.txt", prompt)
+
+    def test_small_text_stays_inline(self) -> None:
+        prompt = self.execute("x.txt", "Проверка".encode(), "text/plain")
+        self.assertIn("Проверка", prompt)
+        self.assertIn("material-01.txt", prompt)
 
     def test_binary_inputs(self) -> None:
         for name, data, mime in (
