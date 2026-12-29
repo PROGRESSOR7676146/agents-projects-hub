@@ -109,9 +109,14 @@ from a provider turn. A working backup check alone does not qualify an
 archive to perform the transaction. See [ADR 0143](../decisions/0143-personal-chats.md)
 and the [restart procedure](HUB_RESTART.ru.md).
 
-1. Qualify an unamended accepted schema 66 installation, eight Codex and
-   Claude slots and separate active and rescue artifacts. Validate the
-   actual installation, registry, owner, bot credentials, private Git roots,
+1. Qualify an unamended accepted installation with eight Codex and Claude
+   slots. The supported release baselines are 65 → 66, 66 → 66, 66 → 69
+   and 69 → 69. For a migration, qualify the current release and the
+   separately bound rescue release for the running schema. The release
+   from before migration cannot serve as that rescue. For a same-schema
+   window qualify the current and previous releases. Require independent
+   archive support for the exact running schema and both service layouts.
+   Validate the actual installation, registry, owner, bot credentials, private Git roots,
    approved worker settings and file archive separately. Pin the service
    names and argv from the archive and compare with systemd and processes.
    Pass only the required Hub services to `prepare`, excluding Gateway.
