@@ -246,14 +246,21 @@ def prepare(path, chats, commands, qualified):
     with d._lock(inst):
         d._unfinished(inst)
         window, directory, plan = d._accepted_window(inst)
+        before, current = plan.get("state_schema_before"), plan["state_schema"]
         need(
             not d._amendments(window)
             and not {"personal_window", "worker_window"} & plan.keys()
-            and plan["state_schema"] == d._live_schema(inst) == 66
-            and plan["state_schema_before"] in (65, 66),
-            "need unamended schema 66 release",
+            and type(before) is int
+            and type(current) is int
+            and (before, current) in ((65, 66), (66, 66), (66, 69), (69, 69))
+            and current == d._live_schema(inst),
+            "need an unamended qualified personal baseline",
         )
-        rescue = "rollback_runtime" if plan["state_schema_before"] == 65 else "old_runtime"
+        if before == current:
+            need(not any(k.startswith("rollback_") for k in plan), d.SAME_SCHEMA_ROLLBACK)
+        # Reuse release recovery's choice. After migration the old runtime
+        # cannot read the live databases, even if it is still on disk.
+        rescue, _, _ = d._rollback_target(plan, current)
         need(
             (plan["new_runtime"]["git_sha"], plan[rescue]["git_sha"]) == qualified
             and qualified[0] != qualified[1],
