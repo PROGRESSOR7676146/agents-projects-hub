@@ -357,6 +357,12 @@ uncertain Claude jobs, close native clients and revert the optional ACP
 configuration before returning to 0.11.76. Keep the native history. Do not
 use either wheel on schema 67 or later.
 
+Version 0.11.86 uses storage epoch 9 for the combined schema-69 reader.
+Keep configuration semantics 7. Feature defaults 14 designate the restricted
+rollback and 15 designate the install build. Do not select the restricted
+reader as a forward target. Qualify the release pair and the archive
+consumer for an attended migration before any subsequent nightly use.
+
 ### Attend an interrupted supervised return
 
 Include `scripts.hub_supervised_nightly`, `scripts.hub_supervised_return` and

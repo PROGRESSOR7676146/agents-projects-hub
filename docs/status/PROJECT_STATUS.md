@@ -1,13 +1,13 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.84
+Release: v0.11.86
 
-The release tag identifies the schema-66 maintenance build. Development
-includes [schema 67](../decisions/0147-delivery-warning-actions.md) and
-[schema 68](../decisions/0150-serial-claude-corrections.md) plus
-[schema 69](../decisions/0153-isolated-recovery.md) for decision card edits. It
-needs a new install and rollback pair before promotion.
+The attended upgrade supports [delivery choices](../decisions/0147-delivery-warning-actions.md),
+[serial corrections](../decisions/0150-serial-claude-corrections.md) and
+[decision-card edits](../decisions/0153-isolated-recovery.md). The schema-69
+[rollback reader](../operations/IMMUTABLE_RELEASES.md#schema-69-rollback-qualification)
+is v0.11.85. Live acceptance remains installation-specific.
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries
 are historical. The PR/tag own combined source gates; live acceptance is separate.

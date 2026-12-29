@@ -7,7 +7,7 @@
     "local-operator"
   ],
   "runbook": "RUNBOOK.md",
-  "maintained_release": "0.11.84",
+  "maintained_release": "0.11.86",
   "state_schema": 69,
   "max_age_days": 30,
   "required_units": [
