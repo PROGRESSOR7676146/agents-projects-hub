@@ -43,15 +43,34 @@ def delivery_gap_explanation(*, hub_owner_recovery_enabled: bool) -> str:
     )
 
 
-# Queue-visibility snapshots have no Hub configuration and therefore must not
-# promise a callback command. The sender asks for the Hub-specific wording only
-# on the compatible configured route.
-DELIVERY_WAIT_EXPLANATION = delivery_wait_explanation(hub_owner_recovery_enabled=False)
+# Queue observations do not know the sender configuration. Render the controls at send time.
+DELIVERY_WAIT_EXPLANATION = (
+    "Прежний ответ сохранён, доставка не подтверждена. "
+    "Для продолжения без подтверждённой доставки нужно решение владельца. "
+    "Повторно не отправляем и работу не повторяем."
+)
+
+
+def queued_delivery_target(db: sqlite3.Connection, job_id: str | None) -> sqlite3.Row | None:
+    """Resolve the first effective predecessor again, including for pre-upgrade notices."""
+    return db.execute(
+        f"""SELECT o.outbox_id,o.job_id,o.chat_id,o.thread_id,o.sender_agent_id
+        FROM provider_jobs waiting JOIN telegram_outbox o ON o.job_id=(
+          SELECT j.job_id FROM provider_jobs j WHERE j.topic_id=waiting.topic_id
+          AND j.topic_sequence<waiting.topic_sequence AND {job_blocks_topic_fifo("j")}
+          ORDER BY j.topic_sequence LIMIT 1)
+        JOIN provider_jobs saved ON saved.job_id=o.job_id
+        JOIN topics t ON t.topic_id=waiting.topic_id
+        WHERE waiting.job_id=? AND waiting.status IN ('queued','retry_wait')
+          AND saved.status='result_ready' AND o.status='unknown'
+          AND waiting.chat_id=t.chat_id AND t.chat_id=o.chat_id AND t.thread_id=o.thread_id""",
+        (job_id,),
+    ).fetchone()
 
 
 def _saved_unknown_result() -> str:
     return (
-        f"NOT {recovered_final('o')} AND "
+        f"NOT {recovered_final('o', include_decision=True)} AND "
         "o.status='unknown' AND j.status='result_ready' "
         "AND o.sender_agent_id=j.agent_id AND o.chat_id=j.chat_id "
         "AND t.chat_id=o.chat_id AND t.thread_id=o.thread_id "
@@ -79,7 +98,7 @@ def _standing_gap() -> str:
     return f"{_saved_unknown_result()} AND {standing_final_release('o')}"
 
 
-def _reactivate_unattempted(
+def _reactivate_suppressed(
     connection: sqlite3.Connection,
     prefix: str,
     condition: str,
@@ -87,18 +106,21 @@ def _reactivate_unattempted(
     now: datetime,
     explanation: str,
 ) -> None:
-    """A notice suppressed before any send may serve again when its condition returns.
+    """Reuse an unsent warning if the outbox develops a later gap.
 
-    Only a provably unattempted row qualifies: no attempt, send start, receipt or lease.
-    Delivered, unknown and attempted notices keep their key and are never revived. The text
-    is refreshed for the current recovery route, and a pass revives at most 32 rows.
+    Only a proven rejection can return an attempted repair to leasing. If that
+    lease then found the gap closed, its superseded row retains the rejection
+    and attempt count. An ambiguous, exhausted or receipted send never qualifies.
     """
+    eligible = "attempt_count=0"
+    if prefix == "delivery-repair:":
+        eligible += " OR (attempt_count>0 AND error_code IS NOT NULL)"
     placeholders = ",".join("?" for _ in sender_agent_ids)
     stamp = now.isoformat()
     connection.execute(
         "UPDATE task_lifecycle_notices SET status='pending',telegram_html=?,"
         "available_at=?,updated_at=? "
-        "WHERE kind='delivery_wait' AND status='superseded' AND attempt_count=0 "
+        f"WHERE kind='delivery_wait' AND status='superseded' AND ({eligible}) "
         "AND send_started_at IS NULL AND telegram_message_id IS NULL "
         "AND lease_token IS NULL AND lease_owner IS NULL AND lease_expires_at IS NULL "
         "AND event_key IN (SELECT ? || o.outbox_id FROM telegram_outbox o "
@@ -139,7 +161,7 @@ def prepare_delivery_waits(
                 WHERE w.event_key='delivery-repair:' || o.outbox_id)
                 AND NOT EXISTS (SELECT 1 FROM telegram_topic_recoveries saved
                   WHERE saved.outbox_id=o.outbox_id)"""
-        _reactivate_unattempted(connection, prefix, condition, sender_agent_ids, now, explanation)
+        _reactivate_suppressed(connection, prefix, condition, sender_agent_ids, now, explanation)
         rows = connection.execute(
             "SELECT o.outbox_id,j.job_id,o.chat_id,o.thread_id,j.message_id "
             "FROM telegram_outbox o JOIN provider_jobs j ON j.job_id=o.job_id "

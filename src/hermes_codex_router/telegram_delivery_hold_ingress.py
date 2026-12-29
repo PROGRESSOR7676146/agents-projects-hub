@@ -231,14 +231,19 @@ def try_handle_telegram_delivery_hold_callback(
         )
         return True
     if repair:
-        accepted = False
+        accepted: bool | tuple[str, str, bool] = False
+        data = callback.data.removeprefix(PREFIX)
+        action, sep, token = data.partition(":")
+        if not sep:
+            action, token = "legacy", data
         if callback.chat_id < 0:
             try:
                 project = resolve_project_context(
                     service.config, service.state, chat_id=callback.chat_id
                 ).project
                 accepted = service.state.delivery.recovery.accept(
-                    callback.data.removeprefix(PREFIX),
+                    token,
+                    action=action,
                     actor=callback.sender_id,
                     owners=service.config.owner_user_ids,
                     bot=hub_bot.telegram_user_id,
@@ -251,9 +256,13 @@ def try_handle_telegram_delivery_hold_callback(
                 )
             except (ProjectResolutionError, StateError, sqlite3.Error):
                 pass
+        if isinstance(accepted, tuple):
+            return _private_copy(service, callback, *accepted)
         service.telegram.answer_callback(
             callback.callback_id,
-            "Восстановление принято" if accepted else "Кнопка уже не действует",
+            ("Продолжаем без повтора" if action == "continue" else "Досылка принята")
+            if accepted
+            else "Кнопка уже не действует",
         )
         return True
     token = callback.data.removeprefix(COPY_CALLBACK_PREFIX if is_copy else CALLBACK_PREFIX)
@@ -274,38 +283,7 @@ def try_handle_telegram_delivery_hold_callback(
                 callback.callback_id, "Предпросмотр недоступен. Ответьте /delivery ещё раз."
             )
             return True
-        label = (
-            f"Копия сохранённого ответа из темы «{html.escape(title[:128])}». "
-            "Доставка оригинала не подтверждена; оригинал уже может быть в теме."
-            + (" Вложения оригинала не включены." if has_attachments else "")
-        )
-        try:
-            send_private_copy(service.telegram, callback.sender_id, label, result)
-        except TelegramError as error:
-            if error.private_chat_unavailable:
-                try:
-                    service.telegram.send_html(
-                        callback.chat_id,
-                        callback.thread_id,
-                        "Откройте личный чат с ботом, нажмите Start, затем нажмите кнопку ещё раз.",
-                    )
-                except TelegramError:
-                    pass
-                service.telegram.answer_callback(callback.callback_id, "Личный чат недоступен.")
-            elif proven_delivery_rejection(error):
-                service.telegram.answer_callback(callback.callback_id, "Telegram отклонил копию.")
-            else:
-                service.telegram.answer_callback(
-                    callback.callback_id, "Копия могла не доставиться; нажмите ещё раз."
-                )
-            return True
-        except OSError:
-            service.telegram.answer_callback(
-                callback.callback_id, "Не удалось подготовить копию; нажмите ещё раз."
-            )
-            return True
-        service.telegram.answer_callback(callback.callback_id, "Копия отправлена в личный чат.")
-        return True
+        return _private_copy(service, callback, result, title, has_attachments)
     try:
         disposition = service.state.apply_telegram_delivery_hold_callback(
             token,
@@ -353,3 +331,44 @@ def send_private_copy(telegram: TelegramBotApi, owner: int, label: str, result: 
                 file_name="saved-answer.md",
                 mime_type="text/markdown",
             )
+
+
+def _private_copy(
+    service: _HubDeliveryHoldService,
+    callback: TopicCallback,
+    result: str,
+    title: str,
+    has_attachments: bool,
+) -> bool:
+    label = (
+        f"Копия сохранённого ответа из темы «{html.escape(title[:128])}». "
+        "Доставка оригинала не подтверждена; оригинал уже может быть в теме."
+        + (" Вложения оригинала не включены." if has_attachments else "")
+    )
+    try:
+        send_private_copy(service.telegram, callback.sender_id, label, result)
+    except TelegramError as error:
+        if error.private_chat_unavailable:
+            try:
+                service.telegram.send_html(
+                    callback.chat_id,
+                    callback.thread_id,
+                    "Откройте личный чат с ботом, нажмите Start, затем нажмите кнопку ещё раз.",
+                )
+            except TelegramError:
+                pass
+            service.telegram.answer_callback(callback.callback_id, "Личный чат недоступен.")
+        elif proven_delivery_rejection(error):
+            service.telegram.answer_callback(callback.callback_id, "Telegram отклонил копию.")
+        else:
+            service.telegram.answer_callback(
+                callback.callback_id, "Копия могла не доставиться; нажмите ещё раз."
+            )
+        return True
+    except OSError:
+        service.telegram.answer_callback(
+            callback.callback_id, "Не удалось подготовить копию; нажмите ещё раз."
+        )
+        return True
+    service.telegram.answer_callback(callback.callback_id, "Копия отправлена в личный чат.")
+    return True

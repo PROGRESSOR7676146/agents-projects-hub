@@ -231,7 +231,16 @@ class TelegramDeliveryHoldState:
             }
         )
 
+    def _assert_no_card_decision(self, outbox_id: str) -> None:
+        if self.db.execute(
+            """SELECT 1 FROM telegram_recovery_cards c JOIN telegram_topic_recoveries tr USING(source)
+               WHERE tr.outbox_id=? AND c.decision IS NOT NULL""",
+            (outbox_id,),
+        ).fetchone():
+            raise self.error("This warning already has a decision")
+
     def _assert_no_existing_disposition(self, outbox_id: str) -> None:
+        self._assert_no_card_decision(outbox_id)
         if (
             self.db.execute(
                 "SELECT 1 FROM telegram_delivery_hold_dispositions WHERE outbox_id=?", (outbox_id,)
@@ -603,6 +612,7 @@ class TelegramDeliveryHoldState:
         ).fetchone()
         if other is not None:
             raise self.error("This delivery hold already has a remote immutable decision")
+        self._assert_no_card_decision(outbox_id)
         values = {
             "disposition_id": uuid.uuid4().hex,
             "token_id": row["token_id"],

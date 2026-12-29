@@ -48,7 +48,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
         self.assertEqual(self.state.get_provider_job(self.child_id).status, "executing")
         self.assertIsNone(self.claim())
         self.assertEqual(self.state.get_provider_job(self.child_id).attempt_count, 1)
-        saved_child = self.store.child(self.parent_id)
+        saved_child = self.store.children(self.parent_id)[0]
         assert saved_child is not None
         self.assertEqual(saved_child["input_uuid"], frame.uuid)
         capacity = read_queue_capacity(
@@ -69,7 +69,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
                             "UPDATE provider_jobs SET payload_text=? WHERE job_id=?",
                             ("x" * size, self.child_id),
                         )
-                    self.assertIsNone(self.store.child(self.parent_id))
+                    self.assertEqual(self.store.children(self.parent_id), [])
                     self.assertEqual(self.state.get_provider_job(self.child_id).status, "queued")
                     continue
                 with self.state._connection:
@@ -125,7 +125,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
                 raise RuntimeError("Example commit failure")
         self.assertEqual(self.state.get_provider_job(self.child_id).status, "queued")
         self.assertEqual(self.state.get_provider_job(self.child_id).attempt_count, 0)
-        self.assertIsNone(self.store.child(self.parent_id))
+        self.assertEqual(self.store.children(self.parent_id), [])
 
     def test_uuid_collision_and_ignored_child_update_do_not_reserve_input(self) -> None:
         with patch(
@@ -140,7 +140,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
             )
         with self.assertRaises(StateError):
             self.claim()
-        self.assertIsNone(self.store.child(self.parent_id))
+        self.assertEqual(self.store.children(self.parent_id), [])
         self.assertEqual(self.state.get_provider_job(self.child_id).status, "queued")
 
     def test_child_queue_notices_follow_execution_and_terminal_status(self) -> None:
@@ -253,7 +253,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
                 self.assertIsNone(self.claim())
                 child = self.state.get_provider_job(self.child_id)
                 self.assertEqual((child.status, child.attempt_count), ("queued", 0))
-                self.assertIsNone(self.store.child(self.parent_id))
+                self.assertEqual(self.store.children(self.parent_id), [])
         self.setUp()
         with self.state._connection:
             self.state._connection.execute(
@@ -303,7 +303,7 @@ class ClaudeCorrectionStateTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(self.state.get_provider_job(self.child_id).status, "completed")
         self.assertIsNone(self.journal.read(self.child_id))
-        saved_child = self.store.child(self.parent_id)
+        saved_child = self.store.children(self.parent_id)[0]
         assert saved_child is not None
         self.assertEqual(saved_child["receipt_terminal"], 2)
 

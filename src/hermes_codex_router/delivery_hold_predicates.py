@@ -15,7 +15,7 @@ def nonblocking_execution_notice(outbox: str) -> str:
 def outbox_delivery_hold_released(outbox: str) -> str:
     """Trusted internal SQL alias; match an exact immutable record or the standing topic policy."""
     return f"""({outbox}.status='unknown' AND (
-      {standing_final_release(outbox)} OR {recovered_final(outbox)} OR EXISTS (
+      {standing_final_release(outbox)} OR {recovered_final(outbox, include_decision=True)} OR EXISTS (
         SELECT 1 FROM telegram_delivery_hold_dispositions hold
         JOIN provider_jobs hold_job ON hold_job.job_id=hold.job_id
         JOIN topics hold_topic ON hold_topic.topic_id=hold_job.topic_id

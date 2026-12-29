@@ -23,7 +23,11 @@ def corrections_for_turn(
     *,
     runtime: str,
 ) -> ClaudeCorrectionCallbacks | None:
-    if runtime != "claude" or not config.claude_stream_input:
+    if (
+        runtime != "claude"
+        or not config.claude_stream_input
+        or job.idempotency_key.startswith("preexecution-retry:")
+    ):
         return None
 
     def revalidate() -> None:
@@ -79,8 +83,9 @@ def correction_callbacks(
                 frame = store.claim(parent, token)
         except Exception as exc:
             # A failed COMMIT may be ambiguous. Only a successful read proving
-            # no persisted reservation permits nonfatal FIFO fallback.
-            if store.child(parent) is not None:
+            # no outstanding reservation permits nonfatal FIFO fallback.
+            # Earlier acknowledged inputs are already owned by this invocation.
+            if store.pending_child(parent) is not None:
                 raise
             raise ClaudeAdmissionClosed() from exc
         if frame is None:

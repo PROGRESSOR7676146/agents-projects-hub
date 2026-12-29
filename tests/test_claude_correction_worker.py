@@ -295,7 +295,7 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
                     "SELECT * FROM claude_input_runs WHERE parent_job_id=?", (parent,)
                 ).fetchone()
                 self.assertEqual(run["terminal_count"], 2 if late else 1)
-                saved_child = ClaudeCorrectionState(state._connection).child(parent)
+                saved_child = ClaudeCorrectionState(state._connection).children(parent)[0]
                 assert saved_child is not None
                 self.assertEqual(
                     saved_child["receipt_terminal"],
@@ -349,7 +349,7 @@ assert sys.stdin.read()==''
             state = worker.state
             self.assertTrue(worker.run_cycle())
             parent, child = jobs[index : index + 2]
-            binding = ClaudeCorrectionState(state._connection).child(parent)
+            binding = ClaudeCorrectionState(state._connection).children(parent)[0]
             assert binding is not None
             self.assertEqual(binding["child_job_id"], child)
             self.assertEqual(state.get_provider_job(child).status, "completed")
@@ -409,7 +409,7 @@ assert sys.stdin.read()==''
         observed = []
 
         def encode(frame):
-            row = ClaudeCorrectionState(worker.state._connection).child(parent)
+            row = next(iter(ClaudeCorrectionState(worker.state._connection).children(parent)), None)
             if row is not None and row["input_uuid"] == frame.uuid:
                 observed.append(worker.state.get_provider_job(child).status)
             return original(frame)
@@ -429,7 +429,7 @@ assert sys.stdin.read()==''
                 "UPDATE provider_jobs SET next_attempt_at=? WHERE job_id=?", (deadline, child)
             )
         worker.run_cycle()
-        row = ClaudeCorrectionState(worker.state._connection).child(parent)
+        row = ClaudeCorrectionState(worker.state._connection).children(parent)[0]
         assert row is not None
         self.assertEqual(row["child_job_id"], child)
         self.assertEqual(worker.state.get_provider_job(parent).status, "result_ready")
@@ -499,7 +499,7 @@ assert sys.stdin.read()==''
         def ambiguous_commit():
             with transaction():
                 yield
-            if not injected and ClaudeCorrectionState(worker.state._connection).child(parent):
+            if not injected and ClaudeCorrectionState(worker.state._connection).children(parent):
                 injected.append(True)
                 raise RuntimeError("Example error after reservation committed")
 
@@ -532,7 +532,9 @@ assert sys.stdin.read()==''
 
                 def stop(channel, event):
                     retain = original(channel, event)
-                    saved = ClaudeCorrectionState(worker.state._connection).child(parent)
+                    saved = next(
+                        iter(ClaudeCorrectionState(worker.state._connection).children(parent)), None
+                    )
                     if (
                         saved is not None
                         and saved["input_uuid"] == event.get("uuid")

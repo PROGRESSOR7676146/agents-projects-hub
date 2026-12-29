@@ -1,7 +1,11 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.84
+Release: v0.11.85
+
+This is the restricted schema-69 rollback release. It preserves receipt
+and decision history on a migrated database. Do not select it for a forward
+installation. See [rollback qualification](../operations/IMMUTABLE_RELEASES.md#schema-69-rollback-qualification).
 
 Source checkpoint: [0.8.0](../operations/RELEASE_0_8_0.md); earlier entries
 are historical. The PR/tag own combined source gates; live acceptance is separate.

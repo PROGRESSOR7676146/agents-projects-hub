@@ -69,9 +69,9 @@ def _historical_binding(target: str, kind: str) -> str:
     )"""
 
 
-def final_control_reconciled(outbox: str) -> str:
+def final_control_reconciled(outbox: str, *, session: bool = False) -> str:
     """Exact per-row consent, or the owner's standing topic policy for an unknown final."""
-    return f"({_parked(outbox, 'final_outbox')} OR {standing_final_release(outbox)} OR {recovered_final(outbox)})"
+    return f"({_parked(outbox, 'final_outbox')} OR {standing_final_release(outbox)} OR {recovered_final(outbox, include_decision=session)})"
 
 
 def progress_control_reconciled(progress: str) -> str:
@@ -91,13 +91,13 @@ def _parked(target: str, kind: str) -> str:
         AND {target}.lease_expires_at IS NULL AND {_historical_binding(target, kind)})"""
 
 
-def result_ready_control_reconciled(job: str) -> str:
+def result_ready_control_reconciled(job: str, *, session: bool = False) -> str:
     """Only an exact saved final can release a result-ready delivery clause."""
     return f"""({job}.status='result_ready' AND EXISTS (
         SELECT 1 FROM telegram_outbox control_final
         JOIN provider_job_results control_result ON control_result.job_id={job}.job_id
         WHERE control_final.job_id={job}.job_id
-          AND {final_control_reconciled("control_final")}
+          AND {final_control_reconciled("control_final", session=session)}
     ))"""
 
 
