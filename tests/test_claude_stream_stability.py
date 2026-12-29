@@ -418,66 +418,6 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
         self.feed(native_event("result", subtype="success", is_error=False, result="Example final"))
         self.assertEqual(self.finish(), "Example final")
 
-    def test_refused_synthetic_event_reports_only_bounded_context(self) -> None:
-        """Same shape as the field failure, by four invented event orders.
-
-        They show the shape alone cannot name its source. All stay refused.
-        """
-        shape = (
-            "claude synthetic user event is unverified [event type=user content=list:text "
-            "synthetic=true parent=null keys=isSynthetic,message,parent_tool_use_id,"
-            "session_id,timestamp,type,uuid input inputs=1 receipts=1 results=0 "
-        )
-        for case, context in (
-            (
-                "tool",
-                "expected=no match=no note=no blocks=one id=fresh after=user "
-                "displaced=no compact=no]",
-            ),
-            (
-                "compact",
-                "expected=no match=no note=no blocks=one id=fresh after=compact_boundary "
-                "displaced=no compact=yes]",
-            ),
-            (
-                "child",
-                "expected=no match=no note=no blocks=one id=fresh after=user "
-                "displaced=no compact=yes]",
-            ),
-            (
-                "displaced",
-                "expected=no match=no note=yes blocks=one id=fresh after=system "
-                "displaced=yes compact=no]",
-            ),
-        ):
-            with self.subTest(case=case):
-                self.setUp()
-                self.begin()
-                read, image, note = image_events()
-                if case == "tool":
-                    read["message"]["content"][0]["name"] = "ExamplePrivateTool"
-                    self.feed(read, image)
-                elif case == "compact":
-                    self.feed(native_event("system", subtype="compact_boundary"))
-                elif case == "child":
-                    child = {
-                        **note,
-                        "uuid": str(uuid.uuid4()),
-                        "parent_tool_use_id": "toolu_example_parent",
-                    }
-                    self.feed(native_event("system", subtype="compact_boundary"), child)
-                else:
-                    self.feed(read, image, native_event("system", subtype="status"))
-                if case != "displaced":
-                    note["message"]["content"][0]["text"] = "Example private text"
-                with self.assertRaises(ClaudeStreamError) as raised:
-                    self.feed(note)
-                detail = str(raised.exception)
-                self.assertEqual(detail, shape + context)
-                for value in ("rivate", SESSION, note["uuid"], self.identifier):
-                    self.assertNotIn(value, detail)
-                self.assertFalse(self.reader.terminal_seen)
-
     def test_refusal_never_names_a_tool_with_single_or_serial_corrections(self) -> None:
         """The detail depends on protocol shape and counts, never on the tool used."""
         # Builds without serial corrections accept one and have no limit constant.
@@ -510,6 +450,7 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
                     block.update(name=name, input={"file_path": path})
                     note["message"]["content"][0]["text"] = f"{name} {path}"
                     note[name] = path
+                    note["uuid"] = self.identifier
                     self.feed(read)
                     with self.assertRaises(ClaudeStreamError) as raised:
                         self.feed(note)
@@ -520,56 +461,20 @@ class ClaudeStreamStabilityTests(unittest.TestCase):
                         "claude synthetic user event is unverified [event type=user "
                         "content=list:text synthetic=true parent=null keys=isSynthetic,message,"
                         "parent_tool_use_id,session_id,timestamp,type,uuid,+1 "
-                        f"input inputs={inputs} receipts={inputs} results=0 "
-                        "expected=no match=no note=no blocks=one id=fresh after=assistant "
-                        "displaced=no compact=no]",
+                        f"input inputs={inputs} receipts={inputs} results=0]",
                     )
                     identifiers = (frame.uuid for frame in self.channel.frames)
                     for value in (name, path, "rivate", SESSION, note["uuid"], *identifiers):
                         self.assertNotIn(value, detail)
                     self.assertFalse(self.reader.terminal_seen)
 
-    def test_foreign_synthetic_or_unbound_image_metadata_retains_uncertainty(self) -> None:
-        for mismatch in (
-            "missing_read",
-            "missing_result",
-            "wrong_tool",
-            "foreign_owner",
-            "foreign_session",
-            "replay",
-            "claimed_input_uuid",
-            "wrong_scale",
-            "duplicate",
-            "later",
-            "wrong_dimensions",
-            "missing_receipt",
-        ):
-            with self.subTest(mismatch=mismatch):
+    def test_image_note_cannot_borrow_a_foreign_or_submitted_identity(self) -> None:
+        for change in ({"session_id": FOREIGN}, {"isReplay": True}, {"uuid": None}):
+            with self.subTest(change=list(change)):
                 self.setUp()
-                if mismatch != "missing_receipt":
-                    self.begin()
+                self.begin()
                 read, image, note = image_events()
-                if mismatch == "wrong_tool":
-                    read["message"]["content"][0]["name"] = "Other"
-                if mismatch == "wrong_dimensions":
-                    image["tool_use_result"]["file"]["dimensions"]["displayHeight"] = 1300
-                if mismatch != "missing_read":
-                    self.feed(read)
-                if mismatch != "missing_result":
-                    self.feed(image)
-                note.update(
-                    {
-                        "foreign_owner": {"parent_tool_use_id": "toolu_foreign"},
-                        "foreign_session": {"session_id": FOREIGN},
-                        "replay": {"isReplay": True},
-                        "claimed_input_uuid": {"uuid": self.identifier},
-                    }.get(mismatch, {})
-                )
-                if mismatch == "wrong_scale":
-                    note["message"]["content"][0]["text"] = "Example forged note"
-                if mismatch == "later":
-                    self.feed(native_event("system", subtype="example"))
+                note.update({"uuid": self.identifier} if "uuid" in change else change)
+                self.feed(read, image)
                 with self.assertRaises(ClaudeStreamError):
                     self.feed(note)
-                    if mismatch == "duplicate":
-                        self.feed(note)

@@ -1,304 +1,263 @@
-"""Reduced automatic compaction streams from isolated Claude Code sessions."""
+"""Native compaction streams recorded offline with Claude Code 2.1.316 and 2.1.358.
+
+Every stream comes from an isolated CLI with a fictional Messages server and is
+reduced to the fields that establish order and identity.
+"""
 
 from __future__ import annotations
 
+import copy
 import json
 import unittest
+import uuid
+from pathlib import Path
 
 from hermes_codex_router.claude_corrections import ClaudeInputFrame
 from hermes_codex_router.claude_stream import ClaudeStreamError
 from tests import test_claude_correction_worker as worker
 from tests import test_claude_stream_stability as stream
-from tests.test_claude_stream_continuation import continuation
 
-event = stream.native_event
-SUMMARY = (
-    "This session is being continued from a previous conversation that ran out of context. "
-    "The summary below covers the earlier portion of the conversation.\n\n"
-    "<system-reminder>\n<tools-used-before-summary></tools-used-before-summary>\n"
-    "</system-reminder>\nSummary:\nPrivate example\n[[handoff]]"
+STREAMS = json.loads(
+    (Path(__file__).parent / "fixtures/claude_compaction_streams.json").read_text("utf-8")
 )
+CORRECTION = str(uuid.UUID(int=12, version=4))
+SUMMARY = "Private example summary\n[[handoff]]"
 
 
-def sample(s: stream.ClaudeStreamStabilityTests, resume: bool) -> list[dict]:
-    before, note, reply, result = continuation(s.identifier, SUMMARY)
-    start = event("system", subtype="status", status="compacting", compact_output_chars=0)
-    stop = event("system", subtype="status", status=None, compact_result="success")
-    metadata: dict = dict(
-        trigger="auto",
-        pre_tokens=180000,
-        post_tokens=3000,
-        cumulative_dropped_tokens=177000,
-        duration_ms=200,
-    )
-    parent = s.identifier
-    if resume:
-        anchor = note["uuid"]
-        metadata.update(
-            preserved_segment=dict(head_uuid=parent, tail_uuid=parent, anchor_uuid=anchor),
-            preserved_messages=dict(uuids=[parent], all_uuids=[parent], anchor_uuid=anchor),
+class Play:
+    """One recorded stream bound to a fresh fictional submission."""
+
+    def __init__(self, name: str) -> None:
+        self.s = stream.ClaudeStreamStabilityTests()
+        self.s.setUp()
+        spec = copy.deepcopy(STREAMS[name])
+        names = {
+            "@session": stream.SESSION,
+            "@input": self.s.identifier,
+            "@correction": CORRECTION,
+            "@summary": SUMMARY,
+            "@untagged": SUMMARY,
+        }
+
+        def expand(value: object) -> object:
+            if isinstance(value, dict):
+                return {key: expand(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [expand(item) for item in value]
+            if isinstance(value, str) and value.startswith("@"):
+                return names.get(value) or f"00000000-0000-4000-9000-{int(value[1:]):012}"
+            return value
+
+        self.events: list[dict] = [
+            {**event, "session_id": stream.SESSION}
+            for event in expand(spec["events"])  # type: ignore[attr-defined]
+        ]
+        for event in self.events:
+            if event.get("isReplay"):
+                first = event["uuid"] == self.s.identifier
+                event["message"]["content"] = "Example prompt" if first else "Example correction"
+        before = spec["correction_before"]
+        self.submit = None if before is None else self.events[before]
+        self.queue: list[ClaudeInputFrame] = []
+        self.s.channel.callbacks.claim = lambda: self.queue.pop() if self.queue else None
+
+    def one(self, **fields: object) -> dict:
+        return next(
+            event
+            for event in self.events
+            if all(event.get(key) == value for key, value in fields.items())
         )
-        reply.update(user_message_uuid=parent, user_message_uuids=[parent])
-        opening = [start, stop, s.replay()]
-    else:
-        use = event(
-            "assistant",
-            parent_tool_use_id=None,
-            message={
-                **before["message"],
-                "content": [
-                    {"type": "tool_use", "name": "Read", "id": "tool-example", "input": {}}
-                ],
-            },
-        )
-        tool = event(
-            "user",
-            parent_tool_use_id=None,
-            message={
-                "role": "user",
-                "content": [
-                    {"type": "tool_result", "tool_use_id": "tool-example", "content": "Example"}
-                ],
-            },
-        )
-        parent = tool["uuid"]
-        result["num_turns"] = 3
-        opening = [s.replay(), before, use, tool, start, stop]
-    boundary = event(
-        "system", subtype="compact_boundary", logical_parent_uuid=parent, compact_metadata=metadata
-    )
-    return [
-        s.lifecycle("queued"),
-        s.lifecycle("started"),
-        event("system", subtype="init"),
-        *opening,
-        boundary,
-        note,
-        reply,
-        result,
-        s.lifecycle("completed"),
-    ]
+
+    def correct(self) -> bytes | None:
+        if not self.queue:
+            self.queue.append(ClaudeInputFrame(CORRECTION, stream.SESSION, "Example correction"))
+        return self.s.channel.poll()
+
+    def run(self) -> str:
+        for event in self.events:
+            if event is self.submit:
+                assert self.correct() is not None
+            self.s.feed(event)
+        return self.s.finish()
 
 
 class ClaudeCompactionTests(unittest.TestCase):
-    def fixture(self, resume: bool = True):
-        s = stream.ClaudeStreamStabilityTests()
-        s.setUp()
-        return s, sample(s, resume)
+    def test_every_recorded_stream_completes_once_without_its_summary(self) -> None:
+        for name in STREAMS:
+            with self.subTest(name=name):
+                play = Play(name)
+                text = play.run()
+                self.assertTrue(text.endswith("example-complete"), text)
+                self.assertNotIn("Private example", text)
+                expected = [play.s.identifier, *([CORRECTION] if play.submit else [])]
+                self.assertEqual(play.s.receipts, expected)
 
-    def test_native_summary_is_neither_an_input_nor_a_result(self) -> None:
-        for resume in (True, False):
-            with self.subTest(resume=resume):
-                s, events = self.fixture(resume)
-                s.feed(*events[:-3])
-                self.assertEqual(s.receipts, [s.identifier])
-                self.assertFalse(s.reader.terminal_seen)
-                s.channel.callbacks.claim = lambda: self.fail("leave later work queued")
-                self.assertIsNone(s.channel.poll())
-                s.feed(*events[-3:])
-                self.assertEqual(s.finish(), "Example complete")
-                self.assertEqual(s.receipts, [s.identifier])
-
-    def test_native_system_timestamps_are_optional_but_must_be_exact(self) -> None:
-        for stamp in ("2026-01-01T00:00:00.123Z", None, "2026-02-30T00:00:00.123Z"):
-            with self.subTest(stamp=stamp):
-                s, events = self.fixture()
-                for item in events:
-                    if item.get("subtype") in ("status", "compact_boundary"):
-                        item["written_at"] = stamp
-                if stamp and "01-01" in stamp:
-                    s.feed(*events)
-                    self.assertEqual(s.finish(), "Example complete")
-                else:
-                    with self.assertRaises(ClaudeStreamError):
-                        s.feed(*events)
-
-    def test_incomplete_unbound_or_forged_sequence_is_not_metadata(self) -> None:
-        for resume in (True, False):
-            for case in (
-                "start",
-                "failure",
-                "wrong_parent",
-                "foreign",
-                "duplicate",
-                "manual",
-                "wrong_count",
-                "extra",
-                "replay",
-                "displaced",
-                "imitation",
-                "mixed",
-                "missing_replay",
-                "early_completion",
-                "pending_correction",
-            ):
-                with self.subTest(resume=resume, case=case):
-                    s, events = self.fixture(resume)
-                    boundary, note = events[-5:-3]
-                    meta = boundary["compact_metadata"]
-                    if case == "start":
-                        events.pop(3 if resume else 7)
-                    if case == "failure":
-                        events[4 if resume else 8]["compact_result"] = "failed"
-                    if case == "wrong_parent":
-                        boundary["logical_parent_uuid"] = stream.FOREIGN
-                    if case == "foreign":
-                        note["session_id"] = stream.FOREIGN
-                    if case == "duplicate":
-                        note["uuid"] = boundary["uuid"]
-                    if case == "manual":
-                        meta["trigger"] = "manual"
-                    if case == "wrong_count":
-                        meta["pre_tokens"] = False
-                    if case == "extra":
-                        note["extra"] = "private"
-                    if case == "replay":
-                        note["isReplay"] = True
-                    if case == "displaced":
-                        events.insert(-4, event("system"))
-                    if case == "imitation":
-                        note["message"]["content"][0]["text"] = "Private example"
-                    if case == "mixed":
-                        note["message"]["content"].append({"type": "text", "text": "extra"})
-                    if case == "missing_replay":
-                        events.pop(5 if resume else 3)
-                    if case == "early_completion":
-                        events.insert(-4, events.pop())
-                    if case == "pending_correction":
-                        s.channel.callbacks.claim = lambda: ClaudeInputFrame(
-                            stream.FOREIGN, stream.SESSION, "Correction"
-                        )
-                        self.assertIsNotNone(s.channel.poll())
-                    with self.assertRaises(ClaudeStreamError) as failure:
-                        s.feed(*events)
-                        s.finish()
-                    self.assertNotIn("Private example", str(failure.exception))
-
-    def test_preserved_message_proof_and_tool_parent_cannot_be_substituted(self) -> None:
-        for case in (
-            "segment",
-            "anchor",
-            "other_message",
-            "missing",
-            "tool_id",
-            "prior_assistant",
-            "child",
+    def test_unknown_bookkeeping_wording_and_shape_never_end_a_turn(self) -> None:
+        for change in (
+            {"message": {"role": "user", "content": "Private example reminder"}},
+            {"message": {"role": "user", "content": [{"type": "example_new_block"}]}},
+            {"example_new_field": {"private": True}, "timestamp": None},
         ):
-            with self.subTest(case=case):
-                resume = case not in ("tool_id", "prior_assistant", "child")
-                s, events = self.fixture(resume)
-                meta = events[-5]["compact_metadata"]
-                if case == "segment":
-                    meta["preserved_segment"]["tail_uuid"] = stream.FOREIGN
-                if case == "anchor":
-                    meta["preserved_messages"]["anchor_uuid"] = stream.FOREIGN
-                if case == "other_message":
-                    meta["preserved_messages"]["uuids"].append(stream.FOREIGN)
-                if case == "missing":
-                    del meta["preserved_segment"]
-                if case == "tool_id":
-                    events[6]["message"]["content"][0]["tool_use_id"] = "other"
-                if case == "prior_assistant":
-                    events[4]["user_message_uuid"] = stream.FOREIGN
-                if case == "child":
-                    events[6]["parent_tool_use_id"] = "other"
-                with self.assertRaises(ClaudeStreamError):
-                    s.feed(*events)
-                    s.finish()
+            with self.subTest(change=list(change)):
+                play = Play("two_compactions")
+                play.one(isSynthetic=True).update(change)
+                play.one(subtype="compact_boundary")["compact_metadata"] = {"trigger": "example"}
+                self.assertEqual(play.run(), "example-complete")
+                self.assertEqual(play.s.receipts, [play.s.identifier])
 
-    def test_terminal_answer_must_be_fresh_bound_and_complete(self) -> None:
+    def test_bookkeeping_cannot_borrow_an_identity_or_a_receipt(self) -> None:
+        for case in ("foreign_session", "no_session", "input_uuid", "replay"):
+            with self.subTest(case=case):
+                play = Play("two_compactions")
+                note = play.one(isSynthetic=True)
+                if case == "foreign_session":
+                    note["session_id"] = stream.FOREIGN
+                if case == "no_session":
+                    del note["session_id"]
+                if case == "input_uuid":
+                    note["uuid"] = play.s.identifier
+                if case == "replay":
+                    note["isReplay"] = True
+                with self.assertRaises(ClaudeStreamError) as failure:
+                    play.run()
+                self.assertNotIn("Private example", str(failure.exception))
+
+    def test_a_skipped_summary_never_replaces_receipt_result_or_exit(self) -> None:
+        for case in ("receipt", "result", "exit"):
+            with self.subTest(case=case):
+                play = Play("two_compactions")
+                if case == "receipt":
+                    play.events.remove(play.one(isReplay=True))
+                if case == "result":
+                    play.events.remove(play.one(type="result"))
+                with self.assertRaises(ClaudeStreamError):
+                    play.s.feed(*play.events)
+                    play.s.finish(returncode=1 if case == "exit" else 0)
+
+    def test_synthetic_replay_cannot_receipt_even_the_exact_submission(self) -> None:
+        for correction in (False, True):
+            with self.subTest(correction=correction):
+                play = Play("correction")
+                echo = play.one(isReplay=True, uuid=CORRECTION if correction else play.s.identifier)
+                echo["isSynthetic"] = True
+                with self.assertRaises(ClaudeStreamError):
+                    play.run()
+                self.assertEqual(play.s.receipts, [play.s.identifier] if correction else [])
+
+    def test_invalid_synthetic_identity_is_a_protocol_error(self) -> None:
+        for value in ([], {}):
+            play = Play("resume_after_kill")
+            play.one(isSynthetic=True)["uuid"] = value
+            with self.assertRaises(ClaudeStreamError):
+                play.run()
+
+    def test_compacted_result_requires_the_current_answer_and_ordered_completion(self) -> None:
         for case in (
-            "old",
+            "foreign",
             "missing",
             "mismatch",
-            "foreign",
-            "stale",
-            "lifecycle",
+            "early",
+            "incomplete",
+            "stale_request",
+            "stale_event",
+            "wrong_response",
+            "unbound_response",
+            "stale_result",
             "count",
-            "exit",
-            "another",
+            "unfinished",
+            "omitted_correction",
         ):
             with self.subTest(case=case):
-                s, events = self.fixture(False)
-                reply, result = events[-3:-1]
-                if case == "old":
-                    reply["message"]["id"] = events[4]["message"]["id"]
-                if case == "missing":
-                    events.pop(-3)
-                if case == "mismatch":
-                    result["result"] = "Private example"
+                play = Play("correction" if case == "omitted_correction" else "resume_after_kill")
+                reply, result, done = play.events[-3:]
                 if case == "foreign":
-                    result["user_message_uuids"] = [stream.FOREIGN]
-                if case == "stale":
-                    reply["uuid"] = events[4]["uuid"]
-                if case == "lifecycle":
-                    events.pop()
+                    result.update(
+                        user_message_uuid=stream.FOREIGN, user_message_uuids=[stream.FOREIGN]
+                    )
+                if case == "missing":
+                    play.events.remove(reply)
+                if case == "mismatch":
+                    result["result"] = "Old example answer"
+                if case == "early":
+                    play.events.insert(-3, play.events.pop())
+                if case == "incomplete":
+                    play.events.remove(done)
+                if case in ("stale_request", "stale_event"):
+                    play = Play("two_compactions")
+                    old, new = play.one(type="assistant"), play.events[-3]
+                    if case == "stale_request":
+                        new["message"]["id"] = old["message"]["id"]
+                    else:
+                        new["uuid"] = old["uuid"]
+                if case == "wrong_response":
+                    reply.update(
+                        user_message_uuid=stream.FOREIGN, user_message_uuids=[stream.FOREIGN]
+                    )
+                if case == "unbound_response":
+                    del reply["user_message_uuid"], reply["user_message_uuids"]
+                if case == "stale_result":
+                    result["uuid"] = reply["uuid"]
                 if case == "count":
                     result["num_turns"] = 1
-                if case == "another":
-                    events.insert(-3, events[-4])
+                if case == "unfinished":
+                    result["stop_reason"] = "max_tokens"
+                if case == "omitted_correction":
+                    result["user_message_uuids"] = [play.s.identifier]
                 with self.assertRaises(ClaudeStreamError):
-                    s.feed(*events)
-                    s.finish(returncode=1 if case == "exit" else 0)
+                    play.run()
+                if case != "incomplete":
+                    self.assertEqual(play.s.channel.results, [])
 
-    def test_corrections_wait_through_compaction_and_cannot_replace_its_replay(self) -> None:
-        for resume in (False, True):
-            with self.subTest(resume=resume):
-                s, events = self.fixture(resume)
-                s.channel.callbacks.claim = lambda: self.fail(
-                    "compaction keeps the next input queued"
-                )
-                started = 3 if resume else 7
-                s.feed(*events[:started])
-                for item in events[started:-3]:
-                    s.feed(item)
-                    self.assertIsNone(s.channel.poll())
-                if resume:
-                    del events[-3]["user_message_uuid"]
-                    del events[-3]["user_message_uuids"]
-                else:
-                    events[-3]["user_message_uuid"] = stream.FOREIGN
-                with self.assertRaises(ClaudeStreamError):
-                    s.feed(*events[-3:])
-                    s.finish()
+    def test_terminal_during_hold_leaves_unsent_work_in_fifo(self) -> None:
+        play = Play("resume_after_kill")
+        play.s.feed(*play.events[:-2], stream.native_event("system", status="compacting"))
+        play.s.channel.callbacks.claim = lambda: self.fail("must not claim during hold")
+        self.assertIsNone(play.correct())
+        play.s.feed(*play.events[-2:])
+        self.assertEqual(play.s.finish(), "example-complete")
+        self.assertIsNone(play.s.channel.poll())
+        self.assertEqual([f.uuid for f in play.queue], [CORRECTION])
 
-    def test_worker_never_publishes_summary_or_replays_an_unverified_turn(self) -> None:
-        for valid in (True, False):
-            with self.subTest(valid=valid):
-                w = worker.ClaudeCorrectionWorkerTests()
-                w.setUp()
-                self.addCleanup(w.doCleanups)
-                parent = w.fixture.enqueue(1)
-                s, events = self.fixture()
-                if not valid:
-                    events[-5]["logical_parent_uuid"] = stream.FOREIGN
-                adapter = w.script_adapter(
-                    "first=json.loads(sys.stdin.readline())\n"
-                    f"for e in json.loads({json.dumps(events)!r}.replace({s.identifier!r},first['uuid'])):\n"
-                    "    if e.get('isReplay'): e=dict(first,isReplay=True)\n"
-                    "    emit(dict(e,session_id=native))\n"
-                    "assert sys.stdin.read()==''\n"
-                )
-                runner = w.worker(adapter)
-                self.assertTrue(runner.run_cycle())
-                self.assertFalse(runner.run_cycle())
-                job = runner.state.get_provider_job(parent)
-                self.assertEqual(job.attempt_count, 1)
-                self.assertEqual(job.status, "result_ready" if valid else "indeterminate")
-                if valid:
-                    self.assertEqual(
-                        runner.state.get_provider_result(parent).visible_response,
-                        "Example complete",
-                    )
-                else:
-                    w.fixture.assert_no_result(runner.state, parent)
-                outbox = runner.state.get_telegram_outbox_for_job(parent)
-                assert outbox is not None
-                self.assertNotIn("Private example", outbox.telegram_html)
-                self.assertNotIn("Private example", job.error_detail or "")
-                self.assertEqual(
-                    runner.state._connection.execute(
-                        "SELECT COUNT(*) FROM telegram_outbox"
-                    ).fetchone()[0],
-                    1,
-                )
+    def test_corrections_wait_for_the_summary_and_then_go_out(self) -> None:
+        for result in ("success", "failed"):
+            with self.subTest(result=result):
+                play = Play("two_compactions")
+                start = play.events.index(play.one(status="compacting"))
+                play.s.feed(*play.events[: start + 1])
+                self.assertIsNone(play.correct())
+                play.s.feed(stream.native_event("system", subtype="status", status="requesting"))
+                self.assertIsNone(play.correct())
+                done = play.events[start + 1]
+                self.assertIn("compact_result", done)
+                play.s.feed({**done, "compact_result": result})
+                self.assertIsNotNone(play.correct())
+
+    def test_worker_saves_one_answer_and_never_the_summary(self) -> None:
+        w = worker.ClaudeCorrectionWorkerTests()
+        w.setUp()
+        self.addCleanup(w.doCleanups)
+        parent = w.fixture.enqueue(1)
+        # The text-only worker profile forbids tools: use the resumed stream.
+        play = Play("resume_after_kill")
+        adapter = w.script_adapter(
+            "first=json.loads(sys.stdin.readline())\n"
+            f"for e in json.loads({json.dumps(play.events)!r}"
+            f".replace({play.s.identifier!r},first['uuid'])):\n"
+            "    if e.get('isReplay'): e=dict(first,isReplay=True)\n"
+            "    emit(dict(e,session_id=native))\n"
+            "assert sys.stdin.read()==''\n"
+        )
+        runner = w.worker(adapter)
+        self.assertTrue(runner.run_cycle())
+        self.assertFalse(runner.run_cycle())
+        job = runner.state.get_provider_job(parent)
+        self.assertEqual((job.status, job.attempt_count), ("result_ready", 1))
+        saved = runner.state.get_provider_result(parent).visible_response
+        self.assertEqual(saved, "example-complete")
+        outbox = runner.state.get_telegram_outbox_for_job(parent)
+        assert outbox is not None
+        self.assertNotIn("Private example", outbox.telegram_html)
+
+
+if __name__ == "__main__":
+    unittest.main()

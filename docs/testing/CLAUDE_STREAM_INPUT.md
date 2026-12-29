@@ -8,7 +8,7 @@ fictional server. Neither is live Telegram acceptance. Owning behavior remains
 ## Reproduce
 
 Use a standalone Claude Code binary, its exact SHA-256 and its matching version
-string. The fixture recognizes 2.1.296, 2.1.316 and 2.1.357. It never infers
+string. The fixture recognizes 2.1.296, 2.1.316, 2.1.357 and 2.1.358. It never infers
 the expected version from the executable.
 
 The host also needs `/usr/bin/bwrap`, permitted unprivileged user/PID/network
@@ -64,7 +64,7 @@ inside the same isolated namespace. It adds one fixed command under
 These modes test the product pipe and receipts. They do not grant access to
 the host or exercise a production permission host.
 
-Claude Code 2.1.316 passed both modes. Versions 2.1.316 and 2.1.357 passed all four
+Claude Code 2.1.316 passed both modes. Versions 2.1.316, 2.1.357 and 2.1.358 passed all four
 `host-policy` scenarios including serial tools. Its command records include `written_at` in UTC
 with milliseconds. The parser checks the optional field and still uses
 stream order for the result boundary. The text-only guard refused new
@@ -95,9 +95,8 @@ required for this model" refusal, observed through a model route, becomes a
 model-choice notice. The proof that no work began is the lifecycle itself: one
 acknowledged input, `queued` and `started` only, and no activity other than the
 synthetic error record.
-The image note is accepted only immediately after an observed Read image result
-with matching tool identity and dimensions. It cannot acknowledge a submitted
-input or complete a turn. The fictional worker test also checks a single saved
+The image note follows the [bookkeeping rule](#native-automatic-compaction).
+It cannot acknowledge a submitted input or complete a turn. The fictional worker test also checks a single saved
 failure notice and retained execution uncertainty when the stream lacks proof.
 
 ## Native continuation after interrupted text
@@ -112,12 +111,12 @@ Answer it with a new message ID, different text and `end_turn`.
 
 `tests.test_claude_stream_continuation` replays these reduced streams. Only an
 exact reminder directly after the initial text replay and its bound assistant
-can keep the turn open. It grants no authority and contributes no receipt or
+joins the opening to the final answer. It grants no authority and contributes no receipt or
 result. Later inputs stay queued. The fresh response must match the terminal
 text, the result must name the original input and the command must complete
-after the result. An assistant event before the replay disqualifies recovery,
-even if an old request reappears under a new event UUID. Without that evidence
-the attempt stays uncertain.
+after the result. An assistant event before the replay disqualifies the join.
+Without that evidence the reminder is ordinary bookkeeping: the opening is
+shown as progress and the native result alone is the answer.
 
 The initial text stays in the local journal. Once the reminder is verified,
 the reader withholds that message alone from interim delivery before the next
@@ -136,38 +135,29 @@ command shape and the optional millisecond UTC `written_at` field emitted by
 
 ## Native automatic compaction
 
-Use an isolated Claude Code CLI with a fictional Messages server. On 2.1.316
-report 190,000 input tokens for a saved session, then resume with a fresh
-submission. In a second case report 175,000 input tokens and a successful
-tool call. On 2.1.358 with a larger window repeat both cases at 990,000.
-These counts induce compaction in the fixture. They are not acceptance
-thresholds. Serve the summary request and a distinct final answer.
+The CLI writes messages to itself during a turn: compaction summaries, image
+notes and reminders. Their wording and shape change between versions. Hub skips
+every main-turn synthetic user event that belongs to the same session and does
+not reuse a submitted input UUID. It is never a receipt, an answer or an
+instruction and does not enter visible output or diagnostics. A foreign session,
+a reused input UUID or a false replay still ends the turn as uncertain. The
+CLI must echo each exact submission without the synthetic flag. After a compact
+boundary, the result must name the inputs acknowledged for that native turn,
+match a fresh assistant response and precede completion of the leading command.
+Every covered command must finish before a successful exit. An assistant request
+seen before the replay or boundary cannot supply the answer.
 
-Check both sequences with `tests.test_claude_compaction` and the native
-fixtures. Compaction starts and succeeds before a boundary and one synthetic
-summary. On resume the verified input replay precedes the boundary and the
-preserved segment binds that input to the summary. After a tool, the boundary
-names the result of an observed tool call. Keep subsequent input in FIFO.
-Only the original replay supplies a receipt. Neither the summary nor its
-instructions enter visible output, diagnostics or result evidence.
-Require a fresh matching answer, a successful result bound to that submission,
-command completion and process exit. Break the sequence, parent, anchor,
-session, receipt or result and check that the worker never replays the job.
+To record streams, use an isolated Claude Code CLI with a fictional Messages
+server. On 2.1.316 report 190,000 input tokens for a saved session, then resume
+with a fresh submission. In a second case report 175,000 input tokens and a
+successful tool call. On 2.1.358 with a larger window use 990,000. These counts
+induce compaction in the fixture. They are not acceptance thresholds.
 
-This covers one automatic compaction of a single text input. Manual summaries,
-overlapping corrections and unknown synthetic input remain unverified.
-A saved transcript can end before the native summary is written. An earlier
-large input count alone cannot identify the cause of an interruption.
-
-## Refused synthetic events
-
-Any other main-turn synthetic user event is refused. Its saved job detail adds
-fixed protocol labels: whether an image note was expected and matched, the block
-count, the ID category, the preceding event kind and an earlier compaction. It
-never names a tool. Runtime events keep only the error class and code. The
-process log receives no labels. A fictional process test covers the path to the
-saved job with and without a correction. The labels narrow the source of an
-event but do not prove it.
+`tests.test_claude_compaction` replays nine reduced streams from both versions:
+parallel tools, two compactions in one turn, resume after a stopped process and
+corrections before, during and after compaction. Hub writes no correction while
+the CLI reports compaction. It sends the correction when the summary succeeds or
+fails, or leaves it in the queue when the turn ends first.
 
 These observations establish protocol behavior with a fictional upstream.
 Installed Telegram acceptance and real account entitlement require separate

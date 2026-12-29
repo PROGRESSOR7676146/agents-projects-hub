@@ -5,6 +5,14 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.87] - 2026-12-30
+
+- Stop ending live Claude turns after automatic compaction. Hub now skips
+  messages that the Claude CLI writes to itself, whatever their wording, and
+  still verifies the session, input receipts and the final result. Corrections
+  wait while the CLI summarizes the conversation, then go out in order.
+  Schema 69 is unchanged.
+
 ## [0.11.86] - 2026-12-29
 
 - Keep independent topic queues moving after a verified interruption and
