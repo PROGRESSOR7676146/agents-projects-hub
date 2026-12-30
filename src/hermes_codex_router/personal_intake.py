@@ -36,6 +36,9 @@ def begin_controller_polling(service: Any, stop: threading.Event) -> tuple[bool,
     if phase == _OPEN:
         return True, offset
     if phase in (None, _PENDING):
+        # A crash between receiving a page and saving the decision must not
+        # let a restart mistake expired updates for an empty first inbox.
+        state.replace_runtime_counter(key, _BLOCKED)
         while not stop.is_set():
             try:
                 updates = service.telegram.updates(offset=offset, timeout=0)
@@ -49,7 +52,6 @@ def begin_controller_polling(service: Any, stop: threading.Event) -> tuple[bool,
                     return False, None
                 state.replace_runtime_counter(key, _OPEN)
                 return True, offset
-            state.replace_runtime_counter(key, _BLOCKED)
             break
     # No dispatch, positive poll evidence, acknowledgement, or automatic
     # release on expiry. Only a fresh supervised attempt can check again.
