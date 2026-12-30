@@ -418,10 +418,13 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   14 explicit Flash, Neon, Carbon and Hydrogen selections with ordered corrections,
   exact route checks, a single final delivery and native resume. Separate cases cover stream loss.
   [Native questions](../decisions/0146-acp-native-questions.md) add optional Hub buttons
-  and a free-text Reply within the same invocation. The isolated single-bot
-  exercise at `5fb44d4` covered both with a live model, unrelated input, stop,
-  stream loss and native return with a simulated local exchange. Installed
-  multi-bot acceptance remains open.
+  and a free-text Reply within the same invocation. At `bb4652a` a single test bot
+  delivered live replies for all 14 pairs. Separate cases covered both answer paths,
+  unrelated input during a question, stop, ordered corrections, resume and stream loss.
+  The terminal handback used a simulated local reply between two live turns.
+  Two interrupted Telegram trials are excluded. Fresh requests on those routes passed.
+  [Installed multi-bot acceptance](../operations/STABILIZATION_PLAN.md#live-acceptance-backlog)
+  remains open.
 - Sandboxed Antigravity `accept-edits` with scoped execution, bounded streaming, optional
   additional workers and native file paths for verified images, PDF and XLSX. Source only.
   See [ADR 0142](../decisions/0142-antigravity-turns.md) for rollout and acceptance limits.
