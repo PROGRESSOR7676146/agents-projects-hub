@@ -1489,6 +1489,91 @@ def _check_candidate_unit(before: bytes, after: bytes) -> None:
     need(relevant(before) == relevant(after), "candidate unit dependency configuration changed")
 
 
+def check_embedded_change(before, after):
+    need(
+        set(before) == set(after) == _INPUT_FIELDS
+        and {key for key in before if before[key] != after[key]} == _LEGACY_CLAUDE_FIELDS,
+        "only the two embedded Claude pins may change",
+    )
+
+
+def check_embedded_bytes(installation, runtime=None):
+    paths = [Path(installation["native_claude"])]
+    if runtime is not None:
+        paths.append(Path(runtime["root"]) / "bin/claude")
+    for path in paths:
+        need(
+            path.resolve() == path
+            and path.is_file()
+            and path.stat().st_uid in {os.geteuid(), 0}
+            and not path.stat().st_mode & 0o022,
+            "unsafe embedded Claude path",
+        )
+        with path.open("rb") as stream:
+            need(
+                hashlib.file_digest(stream, "sha256").hexdigest() == installation["native_sha256"],
+                "embedded Claude changed",
+            )
+
+
+def source_installation(plan):
+    return plan.get("installation_before", plan["installation"])
+
+
+def _descriptor(plan):
+    entries = [e for e in plan.get("files", []) if e.get("kind") == "claude_descriptor"]
+    if "installation_before" not in plan:
+        need(not entries, "unexpected installation descriptor")
+        return None
+    need(
+        len(entries) == 1
+        and entries[0]["changed"]
+        and entries[0]["mode"] == entries[0]["after_mode"] == 0o600
+        and not any(
+            k in plan
+            for k in (
+                "worker_window",
+                "personal_window",
+                "service_inputs",
+                "unattended",
+                "rollback_runtime",
+            )
+        )
+        and plan["state_schema_before"] == plan["state_schema"],
+        "invalid embedded Claude transition",
+    )
+    check_embedded_change(plan["installation_before"], plan["installation"])
+    return entries[0]
+
+
+def _check_descriptor(plan, state, installation=None):
+    """Interrupted switches may be on either recorded side, for recovery only."""
+    entry = _descriptor(plan)
+    if entry is None:
+        need(installation is None or installation == plan["installation"], "installation changed")
+        return
+    path = Path(entry["path"])
+    digest = hashlib.sha256(_private_bytes(path)).hexdigest()
+    after = digest == entry["after"]["sha256"]
+    expected = plan["installation"] if after else plan["installation_before"]
+    need(
+        (after or digest == entry["before"]["sha256"])
+        and (state not in WINDOW_DONE or after == (state != "ROLLED_BACK"))
+        and (installation is None or installation == expected)
+        and load_installation(path) == expected,
+        "installation changed",
+    )
+
+
+def _verify_embedded_side(plan, *, forward):
+    if "installation_before" in plan:
+        _check_descriptor(plan, "ACCEPTED" if forward else "ROLLED_BACK")
+        if forward:
+            check_embedded_bytes(plan["installation"], plan["new_runtime"])
+        else:
+            check_embedded_bytes(plan["installation_before"], plan["old_runtime"])
+
+
 def create_plan(
     installation: dict[str, Any],
     old: dict[str, Any],
@@ -1499,6 +1584,7 @@ def create_plan(
     unattended: dict[str, Any] | None = None,
     refused_plans: tuple[str, ...] = (),
     _rollback: bool = False,
+    descriptor: tuple[Path, bytes, bytes] | None = None,
 ) -> Path:
     """Generate private evidence without changing the installed files."""
     old_config = Path(old["claude_config"])
@@ -1602,6 +1688,12 @@ def create_plan(
         if before is not None and content is not None:
             _check_candidate_unit(before, content)
         files.append(("base_unit" if before != content else "base_guard", path, before, content))
+    if descriptor is not None:
+        need(
+            not nightly and unattended is None and not _rollback and "rollback" not in new,
+            "Claude replacement requires attended same-schema release",
+        )
+        files.append(("claude_descriptor", *descriptor))
     need(len({str(path) for _, path, _, _ in files}) == len(files), "duplicate managed file")
     plan_dir = Path(tempfile.mkdtemp(prefix="plan-", dir=installation["ops_dir"]))
     try:
@@ -1676,6 +1768,8 @@ def create_plan(
             plan["unattended"] = unattended
         if "asset_catalogs" in new:
             plan["asset_catalogs"] = new["asset_catalogs"]
+        if descriptor is not None:
+            plan["installation_before"] = json.loads(descriptor[1])
         if nightly:
             plan["service_inputs"] = _nightly_service_inputs(installation, runner)
         _validate_plan_configs(plan_dir, plan, "new_runtime", "after", "candidate_config", runner)
@@ -1860,6 +1954,11 @@ def verify_saved_plan(plan_dir: Path, *, check_live: bool = True) -> dict[str, A
                 stat.S_IMODE(Path(entry["path"]).stat().st_mode) == entry["mode"],
                 "live file mode changed since planning",
             )
+    entry = _descriptor(plan)
+    if entry is not None:
+        for label, key in (("before", "installation_before"), ("after", "installation")):
+            content = _private_bytes(plan_dir / entry[label]["copy"])
+            need(json.loads(content) == plan[key], "descriptor snapshot differs from plan")
     return plan
 
 
@@ -2295,7 +2394,7 @@ def window_status(installation: dict[str, Any]) -> dict[str, Any] | None:
             amendments=[],
         )
         return result
-    need(plan["installation"] == installation, "installation changed")
+    _check_descriptor(plan, result["state"], installation)
     schema = _live_schema(installation)
     before = plan.get("state_schema_before", plan["state_schema"])
     target = (
@@ -3008,6 +3107,8 @@ def _recover(
         _check_recovery_inventory(plan, amended)
         _check_window_dependencies(plan, manager)
         _guard_rollback(plan, runner)
+        if "installation_before" in plan:
+            check_embedded_bytes(plan["installation_before"], plan["old_runtime"])
         _journal(window, "rollback_started")
         if maintenance is None:
             _stop(window, plan, manager, fault)
@@ -3034,6 +3135,7 @@ def _recover(
                 "Codex rollback changed during stop",
             )
         _install_files(window, plan_dir, plan, file_role, fault, amended, projection)
+        _verify_embedded_side(plan, forward=False)
         baseline = metadata["untouched"]
         if untouched is not None:
             # Observe the socket with the runtime that recovery starts and the config
@@ -3051,6 +3153,7 @@ def _recover(
         else:
             need(maintenance.start(window, plan, role), "rollback monitor incomplete")
         _verify(runtime, plan, manager, runner, baseline, sleep, schema=live, role=role)
+        _verify_embedded_side(plan, forward=False)
         outcome = "ROLLED_BACK"
     except Exception as exc:
         _journal(window, "recovery_error", error=str(exc))
@@ -3174,6 +3277,7 @@ def apply_window(
     expected_digest: str | None = None,
     input_path: str | None = None,
     nightly: Any = None,
+    embedded_claude_sha256: str | None = None,
 ) -> dict[str, Any]:
     with _lock(installation):
         if nightly is not None:
@@ -3227,7 +3331,20 @@ def apply_window(
                 == plan[label + "_wheel_sha256"],
                 "release artifact changed",
             )
-        need(plan["installation"] == installation, "installation changed since planning")
+        need(source_installation(plan) == installation, "installation changed since planning")
+        entry = _descriptor(plan)
+        if entry is not None:
+            need(
+                nightly is None
+                and expected_digest is not None
+                and entry["path"] == input_path
+                and entry["after"]["sha256"] == embedded_claude_sha256,
+                "embedded Claude change needs its pinned supervisor",
+            )
+            _verify_embedded_side(plan, forward=False)
+            check_embedded_bytes(plan["installation"], plan["new_runtime"])
+        else:
+            need(embedded_claude_sha256 is None, "missing embedded Claude change")
         handoff_modes = {}
         for label in (
             "old_runtime",
@@ -3301,6 +3418,7 @@ def apply_window(
                 _journal(window, "nightly_cutover")
                 nightly.files_installing()
             _install_files(window, plan_dir, plan, "after", fault)
+            _verify_embedded_side(plan, forward=True)
             _effect(window, "daemon-reload", manager.reload, fault)
             _check_window_dependencies(plan, manager)
             _verify_config_only(plan, manager, untouched, "new_runtime")
@@ -3322,6 +3440,7 @@ def apply_window(
                 sleep,
                 before_schema=plan.get("state_schema_before", plan["state_schema"]),
             )
+            _verify_embedded_side(plan, forward=True)
             if nightly is not None:
                 nightly.check_budget()
             outcome = "ACCEPTED" if monitor_ok else "CORE_HEALTHY_MONITOR_INCOMPLETE"
@@ -3424,10 +3543,10 @@ def rollback_window(
         plan = verify_saved_plan(Path(metadata["plan_dir"]), check_live=False)
         need("personal_source" not in metadata, "use attended personal window recovery")
         need("worker_source" not in metadata, "use attended worker window recovery")
-        need(plan["installation"] == installation, "installation changed")
         previous = last_window(installation)
         need(previous is not None and previous["id"] == window_id, "superseded window")
         assert previous is not None
+        _check_descriptor(plan, previous["state"], installation)
         need(
             "nightly" not in metadata or previous["state"] in WINDOW_DONE,
             "interrupted nightly window requires hub_deploy_nightly.py recover",
