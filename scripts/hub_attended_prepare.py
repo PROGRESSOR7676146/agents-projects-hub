@@ -28,6 +28,43 @@ from scripts.hub_nightly_select import verified_assets
 
 
 @dataclass(frozen=True)
+class EmbeddedClaude:
+    """Host-owned, publisher-verified proposal for one exact release edge."""
+
+    source: str
+    target: str
+    before_sha256: str
+    proposal: Path
+    after_sha256: str
+
+    def select(self, installation, path, old, revision):
+        before, after = deploy._private_bytes(path), deploy._private_bytes(self.proposal)
+        need(
+            self.source == old["git_sha"]
+            and self.target == revision
+            and hashlib.sha256(before).hexdigest() == self.before_sha256
+            and hashlib.sha256(after).hexdigest() == self.after_sha256
+            and strict_object(before) == installation == deploy.load_installation(path)
+            and self.proposal != path,
+            "wrong Claude release edge or descriptor",
+        )
+        candidate = deploy.load_installation(self.proposal)
+        need(strict_object(after) == candidate, "Claude proposal changed")
+        deploy.check_embedded_change(installation, candidate)
+        permissions = strict_object(Path(old["claude_config"]).read_bytes())[
+            "claude_file_permissions"
+        ]
+        need(
+            deploy._host_permissions(permissions)
+            and old["claude_executable"] == str(Path(old["root"]) / "bin/claude"),
+            "expected embedded host Claude",
+        )
+        deploy.check_embedded_bytes(installation, old)
+        deploy.check_embedded_bytes(candidate)
+        return candidate, (path, before, after)
+
+
+@dataclass(frozen=True)
 class Host:
     """Installation-owned gates. None of these callbacks is a model decision."""
 
@@ -44,6 +81,7 @@ class Host:
     # Only a reviewed host may attest reconciled, effect-free refusals. It
     # rechecks the evidence in review and again under the maintenance lock.
     refused_plans: tuple[str, ...] = ()
+    embedded_claude: EmbeddedClaude | None = None
 
 
 def verify_pair(pin, source, candidate, wheel_digest, schema, publisher, ops):
@@ -245,6 +283,10 @@ def stage_latest(installation, path, host, publisher, tag, revision, run):
     ops = Path(installation["ops_dir"])
     published = publisher.catalog(tag, revision, ops)
     info, wheel = verified_assets(installation, published, run)
+    target, descriptor = installation, None
+    if host.embedded_claude is not None:
+        need(info["schema_max"] == schema, "Claude replacement requires the same schema")
+        target, descriptor = host.embedded_claude.select(installation, path, old, revision)
     back = None
     rollback = previous
     if info["schema_max"] != schema:
@@ -258,13 +300,13 @@ def stage_latest(installation, path, host, publisher, tag, revision, run):
             publisher,
             ops,
         )
-        target, rollback = verified_assets(installation, back, run)
+        reserve, rollback = verified_assets(installation, back, run)
         need(
-            deploy._wheel_digest(target, rollback) == back["wheel_sha256"],
+            deploy._wheel_digest(reserve, rollback) == back["wheel_sha256"],
             "rollback wheel differs from pair",
         )
     new = deploy.prepare_stage(
-        installation,
+        target,
         old,
         tag,
         run,
@@ -272,6 +314,8 @@ def stage_latest(installation, path, host, publisher, tag, revision, run):
         rollback_release=back["tag"] if back else None,
         verified_rollback=rollback.parent if back else None,
     )
+    if descriptor:
+        deploy.check_embedded_bytes(target, new)
     report = run_release_dry_run(wheel, rollback, same_schema=back is None)
     need(
         report.active_release.git_sha == revision
@@ -291,7 +335,7 @@ def stage_latest(installation, path, host, publisher, tag, revision, run):
             "installed release changed during preparation",
         )
         directory = deploy.create_plan(
-            installation, old, new, run, refused_plans=host.refused_plans
+            target, old, new, run, refused_plans=host.refused_plans, descriptor=descriptor
         )
     return directory, back
 
@@ -303,7 +347,8 @@ def qualify(installation, path, host, run=deploy.run_command):
     plan = deploy.verify_saved_plan(directory)
     digest = deploy.bind_plan(plan)["sha256"]
     need(
-        plan["installation"] == installation and plan["new_runtime"]["git_sha"] == revision,
+        deploy.source_installation(plan) == installation
+        and plan["new_runtime"]["git_sha"] == revision,
         "wrong installation or prepared target",
     )
     need(

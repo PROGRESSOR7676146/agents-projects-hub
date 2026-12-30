@@ -535,6 +535,12 @@ check it. Before any release rollback, look at the configuration and runtime
 it restores: a release without the key, or a config from before the switch,
 expects tlive again, so enable, start and check tlive first.
 
+## Replacement of an embedded Claude executable
+
+For an owner-requested change during a same-schema release see the
+[attended procedure](EMBEDDED_CLAUDE.md). Only a separately qualified
+supervisor can supply this input.
+
 ## Claude CLI store
 
 This section describes the existing opt-in Claude store interface.

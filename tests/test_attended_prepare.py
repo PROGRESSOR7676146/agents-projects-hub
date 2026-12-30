@@ -16,7 +16,7 @@ from tests.test_hub_deploy import WindowFixture
 
 class PrepareTests(WindowFixture):
     def test_qualified_offer_has_no_owner_deadline(self):
-        publisher, host = Mock(), Mock(refused_plans=())
+        publisher, host = Mock(), Mock(refused_plans=(), embedded_claude=None)
         publisher.latest.return_value = ("v2.0.0", self.new_sha)
         host.review.return_value = True
         with (
@@ -102,7 +102,7 @@ class PrepareTests(WindowFixture):
         plan = deploy.verify_saved_plan(self.plan)
         publisher = Mock()
         publisher.latest.side_effect = [("v2.0.0", self.new_sha), ("v2.0.1", "e" * 40)]
-        host = Mock(refused_plans=())
+        host = Mock(refused_plans=(), embedded_claude=None)
         host.review.return_value = True
         with (
             patch.object(prep, "stage_latest", return_value=(self.plan, None)),
@@ -124,7 +124,7 @@ class PrepareTests(WindowFixture):
         old = deploy.discover_installation(self.install, self.runner, lambda *_: True, lambda _: 0)
         previous = deploy.verify_assets(self.assets / "v1.0.0", "v1.0.0")[1]
         info, wheel = deploy.verify_assets(self.assets / "v2.0.0", "v2.0.0")
-        publisher, host = Mock(), Mock(refused_plans=())
+        publisher, host = Mock(), Mock(refused_plans=(), embedded_claude=None)
         publisher.latest.return_value = ("v2.0.0", self.new_sha)
         host.review.return_value = True
         rehearsal = Mock(
@@ -188,7 +188,7 @@ class PrepareTests(WindowFixture):
                 "catalog_sha256": deploy._asset_catalog_digest(assets[tag][1].parent),
             }
 
-        publisher, host = Mock(), Mock(refused_plans=())
+        publisher, host = Mock(), Mock(refused_plans=(), embedded_claude=None)
         publisher.latest.return_value = ("v2.0.0", self.new_sha)
         publisher.catalog.side_effect = catalog
         host.review.return_value = True

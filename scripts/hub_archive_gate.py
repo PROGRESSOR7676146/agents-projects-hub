@@ -445,7 +445,9 @@ def preflight(
 ) -> dict[str, Any]:
     """Advisory: does the consumer's CURRENT pin support the plan's schema transition?"""
     plan = deploy.verify_saved_plan(plan_dir, check_live=False)
-    need(plan.get("installation") == installation, "the plan belongs to another installation")
+    need(
+        deploy.source_installation(plan) == installation, "the plan belongs to another installation"
+    )
     target = plan["state_schema"]
     source = plan.get("state_schema_before", target)
     if source == target:
