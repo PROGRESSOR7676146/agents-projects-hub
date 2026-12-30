@@ -1061,13 +1061,14 @@ class TelegramBotApi:
         # Keep transport cancellation bounded beyond Telegram's server-side
         # long poll so service stop fits comfortably within the unit timeout.
         result = self._call_with_timeout("getUpdates", request_timeout=timeout + 5, **params)
-        if not isinstance(result, list):
+        # Filtering malformed entries could manufacture an empty inbox.
+        if not isinstance(result, list) or not all(isinstance(item, dict) for item in result):
             raise TelegramError(
-                "getUpdates returned a non-list",
+                "getUpdates returned an invalid batch",
                 operation="poll",
                 failure_class="invalid_response",
             )
-        return [item for item in result if isinstance(item, dict)]
+        return result
 
     def send_html(
         self,

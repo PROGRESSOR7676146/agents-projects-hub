@@ -257,6 +257,15 @@ class TelegramUpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "private"):
             telegram.send_message_draft(-1001234567890, 1, draft_id=42)
 
+    def test_bad_poll_entries_cannot_prove_an_empty_inbox_or_skip_an_update(self) -> None:
+        from hermes_codex_router.telegram import TelegramError
+
+        telegram = TelegramBotApi("123456:example")
+        for page in ([None], [None, {"update_id": 2}]):
+            with patch.object(telegram, "_call_with_timeout", return_value=page):
+                with self.assertRaises(TelegramError):
+                    telegram.updates(offset=None, timeout=0)
+
     def test_long_poll_adds_only_a_bounded_transport_margin(self) -> None:
         telegram = TelegramBotApi("123456:example")
         with patch.object(telegram, "_call_with_timeout", return_value=[]) as call:

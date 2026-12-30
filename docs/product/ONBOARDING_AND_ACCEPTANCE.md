@@ -89,8 +89,9 @@ Release acceptance requires automated evidence; marked live checks remain separa
 - **AC-F-012 (Automated offline; REQ-OPS-010..011):** Exact clean candidate and distinct compatible
   rollback artifacts MUST pass identity/digest/schema checks and temporary migration/rollback
   without changing queued, delivery or uncertain work; this proves no live rollout.
-- **AC-F-013 (Automated offline; live Telegram acceptance pending; REQ-CMD-008,
-  REQ-WRITER-009..012):** All connect entries MUST select the exact saved thread without inference,
+- **AC-F-013 (Optional, automated offline; REQ-CMD-008, REQ-WRITER-009..012):**
+  Saved-session connection is outside baseline and personal chat acceptance. When qualifying
+  it separately, each supported entry MUST select the exact saved thread without inference,
   preserve root/owner/binding safety through stale, duplicate, concurrent or unknown outcomes, and
   activate once behind the marker.
 - **AC-F-014 (Automated offline; REQ-PROJECT-EDIT-001..004):** Editing MUST preserve
@@ -142,7 +143,7 @@ Release acceptance requires automated evidence; marked live checks remain separa
 | Topic status panel | Implemented (ADR 0110), default-off; owner live-accepted | Read-only snapshot plus owner refresh. |
 | Agent mail between topics | Implemented (ADR 0112), default-off; owner live-accepted | Configured routes; owner press processes a letter. |
 | One-tap new session with handoff | Implemented (ADR 0114), default-off; live acceptance pending | Owner press opens the next session with the previous answer. |
-| Saved Codex connect | Implemented; live Telegram acceptance pending | One exact-thread workflow. |
+| Saved Codex connect | Optional, implemented | Separate qualification of the exact-thread workflow. |
 | Summary-free Codex return | Implemented | Lease only. |
 | Codex rotation events | Retired | No pool integration. |
 | Embedded queue | Implemented | Inline remains default. |

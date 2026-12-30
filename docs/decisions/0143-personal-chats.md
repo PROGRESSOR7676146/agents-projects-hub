@@ -53,3 +53,20 @@ exclusion at the archive before drain. An independent observer must prove
 either a committed replacement or sealed cancellation, including exclusion
 of delayed writers. Until then the ingress hold survives the executor.
 An accepted change requires a new operation to reverse it.
+
+## First inbox observation
+
+A saved cursor prevents duplicate processing. It cannot distinguish unread
+legacy input from a new task. Local and Telegram clocks need not agree. Use
+one empty poll at the inherited cursor after release as the opening condition
+for [REQ-ID-008](../product/IDENTITY_AND_INTERACTION.md). This deliberately
+trades immediate availability during a busy switch for a chance to reconcile
+the entire page before any work. It adds no polling to ordinary restarts.
+
+The sole reader stores a pending, open or blocked value in the existing
+runtime checkpoints under the immutable personal project identity. A validated
+startup hold rearms the checkpoint before release. Only an empty result with a
+committed opening permits the ordinary loop. An interrupted rearm, failed
+write or unresolved page grants no new admission. The supervisor still owns
+exclusive polling and the drained transition. No extra writer, message store
+or recovery by offset adjustment is introduced.

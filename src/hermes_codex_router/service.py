@@ -46,7 +46,7 @@ from .controller_commands import (
     TextCommandDecision,
 )
 from .controller_ingress_polls import ControllerIngressPolls
-from .controller_input import callback_receipt_key, controller_input, initial_offset, stop_topic
+from .controller_input import callback_receipt_key, controller_input, stop_topic
 from .controller_reserved import handle_reserved_callback, handle_reserved_message
 from .controller_result_publication import (
     PreparedResultPublication,
@@ -91,7 +91,7 @@ from .input_recipient import (
     retain_refusal,
 )
 from .local_transfer import LocalTransferError, session_resume_command
-from .maintenance_ingress import record_poll_stop, wait_before_polling
+from .maintenance_ingress import record_poll_stop
 from .model_selection import (
     ModelSelectionError,
     available_openai_models,
@@ -101,6 +101,7 @@ from .notice_copy import limit_notice, not_started_notice
 from .owner_decision_callback import OWNER_DECISION_PREFIXES, handle_owner_decision_callback
 from .paired_handoff_controller import settle_closeouts
 from .personal_chats import for_agent, verify_bot
+from .personal_intake import begin_controller_polling
 from .personal_transport import ChatTransport
 from .project_editing import ProjectEditStore
 from .project_ingress import callback_message, prepare_recipient
@@ -3577,9 +3578,8 @@ class ProjectHubService:
         stop = getattr(self, "_stop", None)
         if stop is None:
             stop = self._stop = threading.Event()
-        if not wait_before_polling(
-            getattr(self.state, "_state_path", None), stop, self._publish_runtime_health
-        ):
+        ready, offset = begin_controller_polling(self, stop)
+        if not ready:
             return
         if self.supervisor is not None and not self._uses_external_codex_worker():
             self.supervisor.start()
@@ -3597,7 +3597,6 @@ class ProjectHubService:
                 else None
             )
         self.state.record_runtime_event(ingress_identity, "info", "service_started", "polling")
-        offset = initial_offset(self, ingress_identity)
         empty_poll = False
         while not stop.is_set():
             self._publish_runtime_health()

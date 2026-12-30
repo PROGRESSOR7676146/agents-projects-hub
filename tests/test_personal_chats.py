@@ -446,6 +446,164 @@ class PersonalChatTests(unittest.TestCase):
             root.chmod(0o700)
             check_refusal()
 
+    def poll_personal(
+        self, service: ProjectHubService, *pages: list[Any], release: Path | None = None
+    ) -> list[int | None]:
+        offsets: list[int | None] = []
+        health = service._publish_runtime_health
+
+        def publish(**kwargs: Any) -> None:
+            health(**kwargs)
+            if release and release.exists():
+                self.assertFalse(offsets)
+                release.unlink()
+            if service._health_last_error_code == "personal_inbox_pending":
+                service.stop()
+
+        def read(*, offset: int | None, timeout: int) -> list[Any]:
+            if len(offsets) == len(pages):
+                service.stop()
+                return []
+            offsets.append(offset)
+            return pages[len(offsets) - 1]
+
+        with (
+            patch.object(service, "_publish_runtime_health", side_effect=publish),
+            patch.object(service.telegram, "updates", side_effect=read, create=True),
+        ):
+            service.run_forever()
+        return offsets
+
+    def test_first_personal_page_is_held_as_a_unit_across_restarts(self) -> None:
+        self.add_external_bot("opencode", 1)
+        self.add_external_bot("antigravity", 2)
+        for bot in ("codex", "claude", "opencode", "antigravity"):
+            with self.subTest(bot=bot):
+                service = self.open_bot(bot)
+                service.state.set_bot_offset(bot, 10)
+                page = [self.message(n, "example") for n in range(10, 110)]
+                page[-1]["message"]["date"] = 1
+                with patch.object(service, "handle_update") as dispatch:
+                    self.assertEqual(self.poll_personal(service, page), [10])
+                    dispatch.assert_not_called()
+                self.assertEqual(service.state.get_bot_offset(bot), 10)
+                self.assertIsNone(service._health_transport_success_at)
+                self.assertEqual(service._health_last_error_code, "personal_inbox_pending")
+                restarted = self.open_bot(bot)
+                self.assertEqual(self.poll_personal(restarted, [], [self.message(110, "late")]), [])
+                self.assertEqual(restarted.state.get_bot_offset(bot), 10)
+                self.assertIsNone(restarted.state.lease_provider_job(bot, "worker"))
+
+    def test_empty_opening_survives_restart_but_not_a_new_held_switch(self) -> None:
+        first = self.open_bot("codex")
+        self.assertEqual(self.poll_personal(first, [], [self.message(10, "first")]), [None, None])
+        self.assertEqual(first.state.get_bot_offset("codex"), 11)
+        restarted = self.open_bot("codex")
+        self.assertEqual(self.poll_personal(restarted, [self.message(11, "second")]), [11])
+        self.assertEqual(restarted.state.get_bot_offset("codex"), 12)
+        self.assertIsNotNone(restarted.state.lease_provider_job("codex", "worker"))
+        other = self.open_bot("claude")
+        self.poll_personal(other, [self.message(12, "other")])
+        self.assertIsNone(other.state.get_bot_offset("claude"))
+        hold = self.base / "state.db.hold-ingress"
+        hold.touch(mode=0o600)
+        switched = self.open_bot("codex")
+        self.poll_personal(switched, [self.message(12, "old")], release=hold)
+        self.assertEqual(switched.state.get_bot_offset("codex"), 12)
+        self.assertEqual(switched._health_last_error_code, "personal_inbox_pending")
+        hold.touch(mode=0o600)
+        reconciled = self.open_bot("codex")
+        self.assertEqual(self.poll_personal(reconciled, [], release=hold), [12])
+        self.assertIsNone(reconciled._health_last_error_code)
+
+    def test_failed_opening_poll_grants_nothing_until_a_valid_response(self) -> None:
+        from hermes_codex_router.telegram import TelegramError
+
+        for bot, page in (("codex", []), ("claude", [self.message(12, "old")])):
+            service = self.open_bot(bot)
+            failure = TelegramError("timeout", operation="poll", failure_class="network_timeout")
+            calls = 0
+
+            def read(*, offset: int | None, timeout: int) -> list[Any]:
+                nonlocal calls
+                calls += 1
+                self.assertIsNone(offset)
+                if calls == 1:
+                    raise failure
+                if calls == 2:
+                    self.assertEqual(timeout, 0)
+                    self.assertIsNone(service._health_transport_success_at)
+                    return page
+                service.stop()
+                return []
+
+            def wait(seconds: int) -> bool:
+                if service._health_last_error_code == "personal_inbox_pending":
+                    service.stop()
+                return service._stop.is_set()
+
+            with (
+                patch.object(service.telegram, "updates", side_effect=read, create=True),
+                patch.object(service._stop, "wait", side_effect=wait),
+                patch.object(service, "handle_update") as dispatch,
+            ):
+                service.run_forever()
+                dispatch.assert_not_called()
+                self.assertEqual(calls, 2 if page else 3)
+                self.assertIsNone(service.state.get_bot_offset(bot))
+
+    def test_interrupted_rearm_cannot_reuse_an_old_opening(self) -> None:
+        first = self.open_bot("codex")
+        self.poll_personal(first, [])
+        hold = self.base / "state.db.hold-ingress"
+        hold.touch(mode=0o600)
+        switching = self.open_bot("codex")
+
+        def release_then_exit(**kwargs: Any) -> None:
+            hold.unlink()
+            raise InterruptedError
+
+        with (
+            patch.object(switching, "_publish_runtime_health", side_effect=release_then_exit),
+            self.assertRaises(InterruptedError),
+        ):
+            switching.run_forever()
+        replacement = self.open_bot("codex")
+        self.poll_personal(replacement, [self.message(10, "/new")])
+        self.assertIsNone(replacement.state.get_bot_offset("codex"))
+        self.assertEqual(replacement._health_last_error_code, "personal_inbox_pending")
+
+    def test_failed_opening_write_and_stop_do_not_grant_admission(self) -> None:
+        import sqlite3
+
+        first = self.open_bot("claude")
+        with (
+            patch.object(
+                first.state, "replace_runtime_counter", side_effect=sqlite3.OperationalError
+            ),
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            self.poll_personal(first, [], [self.message(12, "example")])
+        self.assertIsNone(first.state.get_bot_offset("claude"))
+        interrupted = self.open_bot("claude")
+        self.poll_personal(interrupted)  # Stop during the first empty response.
+        restarted = self.open_bot("claude")
+        self.poll_personal(restarted, [self.message(12, "example")])
+        self.assertEqual(restarted._health_last_error_code, "personal_inbox_pending")
+        self.assertIsNone(restarted.state.get_bot_offset("claude"))
+
+    def test_opening_checks_retained_offset_without_copying_it(self) -> None:
+        from hermes_codex_router.state import HubState
+
+        self.add_external_bot("opencode", 1)
+        old = HubState.open(self.base / "state-opencode-dm.db")
+        old.set_bot_offset("opencode", 400)
+        old.close()
+        service = self.open_bot("opencode")
+        self.assertEqual(self.poll_personal(service, [self.press("new:1")]), [400])
+        self.assertIsNone(service.state.get_bot_offset("opencode"))
+        self.assertEqual(service._health_last_error_code, "personal_inbox_pending")
+
     def test_old_offset_store_must_be_upgraded_before_switching_the_poller(self) -> None:
         from hermes_codex_router import migrations
         from hermes_codex_router.controller_input import initial_offset

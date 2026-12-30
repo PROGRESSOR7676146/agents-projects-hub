@@ -1,7 +1,8 @@
 # Saved Codex session connection
 
-Status: repository-complete; live acceptance pending  
-Last updated: 2026-12-28
+Status: optional capability with offline coverage. Live qualification is separate.
+
+Last updated: 2026-12-30
 
 This procedure connects an existing Codex CLI or Codex VS Code/app conversation
 to one registered Telegram project topic. It invokes no model during selection
@@ -108,8 +109,9 @@ when marker activation commits.
 
 ## Deployment-local live acceptance
 
-After a separately authorized deployment of one exact clean revision, retain
-private evidence for:
+Run this checklist only when qualifying the optional connection workflow
+(AC-F-013). Personal provider chats do not support it. After a separately
+authorized deployment, keep private evidence for the exact clean revision.
 
 1. bot command-menu readback in the Hub private chat and registered group;
 2. bounded session discovery with no prompt/path disclosure;

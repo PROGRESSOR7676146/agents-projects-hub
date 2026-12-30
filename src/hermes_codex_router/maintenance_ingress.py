@@ -18,7 +18,11 @@ if TYPE_CHECKING:
 
 
 def wait_before_polling(
-    db: Path | None, stop: threading.Event, heartbeat: Callable[[], None]
+    db: Path | None,
+    stop: threading.Event,
+    heartbeat: Callable[[], None],
+    *,
+    on_hold: Callable[[], None] | None = None,
 ) -> bool:
     """Hold an observable descriptor until the operator removes this exact startup marker."""
     if db is None:
@@ -26,18 +30,26 @@ def wait_before_polling(
     state_path = db.resolve()
     path = state_path.with_name(state_path.name + ".hold-ingress")
     try:
-        fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
+        original = path.lstat()
     except FileNotFoundError:
         return not stop.is_set()
+    if stat.S_ISLNK(original.st_mode):
+        raise OSError("symlink ingress hold")
+    if (
+        not stat.S_ISREG(original.st_mode)
+        or original.st_uid != os.geteuid()
+        or original.st_nlink != 1
+        or stat.S_IMODE(original.st_mode) != 0o600
+    ):
+        raise RuntimeError("unsafe ingress hold")
+    # The supervisor can release as soon as this descriptor is visible.
+    if on_hold is not None:
+        on_hold()
+    fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
     try:
-        original = os.fstat(fd)
-        if (
-            not stat.S_ISREG(original.st_mode)
-            or original.st_uid != os.geteuid()
-            or original.st_nlink != 1
-            or stat.S_IMODE(original.st_mode) != 0o600
-        ):
-            raise RuntimeError("unsafe ingress hold")
+        opened = os.fstat(fd)
+        if not os.path.samestat(original, opened) or original.st_ctime_ns != opened.st_ctime_ns:
+            raise RuntimeError("ingress hold changed")
         while not stop.is_set():
             try:
                 current = path.lstat()

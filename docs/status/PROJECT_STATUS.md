@@ -71,7 +71,7 @@ Offline evidence only; live checks: [backlog](../operations/STABILIZATION_PLAN.m
 | Observed goal footer | Goal-only offline candidate; `/fast` remains open | Pending | [REQ-CMD-001](../product/ACCOUNTS_CONTROL_AND_SECURITY.md) |
 | Topic worktrees and active Codex corrections | Opt-in per project, separate files and branches, explicit idle rotation. Full-profile socket input with exact receipt checks. Offline Git, SQLite and worker fixtures. | Live correction, concurrent topics and compatible rollback pending | [ADR 0138](../decisions/0138-topic-worktrees-and-steering.md) |
 | Root exclusion, bounded concurrency, worktree lanes (schemas 31–32) | Implemented | Pending | [REQ-QUEUE-003](../product/DURABLE_QUEUE_AND_CONTROL.md), [ADR 0031](../decisions/0031-bounded-root-concurrency.md) |
-| Saved Codex session connect | Implemented | Pending | [REQ-CMD-008](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0023](../decisions/0023-deterministic-session-connect.md) |
+| Saved Codex session connect | Optional, implemented | Live use unverified | [REQ-CMD-008](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0023](../decisions/0023-deterministic-session-connect.md) |
 | CLI session adoption and replacement | Implemented | Pending | [REQ-WRITER-009](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0022](../decisions/0022-explicit-codex-session-adoption.md) |
 | Explicit Codex provider routing | Implemented | Pending | [ADR 0028](../decisions/0028-explicit-codex-provider-routing.md) |
 | Summary-free Codex `/local` and `/return` | Implemented | Required per deployed revision | [REQ-WRITER-006](../product/ACCOUNTS_CONTROL_AND_SECURITY.md), [ADR 0011](../decisions/0011-explicit-native-session-ownership-transfer.md) |

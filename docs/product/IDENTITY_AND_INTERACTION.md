@@ -29,6 +29,10 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#identity-and-interaction).
   - Scope topics, receipts, controls, materials, stops and replies by bot and owner
     across restarts. Reject foreign senders and stale session controls. Use the external
     queue and sender, keeping legacy DMs, Hub management and group identities separate.
+  - First activation and each supervised reopening MUST observe an empty Telegram poll
+    at the retained cursor before dispatch. A pending page MUST block the whole reader
+    without acknowledgement or work, including after restart. Ordinary restarts MUST
+    preserve the previous opening decision for that exact registration.
 
 Real deployment names, roots and numeric identities MUST stay outside this repository.
 Published examples MUST be fictional.

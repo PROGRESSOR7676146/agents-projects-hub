@@ -49,6 +49,38 @@ If the request still cannot fit, Hub refuses it before starting the CLI.
    read-only offset on startup and keep the higher cursor. While these files
    remain in place, include them in later schema checks and backups.
 
+## Opening a private inbox
+
+Drain work and receipts before changing readers. Always use the supervised
+startup hold when reactivating a previously used registration. A plain process
+restart continues the existing registration, including messages received
+during downtime. The first start of a release with the opening check counts
+as a first activation if this binding has no saved decision. Drain and hold
+that upgrade too. Before release verify that each pinned process has the
+exact hold descriptor open. Startup health and process identity alone
+can appear before the checkpoint is durable.
+
+At first activation and after a held start, the reader makes a zero-timeout
+poll using the same cursor as normal intake. Keep the chat quiet until the
+supervisor confirms polling. A nonempty response, even an unrelated update,
+leaves the reader blocked with `personal_inbox_pending`. No part of that page
+is dispatched or acknowledged. A failed request cannot prove an empty inbox.
+An empty result only describes what Telegram returned at that cursor. It
+cannot prove the age of a delayed future update.
+
+On a block, keep the window unconfirmed. Stop the affected reader, preserve
+the cursor and record any unresolved input privately before Telegram's
+24-hour retention limit. For a first switch, reconcile on the original route
+only after proving exclusive ownership and that the input belongs there.
+If the original route is already personal or ownership is unclear, keep the
+reader closed. A blocked reader has no clean stop receipt. Do not claim
+a normal return, run an older reader, discard the page, or advance the
+cursor by hand. Independent recovery must account for every item, including
+any expired or missing input, before a new held attempt. That recovery
+is not automated. An ordinary restart or expiry
+of Telegram's copy alone cannot release the block. Keep older readers
+without this check out of the personal layout.
+
 ## Prove the last and first polls
 
 For a supervised switch between the legacy and four-bot layouts, use
