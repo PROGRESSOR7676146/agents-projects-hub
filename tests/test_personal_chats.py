@@ -608,6 +608,7 @@ class PersonalChatTests(unittest.TestCase):
         actor = self.open_bot("claude")
         pin = self.message(203, "/stop")["message"]
         pin["date"] = OPENED + 103
+        pin["reply_to_message"] = self.message(10, "active")["message"]
 
         def call(method: str, **params: Any) -> Any:
             self.assertEqual(params["chat_id"], 42)
@@ -668,7 +669,7 @@ class PersonalChatTests(unittest.TestCase):
                 {"edit_date": OPENED + 102},
                 {"business_connection_id": "example"},
                 {"message_id": True},
-                {"reply_to_message": {}},
+                {"text": "continue", "reply_to_message": {"text": "/stop"}},
             )
         ]
         cases += [
@@ -699,6 +700,75 @@ class PersonalChatTests(unittest.TestCase):
         self.poll_personal(again, [stale, forwarded, self.message(13, "/stop", 43), duplicate])
         self.assertIsNone(service.state.pending_emergency_stop_for_job(job.job_id))
         self.assertEqual(service.state.get_bot_offset("codex"), 11)
+
+    def test_owner_stop_reply_uses_only_outer_text_identity_and_topic(self) -> None:
+        self.add_external_bot("opencode", 1)
+        self.add_external_bot("antigravity", 2)
+        for agent, thread, delayed in (
+            ("codex", 1, False),
+            ("claude", 8, False),
+            ("opencode", 1, True),
+            ("antigravity", 8, True),
+        ):
+            with self.subTest(agent=agent, thread=thread, delayed=delayed):
+                service = self.open_bot(agent)
+                active = self.message(10, "running")
+                active["message"]["message_thread_id"] = thread
+                self.poll_personal(service, [], [active])
+                job = service.state.lease_provider_job(agent, "worker-" + agent)
+                assert job and job.lease_token
+                service.state.mark_provider_job_executing(job.job_id, job.lease_token)
+                first = self.message(11, "not admitted")
+                if delayed:
+                    first["message"]["date"] = OPENED
+                command = self.message(15, "/stop")
+                command["message"]["message_thread_id"] = thread
+                if thread == 1:
+                    command["message"]["reply_to_message"] = active["message"]
+                    command["message"]["quote"] = {"text": "running", "position": 0}
+                else:
+                    command["message"]["is_topic_message"] = True
+                    command["message"]["reply_to_message"] = {
+                        "message_id": thread,
+                        "forum_topic_created": {"name": "example"},
+                    }
+                quoted = self.message(12, "continue")
+                quoted["message"].update(
+                    message_thread_id=thread,
+                    reply_to_message=command["message"],
+                    quote={"text": "/stop", "position": 0},
+                )
+                foreign = self.message(13, "/stop", 43)
+                foreign["message"].update(
+                    message_thread_id=thread, reply_to_message=active["message"]
+                )
+                other = self.message(14, "/stop")
+                other["message"].update(message_thread_id=4, reply_to_message=active["message"])
+                again = self.open_bot(agent)
+                page = [first, quoted, foreign, other, command]
+                with patch.object(again, "handle_update", side_effect=QueueAcceptanceError("full")):
+                    self.poll_personal(again, page, page)
+                self.assertEqual(service.state.get_bot_offset(agent), 11)
+                assert service.personal
+                for mid in (12, 13, 14):
+                    self.assertFalse(
+                        service.state.message_already_observed(service.personal.chat_id, mid)
+                    )
+                pending = service.state.pending_emergency_stop_for_job(job.job_id)
+                service.state.commit_provider_result(
+                    job.job_id,
+                    job.lease_token,
+                    visible_response="late",
+                    sender_agent_id=agent,
+                    telegram_html="late",
+                )
+                self.assertIsNotNone(pending)
+                self.assertEqual(
+                    service.state.provider_jobs_for_topic(job.topic_id)[0].status, "cancelled"
+                )
+                self.assertTrue(
+                    service.state.message_already_observed(service.personal.chat_id, 15)
+                )
 
     def test_real_admission_write_fault_leaves_stop_transaction_available(self) -> None:
         service = self.open_bot("claude")

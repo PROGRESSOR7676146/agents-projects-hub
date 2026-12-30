@@ -206,6 +206,8 @@ class PersonalInbox:
                 "is_topic_message",
                 "text",
                 "entities",
+                "reply_to_message",
+                "quote",
             }
             or not isinstance(body.get("text"), str)
             or "@" in body["text"]
@@ -213,7 +215,9 @@ class PersonalInbox:
         ):
             return
         service = self.service
-        message = parse_direct_message({"update_id": 0, "message": body})
+        # Replies, topic anchors and selected quotes confer no authority.
+        outer = {k: v for k, v in body.items() if k not in {"reply_to_message", "quote"}}
+        message = parse_direct_message({"update_id": 0, "message": outer})
         if not message or not service.config.is_authorized(owner, owner, message.thread_id):
             return
         chat = self.personal.chat_id
