@@ -71,6 +71,9 @@ class ClaudeContinuation:
         self._reply: str | None = None
         self._seen: set[str] = {lifecycle.initial_uuid}
 
+    def fresh_identity(self, identity: object) -> bool:
+        return isinstance(identity, str) and identity not in self._seen and is_event_uuid(identity)
+
     def observe(self, event: dict[str, object], *, eligible: bool) -> bool:
         """Consume only a proven reminder. All other events keep their usual checks."""
         previous, self._previous_request = self._previous_request, None
@@ -87,7 +90,7 @@ class ClaudeContinuation:
             and event.get("isReplay") is True
         )
         fresh = False
-        if isinstance(identity, str) and identity not in self._seen and is_event_uuid(identity):
+        if isinstance(identity, str) and self.fresh_identity(identity):
             self._seen.add(identity)
             fresh = True
         parent = self.lifecycle.initial_uuid

@@ -235,11 +235,13 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
         parent = jobs[0]
         worker = self.worker(
             self.script_adapter(
-                f"for _ in range({inputs}): "
-                "emit(dict(json.loads(sys.stdin.readline()),isReplay=True))\n"
+                f"frames=[json.loads(sys.stdin.readline()) for _ in range({inputs})]\n"
+                "for frame in frames: emit(dict(frame,isReplay=True))\n"
                 "emit(dict(type='system',subtype='compact_boundary',session_id=native,"
                 "uuid=str(uuid.uuid4())))\n"
-                f"emit(dict(json.loads({json.dumps(event)!r}),session_id=native))\n"
+                # Bookkeeping that claims our own input identity stays refused.
+                f"emit(dict(json.loads({json.dumps(event)!r}),session_id=native,"
+                "uuid=frames[0]['uuid']))\n"
                 "sys.stdin.read()\n"
             )
         )
@@ -254,9 +256,7 @@ class ClaudeCorrectionWorkerTests(unittest.TestCase):
         self.assertEqual(
             job.error_detail,
             f"claude synthetic user event is unverified [{claude_event_shape(event)} "
-            f"input inputs={inputs} receipts={inputs} results=0 "
-            "expected=no match=no note=no blocks=one id=fresh after=compact_boundary "
-            "displaced=no compact=yes]",
+            f"input inputs={inputs} receipts={inputs} results=0]",
         )
         for saved in map(state.get_provider_job, jobs):
             self.assertEqual((saved.status, saved.attempt_count), ("indeterminate", 1))

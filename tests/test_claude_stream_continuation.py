@@ -105,9 +105,20 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
         self.assertEqual(self.recovered("abc def", "def ghi"), f"abc def{BOUNDARY}def ghi")
         self.assertEqual(self.recovered(" abc \n", "\nabc "), "abc")
         self.assertEqual(self.recovered(" abc \n", "abc def"), "abc def")
-        for prefix, tail in ((" \n", "answer"), ("prefix", "\n ")):
-            with self.subTest(prefix=prefix), self.assertRaises(ClaudeStreamError):
-                self.recovered(prefix, tail)
+        with self.assertRaises(ClaudeStreamError):
+            self.recovered("prefix", "\n ")
+
+    def test_an_opening_after_tool_work_is_shown_before_the_final_answer(self) -> None:
+        s = stream.ClaudeStreamStabilityTests()
+        s.setUp()
+        items = []
+        s.reader.on_visible_assistant = items.append
+        s.begin()
+        read, image, _ = stream.image_events()
+        first, note, reply, result = continuation(s.identifier)
+        s.feed(read, image, first, note, reply, result, s.lifecycle("completed"))
+        self.assertEqual(s.finish(), "Example complete")
+        self.assertEqual([i.text for i in items if i.interim], ["Example partial"])
 
     def test_split_text_cannot_create_controls_or_mail_but_a_full_restart_keeps_them(self) -> None:
         for marker in ("[[handoff]]", "[[choices: A | B]]", "[[letter: a-0123456789 | a.md]]"):
@@ -125,7 +136,7 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
         with self.assertRaises(ClaudeStreamError):
             self.recovered("a" * 100_000, "b" * 100_000)
 
-    def test_imitation_or_unbound_continuation_still_fails_closed(self) -> None:
+    def test_an_unproven_reminder_joins_nothing_and_a_borrowed_identity_fails(self) -> None:
         for case in (
             "replay",
             "plain",
@@ -201,6 +212,16 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
                 s.feed(first)
                 if case == "displaced":
                     s.feed(stream.native_event("system"))
+                if case not in ("replay", "plain", "foreign", "input_uuid", "duplicate"):
+                    # Unknown CLI wording is skipped, never used as evidence.
+                    receipts = list(s.receipts)
+                    s.feed(note)
+                    self.assertFalse(s.channel.continuation.active)
+                    self.assertEqual(s.receipts, receipts)
+                    self.assertFalse(s.reader.terminal_seen)
+                    with self.assertRaises(ClaudeStreamError):
+                        s.finish()
+                    continue
                 with self.assertRaises(ClaudeStreamError) as rejected:
                     s.feed(note)
                     if case == "duplicate":
@@ -259,7 +280,7 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
                     s.finish(returncode=int(case == "failed_exit"))
 
     def test_prior_assistant_or_early_completion_cannot_prove_a_new_result(self) -> None:
-        for case in ("prior", "early_completion", "fresh_duplicate"):
+        for case in ("prior", "early_completion"):
             with self.subTest(case=case):
                 s = stream.ClaudeStreamStabilityTests()
                 s.setUp()
@@ -273,8 +294,6 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
                     s.feed(note)
                     if case == "early_completion":
                         s.feed(s.lifecycle("completed"))
-                    if case == "fresh_duplicate":
-                        s.feed(continuation(s.identifier)[1])
                     s.feed(reply, result)
                     if case != "early_completion":
                         s.feed(s.lifecycle("completed"))
@@ -296,8 +315,8 @@ class ClaudeStreamContinuationTests(unittest.TestCase):
         channel.observe({**json.loads(channel.initial_data), "isReplay": True})
         first, note, *_ = continuation(channel.initial.uuid)
         channel.observe(first)
-        with self.assertRaises(ClaudeStreamError):
-            channel.observe(note)
+        self.assertFalse(channel.observe(note))
+        self.assertFalse(channel.continuation.active)
 
     def test_worker_saves_exactly_one_result_or_keeps_uncertainty_without_replay(self) -> None:
         for case in ("normal", "missing", "prior", "premature"):

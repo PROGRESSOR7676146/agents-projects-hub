@@ -40,7 +40,12 @@ else:
     raise SystemExit(1)
 """
 ORIGINAL_VERSION = "2.1.296 (Claude Code)"
-INPUT_VERSIONS = (ORIGINAL_VERSION, "2.1.316 (Claude Code)", "2.1.357 (Claude Code)")
+INPUT_VERSIONS = (
+    ORIGINAL_VERSION,
+    "2.1.316 (Claude Code)",
+    "2.1.357 (Claude Code)",
+    "2.1.358 (Claude Code)",
+)
 
 
 def scenarios_for(mode: str) -> tuple[str, ...]:
@@ -204,7 +209,7 @@ def run_native_input(
         return report
 
 
-def _response(tool: str, *, second: bool = False) -> bytes:
+def _response(tool: str, *, ordinal: int, second: bool = False) -> bytes:
     arguments = {"command": COMMAND} if tool == "Bash" else {"file_path": "/project/seed.txt"}
     if second:
         arguments = {"file_path": "/project/more.txt"}
@@ -227,7 +232,7 @@ def _response(tool: str, *, second: bool = False) -> bytes:
         {
             "type": "message_start",
             "message": {
-                "id": "msg_more" if second else "msg_example",
+                "id": f"msg_example_{ordinal}",
                 "type": "message",
                 "role": "assistant",
                 "model": "claude-opus-5-5",
@@ -436,7 +441,7 @@ def _make_server(
                 self.respond(400)
                 return
             tool = TOOLS[scenario] if ordinal == 1 or second else ""
-            self.respond(200, _response(tool, second=second), "text/event-stream")
+            self.respond(200, _response(tool, ordinal=ordinal, second=second), "text/event-stream")
 
     return Server(("127.0.0.1", 0), Handler)
 
