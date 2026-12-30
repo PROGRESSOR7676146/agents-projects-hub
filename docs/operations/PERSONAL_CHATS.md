@@ -64,8 +64,11 @@ At first activation and after a held start, the reader makes a zero-timeout
 poll using the same cursor as normal intake. The reader records a block
 before the request. A failed write prevents the request. If the process
 exits before committing an empty result, treat the inbox as unresolved
-even when Telegram later returns no updates. Keep the chat quiet until
-the supervisor confirms polling. A nonempty response, even an unrelated update,
+even when Telegram later returns no updates. This includes a restart
+during a network outage. The same process can retry a connection failure.
+An unreadable response keeps the reader blocked without a retry.
+Keep the chat quiet until the supervisor confirms polling. A nonempty
+response, even an unrelated update,
 leaves the reader blocked with `personal_inbox_pending`. No part of that page
 is dispatched or acknowledged. A failed request cannot prove an empty inbox.
 An empty result only describes what Telegram returned at that cursor. It

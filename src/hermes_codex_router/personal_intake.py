@@ -45,6 +45,9 @@ def begin_controller_polling(service: Any, stop: threading.Event) -> tuple[bool,
             except TelegramError as error:
                 service._record_telegram_poll_failure(identity, error)
                 service._publish_runtime_health(force=True)
+                if error.failure_class == "invalid_response":
+                    # The response may contain updates we cannot account for.
+                    break
                 stop.wait(3)
                 continue
             if updates == []:

@@ -603,6 +603,46 @@ class PersonalChatTests(unittest.TestCase):
                 self.assertEqual(restarted.state.get_bot_offset(agent), 12)
                 self.assertIsNone(restarted.state.lease_provider_job(agent, "worker"))
 
+    def test_unreadable_opening_response_or_stop_during_retry_keeps_block(self) -> None:
+        from hermes_codex_router.telegram import TelegramError
+
+        for agent, failure in (("codex", "invalid_response"), ("claude", "network_timeout")):
+            with self.subTest(agent=agent):
+                service = self.open_bot(agent)
+                error = TelegramError("unavailable", operation="poll", failure_class=failure)
+
+                def wait(seconds: int) -> bool:
+                    if (
+                        failure == "network_timeout"
+                        or service._health_last_error_code == "personal_inbox_pending"
+                    ):
+                        service.stop()
+                    return service._stop.is_set()
+
+                def read(*, offset: int | None, timeout: int) -> list[Any]:
+                    if poll.call_count == 1:
+                        raise error
+                    if poll.call_count == 2:
+                        return []
+                    if poll.call_count == 3:
+                        return [self.message(13, "late")]
+                    service.stop()
+                    return []
+
+                with (
+                    patch.object(
+                        service.telegram, "updates", side_effect=read, create=True
+                    ) as poll,
+                    patch.object(service._stop, "wait", side_effect=wait),
+                ):
+                    service.run_forever()
+                    poll.assert_called_once_with(offset=None, timeout=0)
+                restarted = self.open_bot(agent)
+                self.assertEqual(self.poll_personal(restarted, [], [self.message(13, "late")]), [])
+                self.assertEqual(restarted._health_last_error_code, "personal_inbox_pending")
+                self.assertIsNone(restarted.state.get_bot_offset(agent))
+                self.assertIsNone(restarted.state.lease_provider_job(agent, "worker"))
+
     def test_missing_opening_write_prevents_even_the_first_poll(self) -> None:
         import sqlite3
 
