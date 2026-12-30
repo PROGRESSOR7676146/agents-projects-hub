@@ -573,24 +573,117 @@ class PersonalChatTests(unittest.TestCase):
         self.assertIsNone(replacement.state.get_bot_offset("codex"))
         self.assertEqual(replacement._health_last_error_code, "personal_inbox_pending")
 
+    def test_interrupted_first_poll_stays_blocked_even_if_telegram_expires_the_page(self) -> None:
+        hold = self.base / "state.db.hold-ingress"
+        for agent, rearm in (("codex", False), ("claude", True)):
+            with self.subTest(agent=agent):
+                if rearm:
+                    self.poll_personal(self.open_bot(agent), [])
+                    hold.touch(mode=0o600)
+                service = self.open_bot(agent)
+                service.state.set_bot_offset(agent, 12)
+
+                def interrupted(*, offset: int | None, timeout: int) -> list[Any]:
+                    self.assertEqual((offset, timeout), (12, 0))
+                    raise InterruptedError
+
+                def release(**kwargs: Any) -> None:
+                    hold.unlink(missing_ok=True)
+
+                with (
+                    patch.object(service, "_publish_runtime_health", side_effect=release),
+                    patch.object(service.telegram, "updates", side_effect=interrupted, create=True),
+                    self.assertRaises(InterruptedError),
+                ):
+                    service.run_forever()
+
+                restarted = self.open_bot(agent)
+                self.assertEqual(self.poll_personal(restarted, [], [self.message(13, "late")]), [])
+                self.assertEqual(restarted._health_last_error_code, "personal_inbox_pending")
+                self.assertEqual(restarted.state.get_bot_offset(agent), 12)
+                self.assertIsNone(restarted.state.lease_provider_job(agent, "worker"))
+
+    def test_unreadable_opening_response_or_stop_during_retry_keeps_block(self) -> None:
+        from hermes_codex_router.telegram import TelegramError
+
+        for agent, failure in (("codex", "invalid_response"), ("claude", "network_timeout")):
+            with self.subTest(agent=agent):
+                service = self.open_bot(agent)
+                error = TelegramError("unavailable", operation="poll", failure_class=failure)
+
+                def wait(seconds: int) -> bool:
+                    if (
+                        failure == "network_timeout"
+                        or service._health_last_error_code == "personal_inbox_pending"
+                    ):
+                        service.stop()
+                    return service._stop.is_set()
+
+                def read(*, offset: int | None, timeout: int) -> list[Any]:
+                    if poll.call_count == 1:
+                        raise error
+                    if poll.call_count == 2:
+                        return []
+                    if poll.call_count == 3:
+                        return [self.message(13, "late")]
+                    service.stop()
+                    return []
+
+                with (
+                    patch.object(
+                        service.telegram, "updates", side_effect=read, create=True
+                    ) as poll,
+                    patch.object(service._stop, "wait", side_effect=wait),
+                ):
+                    service.run_forever()
+                    poll.assert_called_once_with(offset=None, timeout=0)
+                restarted = self.open_bot(agent)
+                self.assertEqual(self.poll_personal(restarted, [], [self.message(13, "late")]), [])
+                self.assertEqual(restarted._health_last_error_code, "personal_inbox_pending")
+                self.assertIsNone(restarted.state.get_bot_offset(agent))
+                self.assertIsNone(restarted.state.lease_provider_job(agent, "worker"))
+
+    def test_missing_opening_write_prevents_even_the_first_poll(self) -> None:
+        import sqlite3
+
+        service = self.open_bot("codex")
+        with (
+            patch.object(
+                service.state, "replace_runtime_counter", side_effect=sqlite3.OperationalError
+            ),
+            patch.object(
+                service.telegram, "updates", return_value=[self.message(1, "old")], create=True
+            ) as poll,
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            service.run_forever()
+        poll.assert_not_called()
+        self.assertIsNone(service.state.get_bot_offset("codex"))
+
     def test_failed_opening_write_and_stop_do_not_grant_admission(self) -> None:
         import sqlite3
 
         first = self.open_bot("claude")
+        save = first.state.replace_runtime_counter
+
+        def refuse_opening(key: str, value: int) -> None:
+            if value == 1:  # Persist the block but fail to commit the empty observation.
+                raise sqlite3.OperationalError
+            save(key, value)
+
         with (
-            patch.object(
-                first.state, "replace_runtime_counter", side_effect=sqlite3.OperationalError
-            ),
+            patch.object(first.state, "replace_runtime_counter", side_effect=refuse_opening),
             self.assertRaises(sqlite3.OperationalError),
         ):
             self.poll_personal(first, [], [self.message(12, "example")])
         self.assertIsNone(first.state.get_bot_offset("claude"))
-        interrupted = self.open_bot("claude")
+        self.assertEqual(self.poll_personal(self.open_bot("claude"), []), [])
+        interrupted = self.open_bot("codex")
         self.poll_personal(interrupted)  # Stop during the first empty response.
-        restarted = self.open_bot("claude")
-        self.poll_personal(restarted, [self.message(12, "example")])
+        restarted = self.open_bot("codex")
+        self.assertEqual(self.poll_personal(restarted, [], [self.message(12, "example")]), [])
         self.assertEqual(restarted._health_last_error_code, "personal_inbox_pending")
-        self.assertIsNone(restarted.state.get_bot_offset("claude"))
+        self.assertIsNone(restarted.state.get_bot_offset("codex"))
 
     def test_opening_checks_retained_offset_without_copying_it(self) -> None:
         from hermes_codex_router.state import HubState
