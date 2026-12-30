@@ -7,8 +7,12 @@ from pathlib import Path
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 
-from hermes_codex_router.acp_guard import PATH, ModelGuard
+from hermes_codex_router.acp_dialogue import ProtocolError, Target
+from hermes_codex_router.acp_guard import ModelGuard
 from hermes_codex_router.hub_config import HubConfigError, _parse_agent
+
+PATH = "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse"
+FLASH = Target("gemini-3.8-flash", "low", "gemini-3.8-flash")
 
 
 class GuardTests(unittest.IsolatedAsyncioTestCase):
@@ -31,12 +35,15 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         self.server = TestServer(app)
         await self.server.start_server()
         self.addAsyncCleanup(self.server.close)
-        self.guard = ModelGuard(lambda: self.receipts.append(1))
+        self.http = await self.enterAsyncContext(ClientSession(trust_env=False))
+        await self.select(FLASH)
+
+    async def select(self, target):
+        self.guard = ModelGuard(lambda: self.receipts.append(1), target)
         self.first = self.guard.frame("first")
         self.url = await self.enterAsyncContext(
             self.guard.serve(str(self.server.make_url("/")).rstrip("/"), "local-only", 5)
         )
-        self.http = await self.enterAsyncContext(ClientSession(trust_env=False))
 
     async def post(self, *inputs, path=PATH, key=None, level="LOW"):
         data = {
@@ -68,7 +75,7 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         from hermes_codex_router.acp_dialogue import Dialogue
         from tests.test_acp_lab import chunk, reply, update
 
-        turn = Dialogue("example")
+        turn = Dialogue("example", FLASH)
         turn.start("Question A")
         turn.steer("Read the file")
         turn.receive(reply(10))
@@ -115,6 +122,39 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_effort(self):
         self.assertEqual(await self.post(self.first, level="HIGH"), 502)
         self.assertFalse(self.calls)
+
+    async def test_exact_level_route_only_after_native_family_and_level_match(self):
+        await self.select(Target("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh"))
+        path = PATH.replace("gemini-3.8-flash", "gemini-4-neon")
+        exact = path.replace("neon", "neon-xhigh")
+        correction = self.guard.frame("blue")
+        for other in (PATH, exact, path + "&extra=1", path.replace("neon", "carbon")):
+            self.assertEqual(
+                await self.post(self.first, correction, path=other, level="XHIGH"), 403
+            )
+        self.assertFalse(self.calls or self.receipts)
+        self.assertEqual(await self.post(self.first, correction, path=path, level="XHIGH"), 200)
+        self.assertEqual(self.calls, [(exact, "local-only")])
+        self.assertEqual(self.receipts, [1])
+
+    async def test_wrong_level_never_reaches_selected_route(self):
+        await self.select(Target("gemini-4-hydrogen", "medium", "gemini-4-hydrogen-medium"))
+        path = PATH.replace("gemini-3.8-flash", "gemini-4-hydrogen")
+        correction = self.guard.frame("wrong level")
+        self.assertEqual(await self.post(self.first, correction, path=path), 502)
+        self.assertFalse(self.calls or self.receipts)
+
+    def test_route_must_match_qualified_choice(self):
+        for model, level, route in (
+            ("gemini-4-neon", "low", "gemini-4-neon-high"),
+            ("gemini-4-neon", "low", "gemini-4-carbon-low"),
+            ("gemini-4-neon", "low", "gemini-4-neon?extra"),
+            ("gemini-4-carbon", "xhigh", "gemini-4-carbon"),
+            ("gemini-4-hydrogen", "default", "gemini-4-hydrogen"),
+            ("unqualified", "high", "unqualified"),
+        ):
+            with self.subTest(route=route), self.assertRaises(ProtocolError):
+                Target(model, level, route)
 
     async def test_other_turn(self):
         self.assertEqual(await self.post("first"), 502)

@@ -17,9 +17,9 @@ def dependencies():
 
 
 dependencies()
-from hermes_codex_router.acp_dialogue import MODEL, require  # noqa: E402
-from hermes_codex_router.acp_guard import PATH  # noqa: E402
+from hermes_codex_router.acp_dialogue import require  # noqa: E402
 from hermes_codex_router.external_runtime import ExternalCliAdapter  # noqa: E402
+from hermes_codex_router.served_models import LaunchRoute  # noqa: E402
 from tests.fault_matrix_support import FaultMatrixHarness, RecordingBot  # noqa: E402
 
 require(socket.if_nameindex() == [(1, "lo")] and os.getcwd() == "/tmp/work")
@@ -32,7 +32,13 @@ config.mkdir(parents=True)
 base = Path("/tmp/work")
 h = FaultMatrixHarness(base)
 route = home / "private.env"
-asking = sys.argv[1] in {"worker-question", "worker-custom"}
+scenario, *choice = sys.argv[1].split(":")
+MODEL, LEVEL = choice or ("gemini-3.8-flash", "low")
+# Independent expectation: Flash is served bare, the other fixture routes
+# expose only the exact level ID. Unqualified scenarios retain no catalog.
+ROUTE_ID = MODEL if MODEL == "gemini-3.8-flash" else f"{MODEL}-{LEVEL}"
+PATH = f"/v1beta/models/{ROUTE_ID}:streamGenerateContent?alt=sse"
+asking = scenario in {"worker-question", "worker-custom"}
 h.config = replace(
     h.config,
     hub_bot=replace(h.config.hub_bot, telegram_user_id=10001),
@@ -40,7 +46,7 @@ h.config = replace(
         replace(
             a,
             default_model=MODEL,
-            default_effort="low",
+            default_effort=LEVEL,
             runtime_home=home,
             acp_questions=asking,
             acp_executable=Path("/opt/agy"),
@@ -78,7 +84,7 @@ def jobs():
 
 
 calls = []
-tool_first = sys.argv[1] == "worker-tool"
+tool_first = scenario == "worker-tool"
 example = base / "example-project" / "example.txt"
 example.write_text("FILE_MARKER")
 
@@ -90,6 +96,7 @@ class Gemini(BaseHTTPRequestHandler):
     def do_POST(self):
         require(self.path == PATH and self.headers["X-Goog-Api-Key"] == "fictional")
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        require(data["generationConfig"]["thinkingConfig"]["thinkingLevel"] == LEVEL.upper())
         users = [str(c["parts"]) for c in data["contents"] if c["role"] == "user"]
         calls.append(users)
         n = len(calls)
@@ -118,7 +125,7 @@ class Gemini(BaseHTTPRequestHandler):
                 {"functionCall": {"name": "ask_question", "args": args}}
             ]
         if asking and n == 2:
-            expected = "A1: Blue" if sys.argv[1] == "worker-question" else "Purple"
+            expected = "A1: Blue" if scenario == "worker-question" else "Purple"
             require(expected in str(data["contents"][-1]))
         if tool_first and n == 2:
             response["candidates"][0]["content"]["parts"] = [
@@ -142,7 +149,7 @@ class Gemini(BaseHTTPRequestHandler):
                 require(time.monotonic() < until)
                 time.sleep(0.05)
             time.sleep(0.45)
-        if sys.argv[1] == "worker-loss":
+        if scenario == "worker-loss":
             self.close_connection = True
             return
         self.wfile.write(payload)
@@ -186,7 +193,7 @@ def answer_question():
     c = h.controller()
     c.telegram = bot
     try:
-        custom = sys.argv[1] == "worker-custom"
+        custom = scenario == "worker-custom"
         msg = h.update(781, 936, "Purple")
         data = bot.card["inline_keyboard"][2 if custom else 0][0]["callback_data"]
         require(
@@ -210,7 +217,12 @@ def answer_question():
 
 
 def run():
-    worker = h.worker("antigravity", ExternalCliAdapter("antigravity", executable="/missing-print"))
+    adapter = ExternalCliAdapter(
+        "antigravity",
+        executable="/missing-print",
+        route_ids=(lambda: LaunchRoute(frozenset({ROUTE_ID}), True)) if choice else None,
+    )
+    worker = h.worker("antigravity", adapter)
     try:
         require(worker.run_cycle())
     finally:
@@ -253,7 +265,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Gemini) as server:
         server.shutdown()
         print("tool-first follow-up preserves both answers in one delivery")
         sys.exit(0)
-    if sys.argv[1] == "worker-loss":
+    if scenario == "worker-loss":
         require(
             len(calls) == 1
             and [row[0] for row in jobs()] == ["indeterminate", "indeterminate", "queued"]

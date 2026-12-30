@@ -7,11 +7,18 @@ cd "$(dirname "$0")"
 if [ "$#" -eq 0 ]; then
     set -- double edit draft choice free cancel stop disconnect
 fi
+if [[ "$#" == 1 && "$1" == matrix ]]; then
+    set -- worker:gemini-3.8-flash:{low,medium,high} \
+        worker:gemini-4-neon:{low,medium,high,xhigh} \
+        worker:gemini-4-carbon:{low,medium,high} \
+        worker:gemini-4-hydrogen:{low,medium,high,xhigh}
+fi
 for scenario in "$@"; do
+    echo "Running $scenario"
     entry=fixture
     interpreter=/usr/bin/python3
     extra=()
-    if [[ "$scenario" == worker || "$scenario" == worker-loss || "$scenario" == worker-tool || "$scenario" == worker-question || "$scenario" == worker-custom ]]; then
+    if [[ "${scenario%%:*}" =~ ^worker(-loss|-tool|-question|-custom)?$ ]]; then
         entry=worker
         prefix=$(python3 -c 'import sys;print(sys.base_prefix)')
         libs=$(python3 -c 'import sysconfig;print(sysconfig.get_path("purelib"))')

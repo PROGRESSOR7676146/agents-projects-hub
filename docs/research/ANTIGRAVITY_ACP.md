@@ -73,3 +73,25 @@ for the fictional Hub bot. A recording sender captures the actual keyboard.
 The Controller processes a numbered callback or the custom button and a
 text Reply. The next model request must contain the expected tool response.
 Each exercise requires the original job to complete with one final delivery.
+
+## Reproduce the model checks
+
+With the same prerequisites, run the worker across all 14 explicit pairs in
+[ADR 0145](../decisions/0145-antigravity-acp-queue.md). Each run checks two
+ordered corrections and native resume. The fictional catalog serves Flash
+under its bare name and the other three families under level-specific IDs.
+The endpoint checks the URL and thinking level independently on every call.
+The original worker scenarios without a suffix exercise the no-catalog path.
+
+```bash
+bash scripts/acp_lab/run.sh /home/example/bin/agy matrix
+bash scripts/acp_lab/run.sh /home/example/bin/agy \
+  worker-question:gemini-4-neon:xhigh worker-custom:gemini-4-carbon:medium \
+  worker-loss:gemini-4-hydrogen:low worker-tool:gemini-3.8-flash:high \
+  stop:gemini-4-neon:low cancel:gemini-4-hydrogen:xhigh
+```
+
+The suffix selects a family and explicit level for that isolated scenario.
+The last two scenarios exercise cancellation in the protocol driver. They
+cannot establish managed worker scope cleanup. No scenario tests account
+availability, live model quality, subscription billing or Telegram routing.

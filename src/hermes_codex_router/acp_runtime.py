@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .acp_dialogue import LEVEL, MODE, MODEL, Dialogue, check_config, request, require
+from .acp_dialogue import MODE, Dialogue, request, require
 from .acp_guard import ModelGuard
 from .acp_questions import Question, QuestionStopped
 from .antigravity_stream import MAX_FRAME, AntigravityProcess, Progress, StreamError
@@ -69,15 +69,20 @@ class Conversation:
             result = await self.setup(2, "session/new", cwd=str(cwd), mcpServers=[])
         sid = result["sessionId"]
         require(str(uuid.UUID(sid)) == sid and (expected is None or expected == sid))
+        target = self.guard.target
         await self.setup(3, "session/set_mode", sessionId=sid, modeId=MODE)
         await self.setup(
-            4, "session/set_config_option", sessionId=sid, configId="model", value=MODEL
+            4, "session/set_config_option", sessionId=sid, configId="model", value=target.model
         )
         settings = await self.setup(
-            5, "session/set_config_option", sessionId=sid, configId="thought_level", value=LEVEL
+            5,
+            "session/set_config_option",
+            sessionId=sid,
+            configId="thought_level",
+            value=target.level,
         )
-        check_config(settings["configOptions"])
-        turn = Dialogue(sid)
+        target.check_config(settings["configOptions"])
+        turn = Dialogue(sid, target)
         if enabled:
             prompt = (
                 "NATIVE TELEGRAM QUESTIONS: For a necessary clarification with 2 to 5 "
@@ -136,7 +141,11 @@ class Conversation:
         require(
             turn.final and self.guard.responses and not self.guard.pending and not self.guard.failed
         )
-        return {"response": turn.visible_result(), "conversation_id": sid, "model": MODEL}
+        return {
+            "response": turn.visible_result(),
+            "conversation_id": sid,
+            "model": turn.target.model,
+        }
 
 
 async def _run(
@@ -167,7 +176,8 @@ async def _run(
         profile.resolve(strict=True) == profile
         and json.loads(profile.read_text()) == {"modelProvider": "gemini"}
     )
-    guard = ModelGuard(queue.receipt)
+    assert queue.target is not None
+    guard = ModelGuard(queue.receipt, queue.target)
     async with guard.serve(base, route["ANTHROPIC_AUTH_TOKEN"], timeout) as url:
         child = {
             k: env[k]

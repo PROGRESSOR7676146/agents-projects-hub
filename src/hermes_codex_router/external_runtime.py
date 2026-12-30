@@ -409,6 +409,7 @@ class ExternalCliAdapter:
         new_session_id: str | None = None,
         structured_input: bool = False,
         antigravity_seconds: int = 900,
+        acp: AcpQueue | None = None,
     ) -> tuple[str, ...]:
         canonical_cwd = cwd.expanduser().resolve(strict=True)
         if not prompt.strip():
@@ -467,9 +468,10 @@ class ExternalCliAdapter:
                     "external_model_unserved",
                     "The selected model is not served by the provider route.",
                 )
-            argv.extend(
-                launch_arguments(model, effort, route.served if route is not None else None)
-            )
+            served = route.served if route is not None else None
+            if acp is not None:
+                acp.bind_route(model, effort, served)
+            argv.extend(launch_arguments(model, effort, served))
             return tuple(argv)
         if self.runtime == "claude":
             if new_session_id is not None and session_id is not None:
@@ -583,6 +585,7 @@ class ExternalCliAdapter:
             effort=effort,
             new_session_id=new_session_id,
             antigravity_seconds=max(1, int(timeout)),
+            acp=acp,
             structured_input=bool(claude_images) or correction_input is not None,
         )
         environment = self._turn_environment(claude_sandbox, project_id)

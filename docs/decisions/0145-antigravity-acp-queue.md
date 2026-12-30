@@ -46,6 +46,33 @@ ACP public chunks supply text to Telegram. After 32 public progress entries skip
 keep processing tool steps. Public text is bounded at 200,000 characters
 across the invocation.
 
+## Model and level selection
+
+The qualified agy 1.6.2 ACP combinations for text are:
+
+| Native family | Explicit levels |
+| --- | --- |
+| Gemini 3.8 Flash, Gemini 4 Carbon | low, medium, high |
+| Gemini 4 Neon, Gemini 4 Hydrogen | low, medium, high, xhigh |
+
+The opt-in applies to all these pairs. Missing or default levels, additional
+suffixes and unqualified pairs keep print and FIFO. A catalog entry alone
+cannot qualify ACP. This list does not change the menu or grant access to any
+model. Requalify every pair on the intended route before opting in.
+
+ACP rejects the exact `gemini-api://` selector used for print. It accepts a
+family and a thought level, then sends the bare family in the URL and the
+level in the body. Bind the queue's immutable selection at preflight using
+[ADR 0122](0122-menus-list-every-served-model.md)'s resolver and the same single catalog read
+as print. When the route serves a matching suffixed ID, only that exact ID
+goes upstream. Otherwise keep the native family and explicit level. A recent
+exclusion still refuses launch. Neither ACP nor Telegram supplies an upstream URL.
+
+Check configuration after setup and on subsequent updates, including resume.
+The relay verifies the native family path and thinking level on every request
+before forwarding the original body. A mismatch cannot earn an input receipt.
+Never switch a started invocation to print or retry it on another model.
+
 ## Local qualification
 
 Keep the existing print launcher. To opt in on an Antigravity agent, set
@@ -65,7 +92,7 @@ all three local fields below. Do this only on an isolated qualified profile.
 
 The ephemeral local relay supplies a random per-turn key to the child,
 keeps the upstream key out of its environment and reconstructs headers.
-Only the pinned streaming endpoint and LOW effort pass. Redirects, other
+Only the pinned streaming endpoint and selected level pass. Redirects, other
 models and title requests are refused. This is a route filter for a trusted
 client. It does not isolate hostile same-UID code, govern traffic from
 other tools or prove billing. Requalify client and proxy changes offline.
