@@ -58,15 +58,41 @@ An accepted change requires a new operation to reverse it.
 
 A saved cursor prevents duplicate processing. It cannot distinguish unread
 legacy input from a new task. Local and Telegram clocks need not agree. Use
-one empty poll at the inherited cursor after release as the opening condition
+one empty poll at the inherited cursor after release as the first condition
 for [REQ-ID-008](../product/IDENTITY_AND_INTERACTION.md). This deliberately
 trades immediate availability during a busy switch for a chance to reconcile
 the entire page before any work. It adds no polling to ordinary restarts.
 
-The sole reader stores a pending, open or blocked value in the existing
+The sole reader stores its opening phase in the existing
 runtime checkpoints under the immutable personal project identity. A validated
-startup hold rearms the checkpoint before release. Only an empty result with a
-committed opening permits the ordinary loop. An interrupted rearm, failed
+startup hold rearms the checkpoint before release. Only an empty result and a
+confirmed Telegram boundary permit the ordinary loop. An interrupted rearm, failed
 write or unresolved page grants no new admission. The supervisor still owns
 exclusive polling and the drained transition. No extra writer, message store
 or recovery by offset adjustment is introduced.
+
+## Late input and access to stop
+
+A delayed update can follow an empty response. A local wall clock or an HTTP
+date does not establish Telegram message order. Use a silent service message
+in the same private conversation after the empty poll. Verify its author,
+destination, text, date and positive ID. Both Telegram fields must increase.
+A button has no tap date, so its source message must pass the same test.
+This deliberately excludes ambiguous same-second messages and earlier cards.
+Never resend an uncertain marker. A replacement reader cannot reuse an older
+opening without a marker. The marker fits in one runtime checkpoint and is
+committed before the new open phase. Older phase-aware readers reject that phase.
+
+A failed admission keeps its cursor. A later stop cannot let earlier work
+start after cancellation. Persist a stop-only pause before using the existing
+topic stop transaction. A crash before that transaction permits observation at
+the same cursor, and its message receipt prevents a second cancellation.
+The pause also protects a mixed page from partial dispatch. First-poll blocks
+remain stricter because no job should survive a drained switch.
+
+Telegram cannot expose the next page without acknowledging the first. For a
+stuck full page the sole reader can inspect the current pin using getChat.
+Require a fresh owner command after a separate one-shot warning. An unconfirmed
+warning disables this fallback. Do not turn a pin, a timeout or a storage
+fault into authority to resume work. A failure of the shared stop store itself
+still requires independent local intervention.

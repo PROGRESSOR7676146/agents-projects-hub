@@ -71,8 +71,30 @@ Keep the chat quiet until the supervisor confirms polling. A nonempty
 response, even an unrelated update,
 leaves the reader blocked with `personal_inbox_pending`. No part of that page
 is dispatched or acknowledged. A failed request cannot prove an empty inbox.
-An empty result only describes what Telegram returned at that cursor. It
-cannot prove the age of a delayed future update.
+After an empty response, expect one quiet service message to the owner.
+The owner must already have started the bot. An unknown send outcome, wrong
+receipt or older saved opening without this boundary keeps the reader closed.
+The service message alone does not confirm a successful opening. Verify the
+fresh poll as described below. An ordinary restart sends no new marker.
+
+Before dispatch the reader checks the entire page against that message.
+A delayed or same-second owner message, an older button or a malformed page
+can cause a durable `personal_inbox_paused` state. No offset advances for
+that page. The same reader may still observe stops at the retained cursor.
+Never add a second poller. A valid stop behind a failed admission also pauses
+intake before cancelling work. A retry-safe admission failure without a stop
+retries at the unchanged cursor. An unexpected handler failure instead
+pauses intake so an uncertain control cannot run again.
+
+When a full page repeatedly fails at the same update, the reader pauses.
+For a full paused page it attempts one silent warning. To stop a job beyond
+the page, wait until the next second after the warning, send a new plain
+`/stop` in the affected topic and pin it for both participants. The reader
+checks the current pin. A previous, edited, forwarded or private-only pin
+cannot be relied on. Verify the durable stop and the worker outcome separately.
+If the warning is missing, pinning is unavailable or the stop transaction
+cannot commit, use the independent local recovery channel. Do not infer
+cancellation from a pause. Both pause and block require reconciliation.
 
 On a block, keep the window unconfirmed. Stop the affected reader, preserve
 the cursor and record any unresolved input privately before Telegram's

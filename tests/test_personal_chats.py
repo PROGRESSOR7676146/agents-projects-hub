@@ -10,12 +10,28 @@ from unittest.mock import patch
 from hermes_codex_router.hub_config import HubConfigError, load_provider_service_config
 from hermes_codex_router.outbox_sender import TelegramOutboxSender
 from hermes_codex_router.project_resolution import ProjectResolutionError
-from hermes_codex_router.service import ProjectHubService
+from hermes_codex_router.service import ProjectHubService, QueueAcceptanceError
 from hermes_codex_router.worker_execution import resolve_external_worker_target
 from tests.git_fixtures import init_git_root
 from tests.test_controller_identity import FakeTelegram
 
 BOTS = {"codex": 123456, "claude": 654321}
+
+
+OPENED = 1_700_000_000
+
+
+class InboxTelegram(FakeTelegram):
+    def call(self, method: str, **kwargs: Any) -> Any:
+        assert method == "sendMessage" and kwargs["chat_id"] == 42
+        assert kwargs["disable_notification"]
+        return {
+            "message_id": 5,
+            "date": OPENED,
+            "text": kwargs["text"],
+            "chat": {"id": 42, "type": "private"},
+            "from": {"id": int(self.token.split(":")[0]), "is_bot": True},
+        }
 
 
 class PersonalChatTests(unittest.TestCase):
@@ -94,7 +110,7 @@ class PersonalChatTests(unittest.TestCase):
 
     def open_bot(self, agent: str) -> ProjectHubService:
         config = load_provider_service_config(self.path, agent)
-        with patch("hermes_codex_router.service.TelegramBotApi", FakeTelegram):
+        with patch("hermes_codex_router.service.TelegramBotApi", InboxTelegram):
             service = ProjectHubService(config, ingress_identity=agent, direct_messages_only=True)
         self.addCleanup(service.close)
         return service
@@ -105,6 +121,7 @@ class PersonalChatTests(unittest.TestCase):
             update_id=number,
             message=dict(
                 message_id=number,
+                date=OPENED + 1,
                 text=text,
                 chat=dict(id=owner, type="private"),
                 **{"from": dict(id=owner, is_bot=False)},
@@ -121,6 +138,7 @@ class PersonalChatTests(unittest.TestCase):
                 "data": data,
                 "message": {
                     "message_id": 30,
+                    "date": OPENED + 1,
                     "from": {"id": bot, "is_bot": True},
                     "chat": {"id": 42, "type": "private"},
                 },
@@ -469,10 +487,234 @@ class PersonalChatTests(unittest.TestCase):
 
         with (
             patch.object(service, "_publish_runtime_health", side_effect=publish),
+            patch.object(service._stop, "wait", side_effect=lambda _: service._stop.is_set()),
             patch.object(service.telegram, "updates", side_effect=read, create=True),
         ):
             service.run_forever()
         return offsets
+
+    def test_ambiguous_personal_control_is_not_replayed(self) -> None:
+        service = self.open_bot("codex")
+        row = self.message(11, "/new")
+        with patch.object(service, "handle_update", side_effect=RuntimeError("uncertain")) as run:
+            self.poll_personal(service, [], [row], [row])
+            run.assert_called_once_with(row)
+        again = self.open_bot("codex")
+        with patch.object(again, "handle_update") as replay:
+            self.poll_personal(again, [row])
+            replay.assert_not_called()
+        self.assertIsNone(service.state.get_bot_offset("codex"))
+
+    def test_conflicting_owner_messages_do_not_allow_a_prefix_or_stop(self) -> None:
+        service = self.open_bot("claude")
+        self.poll_personal(service, [], [self.message(10, "active")])
+        job = service.state.lease_provider_job("claude", "worker")
+        assert job
+        again = self.open_bot("claude")
+        stop = self.message(13, "/stop")
+        stop["message"]["message_id"] = 12
+        with patch.object(again, "handle_update") as dispatch:
+            self.poll_personal(again, [self.message(12, "work"), stop])
+            dispatch.assert_not_called()
+        self.assertIsNone(service.state.pending_emergency_stop_for_job(job.job_id))
+        self.assertEqual(service.state.get_bot_offset("claude"), 11)
+
+    def test_late_page_never_dispatches_even_a_fresh_prefix(self) -> None:
+        self.add_external_bot("opencode", 1)
+        self.add_external_bot("antigravity", 2)
+        for agent in ("codex", "claude", "opencode", "antigravity"):
+            with self.subTest(agent=agent):
+                service = self.open_bot(agent)
+                self.poll_personal(service, [])
+                restarted = self.open_bot(agent)
+                old = self.message(12, "/new")
+                old["message"]["date"] = OPENED - 7200
+                with patch.object(restarted, "handle_update") as dispatch:
+                    self.poll_personal(restarted, [self.message(11, "fresh"), old])
+                    dispatch.assert_not_called()
+                self.assertIsNone(restarted.state.get_bot_offset(agent))
+                again = self.open_bot(agent)
+                self.poll_personal(again, [], [self.message(13, "new")])
+                self.assertIsNone(again.state.lease_provider_job(agent, "worker"))
+                self.assertIsNone(again.state.get_bot_offset(agent))
+
+    def test_uncertain_or_old_owner_inputs_are_never_work_or_controls(self) -> None:
+        for where, field, value in (
+            ("message", "date", OPENED),
+            ("message", "date", None),
+            ("message", "date", True),
+            ("message", "message_id", 5),
+            ("callback_query", "date", OPENED - 1),
+            ("callback_query", "date", 0),
+            ("callback_query", "message_id", 4),
+        ):
+            with self.subTest(where=where, field=field, value=value):
+                service = self.open_bot("claude")
+                row = self.press("new:1") if where == "callback_query" else self.message(11, "old")
+                body = row[where]["message"] if where == "callback_query" else row[where]
+                body[field] = value
+                assert service.personal
+                service.state.replace_runtime_counter(
+                    f"personal-marker:{service.personal.project_id}", 0
+                )
+                hold = self.base / "state.db.hold-ingress"
+                hold.touch(mode=0o600)
+                with patch.object(service, "handle_update") as dispatch:
+                    self.poll_personal(service, [], [row], release=hold)
+                    self.assertEqual(service._health_last_error_code, "personal_inbox_paused")
+                    dispatch.assert_not_called()
+                self.assertIsNone(service.state.get_bot_offset("claude"))
+
+    def test_no_opening_on_unknown_send_or_wrong_telegram_receipt(self) -> None:
+        from hermes_codex_router.telegram import TelegramError
+
+        for error in (TelegramError("timeout"), {"message_id": 1, "date": OPENED}, None):
+            service = self.open_bot("codex")
+            hold = self.base / "state.db.hold-ingress"
+            hold.touch(mode=0o600)
+            with patch.object(service.telegram, "call", side_effect=[error]) as send:
+                self.poll_personal(service, [], [self.message(11, "fresh")], release=hold)
+                send.assert_called_once()
+            again = self.open_bot("codex")
+            self.assertEqual(self.poll_personal(again, [], [self.message(11, "new")]), [])
+            self.assertIsNone(again.state.get_bot_offset("codex"))
+
+    def test_queue_failure_does_not_hide_stop_or_replay_earlier_work(self) -> None:
+        service = self.open_bot("codex")
+        self.poll_personal(service, [], [self.message(10, "active")])
+        job = service.state.lease_provider_job("codex", "worker")
+        assert job and job.lease_token
+        service.state.mark_provider_job_executing(job.job_id, job.lease_token)
+        page = [self.message(11, "not admitted"), self.message(12, "/stop")]
+        restarted = self.open_bot("codex")
+        with patch.object(restarted, "handle_update", side_effect=QueueAcceptanceError("full")):
+            self.poll_personal(restarted, page)
+        stop = service.state.pending_emergency_stop_for_job(job.job_id)
+        self.assertIsNotNone(stop)
+        self.assertEqual(service.state.get_bot_offset("codex"), 11)
+        again = self.open_bot("codex")
+        self.poll_personal(again, page, page)
+        self.assertEqual(service.state.pending_emergency_stop_for_job(job.job_id), stop)
+        self.assertEqual(service.state.get_bot_offset("codex"), 11)
+        self.assertEqual(len(service.state.provider_jobs_for_topic(job.topic_id)), 1)
+
+    def test_pinned_owner_stop_beyond_full_failed_page_without_ack(self) -> None:
+        service = self.open_bot("claude")
+        self.poll_personal(service, [], [self.message(10, "active")])
+        job = service.state.lease_provider_job("claude", "worker")
+        assert job and job.lease_token
+        service.state.mark_provider_job_executing(job.job_id, job.lease_token)
+        page = [self.message(i, "pending") for i in range(11, 111)]
+        actor = self.open_bot("claude")
+        pin = self.message(203, "/stop")["message"]
+        pin["date"] = OPENED + 103
+
+        def call(method: str, **params: Any) -> Any:
+            self.assertEqual(params["chat_id"], 42)
+            if method == "sendMessage":
+                return dict(
+                    InboxTelegram("654321:test").call(method, **params),
+                    message_id=201,
+                    date=OPENED + 100,
+                )
+            self.assertEqual(method, "getChat")
+            return dict(id=42, type="private", pinned_message=pin)
+
+        with (
+            patch.object(cast(Any, actor.telegram).bots["claude"], "call", side_effect=call),
+            patch.object(actor, "handle_update", side_effect=QueueAcceptanceError("full")),
+        ):
+            self.poll_personal(actor, page, page, page)
+        self.assertIsNotNone(service.state.pending_emergency_stop_for_job(job.job_id))
+        self.assertEqual(service.state.get_bot_offset("claude"), 11)
+        self.assertEqual(len(service.state.provider_jobs_for_topic(job.topic_id)), 1)
+
+    def test_full_page_rejects_untrusted_pins_and_does_not_repeat_warning(self) -> None:
+        service = self.open_bot("codex")
+        self.poll_personal(service, [], [self.message(10, "active")])
+        job = service.state.lease_provider_job("codex", "worker")
+        assert job and job.lease_token
+        service.state.mark_provider_job_executing(job.job_id, job.lease_token)
+        page = [self.message(i, "pending") for i in range(11, 111)]
+        page[0]["message"]["date"] = OPENED
+        pending = self.open_bot("codex")
+
+        def notice(method: str, **params: Any) -> Any:
+            if method == "getChat":
+                return {}
+            return dict(
+                InboxTelegram("123456:test").call(method, **params),
+                message_id=201,
+                date=OPENED + 100,
+            )
+
+        with patch.object(cast(Any, pending.telegram).bots["codex"], "call", side_effect=notice):
+            self.poll_personal(pending, page)
+        again = self.open_bot("codex")
+        pin = dict(self.message(203, "/stop")["message"], date=OPENED + 101)
+        cases = [
+            dict(id=42, type="private", pinned_message=pin | change)
+            for change in (
+                {"date": OPENED + 100},
+                {"message_id": 201},
+                {"text": "/stop please"},
+                {"from": {"id": 43, "is_bot": False}},
+                {"from": {"id": 42, "is_bot": True}},
+                {"message_thread_id": True},
+                {"message_thread_id": 2},
+                {"via_bot": {}},
+                {"chat": {"id": 43, "type": "private"}},
+                {"forward_date": OPENED},
+                {"edit_date": OPENED + 102},
+                {"business_connection_id": "example"},
+                {"message_id": True},
+                {"reply_to_message": {}},
+            )
+        ]
+        cases += [
+            dict(id=43, type="private", pinned_message=pin),
+            dict(id=42, type="group", pinned_message=pin),
+        ]
+        with patch.object(
+            cast(Any, again.telegram).bots["codex"], "call", side_effect=cases
+        ) as calls:
+            self.poll_personal(again, *([page] * len(cases)))
+            self.assertEqual(len(cases), calls.call_count)
+            self.assertTrue(all(c.args == ("getChat",) for c in calls.call_args_list))
+        self.assertIsNone(service.state.pending_emergency_stop_for_job(job.job_id))
+        self.assertEqual(service.state.get_bot_offset("codex"), 11)
+
+    def test_late_stop_or_wrong_sender_cannot_halt_an_open_job(self) -> None:
+        service = self.open_bot("codex")
+        self.poll_personal(service, [], [self.message(10, "active")])
+        job = service.state.lease_provider_job("codex", "worker")
+        assert job
+        again = self.open_bot("codex")
+        stale = self.message(11, "/stop")
+        stale["message"]["date"] = OPENED
+        forwarded = self.message(12, "/stop")
+        forwarded["message"]["forward_origin"] = {}
+        duplicate = self.message(14, "/stop")
+        duplicate["message"]["message_id"] = 12
+        self.poll_personal(again, [stale, forwarded, self.message(13, "/stop", 43), duplicate])
+        self.assertIsNone(service.state.pending_emergency_stop_for_job(job.job_id))
+        self.assertEqual(service.state.get_bot_offset("codex"), 11)
+
+    def test_real_admission_write_fault_leaves_stop_transaction_available(self) -> None:
+        service = self.open_bot("claude")
+        self.poll_personal(service, [], [self.message(10, "running")])
+        job = service.state.lease_provider_job("claude", "worker")
+        assert job and job.lease_token
+        service.state.mark_provider_job_executing(job.job_id, job.lease_token)
+        again = self.open_bot("claude")
+        again.state._connection.execute(
+            "CREATE TEMP TRIGGER fault BEFORE INSERT ON provider_jobs "
+            "BEGIN SELECT RAISE(ABORT, 'queue unavailable'); END"
+        )
+        self.poll_personal(again, [self.message(11, "blocked"), self.message(12, "стоп")])
+        self.assertIsNotNone(service.state.pending_emergency_stop_for_job(job.job_id))
+        self.assertEqual(service.state.get_bot_offset("claude"), 11)
+        self.assertEqual(len(service.state.provider_jobs_for_topic(job.topic_id)), 1)
 
     def test_first_personal_page_is_held_as_a_unit_across_restarts(self) -> None:
         self.add_external_bot("opencode", 1)
@@ -513,7 +755,13 @@ class PersonalChatTests(unittest.TestCase):
         self.assertEqual(switched._health_last_error_code, "personal_inbox_pending")
         hold.touch(mode=0o600)
         reconciled = self.open_bot("codex")
-        self.assertEqual(self.poll_personal(reconciled, [], release=hold), [12])
+        reply = {"date": OPENED + 10, "message_id": 20}
+
+        def newer(method: str, **params: Any) -> dict[str, Any]:
+            return InboxTelegram("123456:test").call(method, **params) | reply
+
+        with patch.object(cast(Any, reconciled.telegram).bots["codex"], "call", side_effect=newer):
+            self.assertEqual(self.poll_personal(reconciled, [], release=hold), [12])
         self.assertIsNone(reconciled._health_last_error_code)
 
     def test_failed_opening_poll_grants_nothing_until_a_valid_response(self) -> None:
@@ -667,7 +915,7 @@ class PersonalChatTests(unittest.TestCase):
         save = first.state.replace_runtime_counter
 
         def refuse_opening(key: str, value: int) -> None:
-            if value == 1:  # Persist the block but fail to commit the empty observation.
+            if value == 4:  # Persist the block but fail to commit the empty observation.
                 raise sqlite3.OperationalError
             save(key, value)
 

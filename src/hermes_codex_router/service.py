@@ -3578,7 +3578,7 @@ class ProjectHubService:
         stop = getattr(self, "_stop", None)
         if stop is None:
             stop = self._stop = threading.Event()
-        ready, offset = begin_controller_polling(self, stop)
+        ready, offset, inbox = begin_controller_polling(self, stop)
         if not ready:
             return
         if self.supervisor is not None and not self._uses_external_codex_worker():
@@ -3607,10 +3607,13 @@ class ProjectHubService:
             try:
                 empty_poll = False
                 updates = self.telegram.updates(offset=offset, timeout=5)
+                if inbox and not inbox.admit(updates, offset):
+                    stop.wait(3)
+                    continue
                 empty_poll = not updates
                 self._record_telegram_poll_success(ingress_identity)
                 self._publish_runtime_health(force=True)
-                for update in updates:
+                for index, update in enumerate(updates):
                     if stop.is_set():
                         break
                     update_id = update.get("update_id")
@@ -3643,10 +3646,14 @@ class ProjectHubService:
                     except Exception as exc:
                         if not self._queue_enabled(self.agent.agent_id):
                             self._discard_codex_client()
+                        self._health_last_error_code = "update_error"
+                        if inbox:
+                            # Only QueueAcceptanceError promises safe redelivery.
+                            inbox.pause()
+                            advance_offset = False
                         self.state.record_runtime_event(
                             ingress_identity, "error", "update_error", type(exc).__name__
                         )
-                        self._health_last_error_code = "update_error"
                     try:
                         self._publish_runtime_health(force=True)
                     except sqlite3.Error:
@@ -3659,6 +3666,8 @@ class ProjectHubService:
                         except sqlite3.Error:
                             # A committed queue job makes redelivery safe; an
                             # unpersisted offset must never be skipped locally.
+                            if inbox and not stop.is_set():
+                                inbox.failed(updates, index)
                             stop.wait(1)
                             break
                         offset = next_offset
@@ -3666,6 +3675,8 @@ class ProjectHubService:
                         # Do not process later updates from this Telegram batch:
                         # advancing past any of them would also skip this
                         # unaccepted productive update on the next poll.
+                        if inbox and not stop.is_set():
+                            inbox.failed(updates, index)
                         stop.wait(1)
                         break
                 else:
