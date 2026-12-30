@@ -25,7 +25,7 @@ from tests.test_codex_appserver import FakeTransport
 from tests.test_outbox_sender import Bot
 
 
-def retry(code=429, **params):
+def retry(code: object = 429, **params):
     return {
         "method": "error",
         "params": {
@@ -41,8 +41,14 @@ def retry(code=429, **params):
     }
 
 
-def observed(message):
+def observed(message: object) -> CodexActivityEvent | None:
     return normalize_codex_activity(message, expected_thread_id="thread", expected_turn_id="turn")
+
+
+def retry_event() -> CodexActivityEvent:
+    event = observed(retry())
+    assert event is not None
+    return event
 
 
 class CodexRetryWaitTests(unittest.TestCase):
@@ -102,7 +108,7 @@ class CodexRetryWaitTests(unittest.TestCase):
                     )
                 for seconds in (301, 400):
                     f.state.record_activity(
-                        "job", "lease", observed(retry()), now=f.now + timedelta(seconds=seconds)
+                        "job", "lease", retry_event(), now=f.now + timedelta(seconds=seconds)
                     )
                 self.assertEqual(f.evaluate(700), ())
                 for seconds in (601, 702):
@@ -121,11 +127,11 @@ class CodexRetryWaitTests(unittest.TestCase):
         for reason in ("approval", "stop", "changed_turn", "progress"):
             with self.subTest(reason=reason):
                 f = self.scenario()
-                f.state.record_activity("job", "lease", observed(retry()), now=f.now)
+                f.state.record_activity("job", "lease", retry_event(), now=f.now)
                 if reason == "approval":
                     f.event("approval_requested", request=1)
                     f.state.record_activity(
-                        "job", "lease", observed(retry()), now=f.now + timedelta(seconds=2)
+                        "job", "lease", retry_event(), now=f.now + timedelta(seconds=2)
                     )
                 elif reason == "stop":
                     with f.transaction():
@@ -156,7 +162,7 @@ class CodexRetryWaitTests(unittest.TestCase):
         bot = Bot(fail=True)
         for seconds in (0, 500):
             f.state.record_activity(
-                "job", "lease", observed(retry()), now=f.now + timedelta(seconds=seconds)
+                "job", "lease", retry_event(), now=f.now + timedelta(seconds=seconds)
             )
             deliver_task_notice(
                 f.notices, bot, "sender", now=f.now + timedelta(seconds=seconds + 300)
@@ -171,7 +177,7 @@ class CodexRetryWaitTests(unittest.TestCase):
 
     def test_telegram_rejection_rechecks_before_resending(self):
         f = self.scenario()
-        f.state.record_activity("job", "lease", observed(retry()), now=f.now)
+        f.state.record_activity("job", "lease", retry_event(), now=f.now)
         due = f.now + timedelta(seconds=300)
         row = f.notices.lease_notice("sender", now=due)
         assert row and row.lease_token
@@ -196,7 +202,7 @@ class CodexRetryWaitTests(unittest.TestCase):
         ):
             with self.subTest(mutation=mutation):
                 f = self.scenario()
-                f.state.record_activity("job", "lease", observed(retry()), now=f.now)
+                f.state.record_activity("job", "lease", retry_event(), now=f.now)
                 self.assertTrue(current_retry_wait(f.db, "job", f.now.isoformat()))
                 with f.transaction():
                     f.db.execute(mutation)
@@ -211,9 +217,7 @@ class CodexRetryWaitTests(unittest.TestCase):
         f = self.scenario()
         with patch("hermes_codex_router.task_activity.MAX_ACTIVITY_ENTRIES", 1):
             f.event(seconds=1)
-            f.state.record_activity(
-                "job", "lease", observed(retry()), now=f.now + timedelta(seconds=2)
-            )
+            f.state.record_activity("job", "lease", retry_event(), now=f.now + timedelta(seconds=2))
             self.assertFalse(
                 current_retry_wait(f.db, "job", (f.now + timedelta(seconds=3)).isoformat())
             )
