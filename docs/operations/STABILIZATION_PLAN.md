@@ -211,8 +211,11 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
   notice and an unchanged next turn. Include a conversion refusal and verify
   that recovery preserves the saved notice without another provider call.
 
-- [ACP canary](../decisions/0145-antigravity-acp-queue.md) awaits installed opt-in. Use the
-  [isolated lab](../testing/ACCEPTANCE_LAB.md) for changed boundaries first.
+- [ACP canary](../decisions/0145-antigravity-acp-queue.md) awaits installed opt-in.
+  The [isolated lab](../testing/ACCEPTANCE_LAB.md) covered the expanded selection at
+  `bb4652a` with one bot. See [scope and limits](../status/PROJECT_STATUS.md#implemented).
+  Recheck changed boundaries in isolation. Keep installed routing, delivery by distinct
+  bots and rollback as separate checks on the release under test.
   Verify the selected family, level and exact upstream ID per qualified pair
   before opting in. A Flash-only trial cannot qualify another model. Check title refusal,
   two ordered corrections, one final, print/local continuity, stop, scope cleanup, loss without
