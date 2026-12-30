@@ -5,6 +5,16 @@ and releases use semantic versioning while the public API is still evolving.
 
 ## [Unreleased]
 
+## [0.11.88] - 2026-12-30
+
+- Remove the buttons and reply instructions from a closed Antigravity question.
+  Hub keeps the question visible and ignores late answers even if the edit fails.
+- Support 14 Gemini model and effort combinations for opt-in interactive ACP
+  turns and preserve Antigravity file input across Telegram transports.
+- Show one Codex HTTP 429 retry warning per quiet episode.
+- Support reversible embedded Claude version changes during attended upgrades
+  and supervised four-bot chat switching on schema 69.
+
 ## [0.11.87] - 2026-12-30
 
 - Stop ending live Claude turns after automatic compaction. Hub now skips
