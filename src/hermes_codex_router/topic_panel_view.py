@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from .notice_copy import CODEX_RETRY_WAIT
+
 Headline = Literal[
     "needs_owner",
     "stop_requested",
@@ -52,10 +54,11 @@ class PanelSnapshot:
     last_result_at: datetime | None = None
     pending_inputs: int = 0
     received_inputs: int = 0
+    codex_retry_wait: bool = False
 
 
 def followup_lines(snapshot: PanelSnapshot) -> list[str]:
-    lines = []
+    lines = [CODEX_RETRY_WAIT] if snapshot.codex_retry_wait else []
     if snapshot.pending_inputs:
         lines.append(f"Сообщений в очереди: {snapshot.pending_inputs} · агент пока не видит")
     if snapshot.received_inputs:
@@ -100,7 +103,7 @@ def render_panel_body(snapshot: PanelSnapshot, *, timezone: ZoneInfo | None = No
         "needs_owner": "🔴 Нужно решение",
         "stop_requested": "🟠 Остановка запрошена",
         "local_writer": "🟡 Локальный терминал",
-        "executing": "🟢",
+        "executing": "🟡" if snapshot.codex_retry_wait else "🟢",
         "preparing": "🟢 Запуск",
         "queued": "⏳ В очереди",
         "idle": "⚪ Свободно",
@@ -216,7 +219,7 @@ def render_panel_body(snapshot: PanelSnapshot, *, timezone: ZoneInfo | None = No
         lines.append(detail_line[:1].upper() + detail_line[1:])
 
     lines.extend(followup_lines(snapshot))
-    if silent:
+    if silent and not snapshot.codex_retry_wait:
         # A fixed phrase: the body changes once at the threshold, not every minute.
         lines.append(
             f"Новых наблюдаемых событий нет {SILENCE_HIGHLIGHT_SECONDS // 60}+ мин. "

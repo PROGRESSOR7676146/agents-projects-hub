@@ -25,6 +25,7 @@ CodexActivityCategory = Literal[
     "image_view",
     "visible_message",
     "retry",
+    "http_429",
     "network",
     "permissions",
     "user_input",
@@ -170,6 +171,16 @@ def normalize_codex_activity(
         return None
     if method == "error":
         if params.get("willRetry") is True and isinstance(params.get("error"), dict):
+            info = params["error"].get("codexErrorInfo")
+            if (
+                isinstance(params["error"].get("message"), str)
+                and isinstance(info, dict)
+                and set(info) == {"responseStreamDisconnected"}
+            ):
+                stream = info["responseStreamDisconnected"]
+                status = stream.get("httpStatusCode") if isinstance(stream, dict) else None
+                if type(status) is int and status == 429:
+                    return CodexActivityEvent("retrying", "http_429", thread_id, turn_id)
             return CodexActivityEvent("retrying", "retry", thread_id, turn_id)
         return None
     if method == "item/commandExecution/outputDelta":

@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 
 from .claude_activity_binding import latest_claude_visible
 from .delivery_control_predicates import final_control_reconciled
 from .delivery_hold_predicates import nonblocking_execution_notice, outbox_delivery_hold_released
 from .root_blockers import persistent_root_blocker
+from .task_activity_binding import current_retry_wait
 from .topic_panel_view import ActivityKind, Headline, LastResult, OwnerReason, PanelSnapshot
 
 _RUNNING = ("leased", "executing")
@@ -214,6 +215,11 @@ def read_panel_snapshot(
             (job["job_id"],),
         ).fetchone()[0]
     return PanelSnapshot(
+        codex_retry_wait=(
+            job is not None
+            and job["status"] == "executing"
+            and current_retry_wait(connection, job["job_id"], now.astimezone(UTC).isoformat())
+        ),
         pending_inputs=pending_inputs,
         received_inputs=received_inputs,
         observed_at=now,

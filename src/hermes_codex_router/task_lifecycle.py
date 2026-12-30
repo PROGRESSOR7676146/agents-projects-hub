@@ -287,7 +287,10 @@ class TaskLifecycleState:
                     chat_id=notice.chat_id,
                     thread_id=notice.thread_id,
                 )
-            if notice.attempt_count == 0 and notice.stop_request_id is None:
+            # A delayed retry warning can become obsolete during Telegram backoff.
+            if (
+                notice.attempt_count == 0 or notice.kind == "no_progress"
+            ) and notice.stop_request_id is None:
                 if notice.kind == "claude_no_progress":
                     obsolete = not claude_activity_notice_is_current(
                         self.db,
