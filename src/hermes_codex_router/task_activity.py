@@ -7,12 +7,13 @@ import re
 import sqlite3
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .approval_observations import activity_metadata_count, approval_event_key, approval_notice_html
 from .codex_activity import CodexActivityEvent
+from .notice_copy import CODEX_RETRY_WAIT
 from .task_activity_binding import ACTIVITY_BINDING as _BINDING
-from .task_activity_binding import current_activity_binding
+from .task_activity_binding import current_activity_binding, retry_wait_key
 from .task_lifecycle import TaskLifecycleNotice, TaskLifecycleState
 
 MAX_ACTIVITY_ENTRIES = 512
@@ -47,12 +48,14 @@ class TaskActivityState:
         state_error: Callable[[str], Exception],
         notices: TaskLifecycleState,
         notices_enabled: bool = False,
+        retry_delay: Callable[[str], int] = lambda mode: 1200 if mode == "tool" else 300,
     ) -> None:
         self.db = connection
         self.transaction = transaction
         self.state_error = state_error
         self.notices = notices
         self.notices_enabled = notices_enabled
+        self.retry_delay = retry_delay
 
     def _time(self, now: datetime) -> str:
         if now.tzinfo is None or now.utcoffset() is None:
@@ -152,7 +155,7 @@ class TaskActivityState:
     def _event_identity(self, event: CodexActivityEvent) -> tuple[str, str, str | None] | None:
         if not isinstance(event, CodexActivityEvent):
             raise self.state_error("invalid activity observation")
-        if event.kind == "retrying" and event.category == "retry":
+        if event.kind == "retrying" and event.category in {"retry", "http_429"}:
             return None
         if not isinstance(event.item_id, str) or not _IDENTITY.fullmatch(event.item_id):
             raise self.state_error("invalid activity item identity")
@@ -206,7 +209,16 @@ class TaskActivityState:
             bound["provider_turn_id"],
         ):
             raise self.state_error("activity event belongs to another accepted turn")
-        if identity is None or timestamp < bound["last_meaningful_at"]:
+        if timestamp < bound["last_meaningful_at"]:
+            return False
+        if identity is None:
+            if (
+                event.category == "http_429"
+                and self.notices_enabled
+                and bound["mode"] != "approval"
+                and activity_metadata_count(self.db, job_id) < MAX_ACTIVITY_ENTRIES
+            ):
+                self._observe_retry_wait(bound, now)
             return False
         kind, key, item = identity
         prior = self.db.execute(
@@ -274,6 +286,36 @@ class TaskActivityState:
                 now=now,
             )
         return True
+
+    def _observe_retry_wait(self, bound: sqlite3.Row, now: datetime) -> None:
+        """One delayed quiet warning doubles as the durable, exact episode observation."""
+        job_id, episode = bound["job_id"], bound["episode"]
+        key = retry_wait_key(job_id, episode)
+        _, created = self.notices.prepare_notice_in_transaction(
+            event_key=key,
+            kind="no_progress",
+            job_id=job_id,
+            chat_id=bound["chat_id"],
+            thread_id=bound["thread_id"],
+            telegram_html=CODEX_RETRY_WAIT,
+            now=now,
+            available_at=now + timedelta(seconds=self.retry_delay(bound["mode"])),
+        )
+        if not created:
+            return
+        # Keep all attempted/unknown evidence. If a warning could already be
+        # visible, record this observation silently, like other quiet transitions.
+        ordinary = f"activity:{job_id}:no-progress:{episode}"
+        attempted = self.db.execute(
+            "SELECT 1 FROM task_lifecycle_notices WHERE event_key=? AND attempt_count>0",
+            (ordinary,),
+        ).fetchone()
+        self._supersede(
+            job_id, "no_progress", self._time(now), event_key=key if attempted else ordinary
+        )
+        self.db.execute(
+            "UPDATE task_activity SET notified_episode=episode WHERE job_id=?", (job_id,)
+        )
 
     def import_approval_in_transaction(
         self,

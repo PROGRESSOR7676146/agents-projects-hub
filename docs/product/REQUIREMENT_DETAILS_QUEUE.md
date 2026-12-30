@@ -151,7 +151,18 @@ Reasons: slots/global capacity/topic FIFO/root; bounded admission/handoff snapsh
 defaults300/1200. Meaningful progress re-arms; heartbeat/typing does not. Embedded
 shares rules, unsupported modes refuse. Activity/first send validates live lease/
 project-scope/topic/agent-generation/Telegram writer/native checkpoint. Completion,
-progress or exact permission resolution suppresses only unattempted stale warnings.
+progress or exact permission resolution suppresses unattempted stale warnings.
+Quiet warnings are rechecked even after a proven Telegram rejection. Earlier
+attempts and unknown delivery evidence remain intact.
+
+For an accepted Codex turn, `willRetry: true` with integer
+`error.codexErrorInfo.responseStreamDisconnected.httpStatusCode: 429` is a
+retry observation. It proves neither quota exhaustion, a retry deadline nor a
+route-wide pause. Check `/status` or the topic panel without resubmitting.
+The existing quiet warning is reserved once per episode and delayed from
+the first matching event by the ordinary or tool interval. An attempted
+warning suppresses a second alert. Retries do not advance activity, release
+capacity or change native timers. Absent evidence leaves silence handling intact.
 
 Preacceptance binds prepared checkpoint/explicit permissions/current persisted
 slot epoch; missing permissions declines. Old process cannot register new epoch.

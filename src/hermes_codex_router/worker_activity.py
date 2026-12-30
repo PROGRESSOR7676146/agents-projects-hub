@@ -56,6 +56,11 @@ def codex_activity_for_turn(
         state_error=StateError,
         notices=notices,
         notices_enabled=True,
+        retry_delay=lambda mode: (
+            config.task_tool_no_progress_seconds
+            if mode == "tool"
+            else config.task_no_progress_seconds
+        ),
     )
 
     early = (

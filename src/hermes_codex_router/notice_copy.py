@@ -9,6 +9,12 @@ from __future__ import annotations
 
 import html
 
+# An accepted turn waits for a native retry. No route scope or deadline is reported.
+CODEX_RETRY_WAIT = (
+    "⏳ Codex сообщил об ожидании повтора после ограничения запросов (HTTP 429). "
+    "Срок неизвестен. Задача принята, повторно отправлять её не нужно. Остановить — /stop."
+)
+
 # Shared meaning: a pre-start refusal proves no provider work began.
 _NOTHING_RAN = "Ничего не выполнялось."
 _SETUP = "Повтор не поможет, пока настройку на компьютере не исправят."

@@ -63,6 +63,10 @@ def current_activity_binding(
     return row
 
 
+def retry_wait_key(job_id: str, episode: int) -> str:
+    return f"activity:{job_id}:retry-429:{episode}"
+
+
 def activity_notice_is_current(
     connection: sqlite3.Connection,
     *,
@@ -95,7 +99,11 @@ def activity_notice_is_current(
             bound["mode"] != "approval"
             and bound["notified_episode"] == bound["episode"]
             and bound["last_meaningful_at"] <= created_at
-            and event_key == f"activity:{job_id}:no-progress:{bound['episode']}"
+            and event_key
+            in (
+                f"activity:{job_id}:no-progress:{bound['episode']}",
+                retry_wait_key(job_id, bound["episode"]),
+            )
         )
     prefix = f"activity:{job_id}:approval:"
     if kind != "approval_wait" or not event_key.startswith(prefix) or bound["mode"] != "approval":
@@ -107,4 +115,30 @@ def activity_notice_is_current(
             (job_id, event_key[len(prefix) :]),
         ).fetchone()
         is not None
+    )
+
+
+def current_retry_wait(connection: sqlite3.Connection, job_id: str, timestamp: str) -> bool:
+    # A notice is evidence of observation, independent of its delivery outcome.
+    bound = connection.execute(
+        "SELECT episode FROM task_activity WHERE job_id=? AND notified_episode=episode",
+        (job_id,),
+    ).fetchone()
+    if bound is None:
+        return False
+    key = retry_wait_key(job_id, bound["episode"])
+    notice = connection.execute(
+        "SELECT chat_id,thread_id,created_at FROM task_lifecycle_notices "
+        "WHERE event_key=? AND kind='no_progress' AND job_id=? AND created_at<=?",
+        (key, job_id, timestamp),
+    ).fetchone()
+    return notice is not None and activity_notice_is_current(
+        connection,
+        job_id=job_id,
+        kind="no_progress",
+        event_key=key,
+        chat_id=notice["chat_id"],
+        thread_id=notice["thread_id"],
+        created_at=notice["created_at"],
+        timestamp=timestamp,
     )
