@@ -257,8 +257,7 @@ def _mark_closed(sender: Any, card: Card) -> None:
 
 
 def deliver_question(sender: Any) -> bool:
-    if not any(a.acp_questions for a in sender.config.agents):
-        return False
+    enabled = any(a.acp_questions for a in sender.config.agents)
     state = sender.state
     folder = directory(sender.config)
     for path in folder.glob("*.closed"):
@@ -269,8 +268,13 @@ def deliver_question(sender: Any) -> bool:
             # Claim once before I/O. Even an ambiguous edit cannot delay stop,
             # re-open input or be retried by a later sender cycle.
             path.unlink()
-        _mark_closed(sender, card)
+        # Disabling questions can race the last worker close. Still discard
+        # the private copy, but never contact Telegram with the switch off.
+        if enabled:
+            _mark_closed(sender, card)
         return True
+    if not enabled:
+        return False
     for path in folder.glob("*.json"):
         candidate = load(path)
         if not candidate or (

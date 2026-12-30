@@ -221,7 +221,7 @@ class FormTests(unittest.TestCase):
         self.assert_closed()
 
     def test_close_during_send_keeps_receipt_and_retires_once(self):
-        from hermes_codex_router.acp_questions import Question, receipt
+        from hermes_codex_router.acp_questions import Question, load, receipt
 
         self.configure()
 
@@ -233,10 +233,20 @@ class FormTests(unittest.TestCase):
             def racing_send(*args, **kwargs):
                 message = send(*args, **kwargs)
                 q.close()
+                q.offer(("Next", {"a": "Orange", "b": "Green"}))
                 return message
 
-            with patch.object(self.bot, "send_html", racing_send):
-                self.drain()
+            sender = self.h.sender(hub=self.bot)
+            try:
+                with patch.object(self.bot, "send_html", racing_send):
+                    self.assertTrue(sender.run_cycle())
+            finally:
+                sender.close()
+            pending = load(q.path)
+            assert pending
+            self.assertEqual((pending["key"], pending["phase"]), (q.key, "ready"))
+            q.close()
+            self.drain()
             self.assertTrue(
                 queue.state._connection.execute(
                     "SELECT 1 FROM runtime_checkpoints WHERE checkpoint_key=?",
@@ -255,6 +265,7 @@ class FormTests(unittest.TestCase):
             self.drain()
             self.drain()
         self.assertEqual(edit.call_count, 1)
+        self.assert_retired()
         self.assertEqual(self.statuses(), ["cancelled"])
 
     def test_accepted_answer_is_never_marked_closed(self):
@@ -269,12 +280,26 @@ class FormTests(unittest.TestCase):
         self.run_job(exercise)
         self.assertEqual([m for m, _ in self.bot.edits], ["editMessageReplyMarkup"])
 
+    def assert_retired(self):
+        from hermes_codex_router.acp_questions import directory
+
+        self.assertFalse(list(directory(self.h.config).glob("*.closed")))
+
+    def test_disabled_sender_discards_retired_cards_without_editing(self):
+        original = self.h.config
+        self.assertEqual(self.stop_during_form(), ["cancelled"])
+        self.h.config = original
+        self.drain()
+        self.assert_retired()
+        self.assertFalse(self.bot.edits)
+
     def test_retirement_cannot_follow_a_different_bot(self):
         self.assertEqual(self.stop_during_form(), ["cancelled"])
         c = self.h.config
         self.h.config = replace(c, hub_bot=replace(c.hub_bot, telegram_user_id=10002))
         self.drain()
         self.assertFalse(self.bot.edits)
+        self.assert_retired()
 
     def test_new_question_survives_old_edit(self):
         from hermes_codex_router.acp_questions import load
@@ -313,6 +338,7 @@ class FormTests(unittest.TestCase):
 
         self.run_job(exercise)
         self.assertFalse(self.bot.edits)
+        self.assert_retired()
 
     def test_form_stop_without_scope_proof_is_uncertain(self):
         self.assertEqual(self.stop_during_form(scope=False), ["indeterminate"])

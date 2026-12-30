@@ -223,7 +223,9 @@ Prepared-release switching: [candidate](PREPARED_RELEASE_SWITCHER.md); review an
   a text Reply in separate turns, one job each and retained unrelated text. After stop, read
   the original card back from Telegram. With a successful edit, expect the question and closed
   status without the keyboard or reply hint. Stale taps and late Replies must stay inert even
-  when the edit fails.
+  when the edit fails. Before rolling back to an older sender, drain active turns and
+  let the current sender finish cleanup. Confirm the private `.questions` directory has
+  no pending `.json` cards or `.closed` edits.
 - Antigravity workers with schema 66 await the [scoped turn and attachment checks](../decisions/0142-antigravity-turns.md#acceptance).
 
 Assigned agent sessions run the technical items through the owner's test
