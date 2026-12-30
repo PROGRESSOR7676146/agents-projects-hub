@@ -33,6 +33,14 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#identity-and-interaction).
     at the retained cursor before dispatch. A pending page MUST block the whole reader
     without acknowledgement or work, including after restart. Ordinary restarts MUST
     preserve the previous opening decision for that exact registration.
+  - After an empty first poll, require a confirmed silent message from that bot to
+    the owner. Check each subsequent page before dispatch. Owner messages and the
+    source messages of buttons MUST be strictly newer than this boundary by both
+    Telegram date and message ID. Otherwise pause the reader without advancing.
+  - In an already opened inbox an unaccepted page MUST NOT hide an independently
+    valid emergency stop. Pause before processing a stop out of order. Only a new
+    owner stop pinned after a confirmed overflow warning MAY bypass a full page.
+    Neither path grants a new task, a cursor change or automatic reopening.
 
 Real deployment names, roots and numeric identities MUST stay outside this repository.
 Published examples MUST be fictional.

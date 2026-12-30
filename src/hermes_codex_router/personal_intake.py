@@ -7,12 +7,16 @@ from typing import Any
 
 from .controller_input import initial_offset
 from .maintenance_ingress import wait_before_polling
+from .personal_inbox import PAUSED, PersonalInbox
 from .telegram import TelegramError
 
-_PENDING, _OPEN, _BLOCKED = 0, 1, 2
+# Old open (1) has no Telegram boundary. Old readers must also reject our opening.
+_PENDING, _BLOCKED, _OPEN = 0, 2, 4
 
 
-def begin_controller_polling(service: Any, stop: threading.Event) -> tuple[bool, int | None]:
+def begin_controller_polling(
+    service: Any, stop: threading.Event
+) -> tuple[bool, int | None, PersonalInbox | None]:
     """Keep an ordinary restart distinct from a drained, held change of readers."""
     personal = getattr(service, "personal", None)
     state = service.state
@@ -27,14 +31,15 @@ def begin_controller_polling(service: Any, stop: threading.Event) -> tuple[bool,
     if not wait_before_polling(
         getattr(state, "_state_path", None), stop, service._publish_runtime_health, on_hold=rearm
     ):
-        return False, None
+        return False, None, None
     identity = getattr(service, "ingress_identity", None) or service.agent.agent_id
     offset = initial_offset(service, identity)
     if key is None:
-        return True, offset
+        return True, offset, None
     phase = state.runtime_counter(key)
-    if phase == _OPEN:
-        return True, offset
+    inbox = PersonalInbox(service, key, paused=phase == PAUSED)
+    if phase in (_OPEN, PAUSED) and inbox.opening:
+        return True, offset, inbox
     if phase in (None, _PENDING):
         # A crash between receiving a page and saving the decision must not
         # let a restart mistake expired updates for an empty first inbox.
@@ -52,9 +57,11 @@ def begin_controller_polling(service: Any, stop: threading.Event) -> tuple[bool,
                 continue
             if updates == []:
                 if stop.is_set():
-                    return False, None
+                    return False, None, None
+                if not inbox.mark_opening() or stop.is_set():
+                    break
                 state.replace_runtime_counter(key, _OPEN)
-                return True, offset
+                return True, offset, inbox
             break
     # No dispatch, positive poll evidence, acknowledgement, or automatic
     # release on expiry. Only a fresh supervised attempt can check again.
@@ -62,4 +69,4 @@ def begin_controller_polling(service: Any, stop: threading.Event) -> tuple[bool,
     service._publish_runtime_health(force=True)
     while not stop.wait(1):
         service._publish_runtime_health()
-    return False, None
+    return False, None, None

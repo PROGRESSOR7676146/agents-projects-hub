@@ -229,8 +229,11 @@ accounts; the owner accepts what depends on intent, such as the widget's look
 
 - [Personal chats](PERSONAL_CHATS.md) — verify file backup before activation.
   Check a pending first page, restart while blocked, a reconciled empty opening,
-  two bots, ordinary restart and drained rollback. Qualify delayed updates and
-  recovery from Telegram retention limits separately before live use.
+  two bots, ordinary restart and drained rollback. Verify the Telegram marker,
+  delayed text and stale buttons, including the opening second. Exercise stop
+  behind failed admission and a fresh shared pin beyond a full page. Check the
+  independent stop route on storage failure, recovery before Telegram expiry,
+  reboot and retrieval of a draft from the regular archive before live use.
 - [Personal session card](../decisions/0154-personal-session-widget.md) — on an opted-in
   test bot, verify two topics and a second bot, rename, turn completion, pin once, restart
   and off. Check a supported native client and a genuine widget refusal separately.
