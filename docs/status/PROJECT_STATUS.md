@@ -1,7 +1,7 @@
 # Project status
 
 Status: active alpha
-Release: v0.11.87
+Release: v0.11.88
 
 The attended upgrade supports [delivery choices](../decisions/0147-delivery-warning-actions.md),
 [serial corrections](../decisions/0150-serial-claude-corrections.md) and
@@ -418,7 +418,9 @@ are retained in [project status history](PROJECT_STATUS_HISTORY.md).
   14 explicit Flash, Neon, Carbon and Hydrogen selections with ordered corrections,
   exact route checks, a single final delivery and native resume. Separate cases cover stream loss.
   [Native questions](../decisions/0146-acp-native-questions.md) add optional Hub buttons
-  and a free-text Reply within the same invocation. At `bb4652a` a single test bot
+  and a free-text Reply within the same invocation. The sender makes one
+  best-effort edit to close an unanswered card and remove its buttons, without
+  delaying stop or replacing an accepted answer. At `bb4652a` a single test bot
   delivered live replies for all 14 pairs. Separate cases covered both answer paths,
   unrelated input during a question, stop, ordered corrections, resume and stream loss.
   The terminal handback used a simulated local reply between two live turns.

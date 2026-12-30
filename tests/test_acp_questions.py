@@ -1,5 +1,6 @@
 """Native questions cross the real worker, sender and Controller boundaries."""
 
+import json
 import unittest
 from dataclasses import replace
 from typing import Any
@@ -14,6 +15,7 @@ class Bot(RecordingBot):
         super().__init__()
         self.toasts = []
         self.cards = []
+        self.edits = []
 
     def send_html(self, chat_id, thread_id, html, **kwargs):
         self.sent.append((chat_id, thread_id, html))
@@ -25,6 +27,7 @@ class Bot(RecordingBot):
         self.toasts.append(text)
 
     def call(self, method, **kwargs):
+        self.edits.append((method, kwargs))
         return True
 
 
@@ -53,15 +56,29 @@ class FormTests(unittest.TestCase):
         q = Question(queue, "antigravity-session-1")
         self.assertTrue(q.enabled)
         q.offer(("Pick <one>", {"a": "Blue", "b": "Red"}))
+        self.drain()
+        self.assertEqual(len(self.bot.cards), 1)
+        self.assertIn("Pick &lt;one&gt;", str(self.bot.sent))
+        return q
+
+    def drain(self):
         sender = self.h.sender(hub=self.bot)
         try:
             for _ in range(4):
                 sender.run_cycle()
         finally:
             sender.close()
-        self.assertEqual(len(self.bot.cards), 1)
-        self.assertIn("Pick &lt;one&gt;", str(self.bot.sent))
-        return q
+
+    def assert_closed(self):
+        self.assertEqual(len(self.bot.edits), 1)
+        method, params = self.bot.edits[0]
+        self.assertEqual(method, "editMessageText")
+        self.assertEqual((params["chat_id"], params["message_id"]), (self.h.chat_id, 780))
+        self.assertEqual(json.loads(params["reply_markup"]), {"inline_keyboard": []})
+        self.assertEqual(params["disable_web_page_preview"], "true")
+        self.assertIn("Вопрос закрыт", params["text"])
+        self.assertIn("Pick &lt;one&gt;", params["text"])
+        self.assertNotIn("ответьте", params["text"])
 
     def press(self, index, sender: Any = OWNER_ID, **changes):
         card = self.h.update(780, 936, "Question")["message"]
@@ -172,6 +189,130 @@ class FormTests(unittest.TestCase):
 
     def test_form_sees_stop_before_monitor(self):
         self.assertEqual(self.stop_during_form(), ["cancelled"])
+        self.assertFalse(self.bot.edits)
+        self.drain()
+        self.assert_closed()
+        self.press(0)
+        self.assertIn("закрыт", self.bot.toasts[-1])
+        msg = self.h.update(820, 936, "Late reply")
+        msg["message"]["reply_to_message"] = {
+            "message_id": 780,
+            "from": {"id": 10001, "is_bot": True},
+            "chat": msg["message"]["chat"],
+        }
+        c = self.h.controller()
+        try:
+            self.assertTrue(c.handle_update(msg))
+        finally:
+            c.close()
+        self.assertEqual(self.statuses(), ["cancelled"])
+
+    def test_sender_can_retire_before_worker_close(self):
+        self.configure()
+
+        def exercise(queue):
+            q = self.open(queue)
+            self.enqueue("/stop")
+            self.drain()
+            q.close()
+            self.drain()
+
+        self.run_job(exercise)
+        self.assert_closed()
+
+    def test_close_during_send_keeps_receipt_and_retires_once(self):
+        from hermes_codex_router.acp_questions import Question, receipt
+
+        self.configure()
+
+        def exercise(queue):
+            q = Question(queue, "antigravity-session-1")
+            q.offer(("Pick <one>", {"a": "Blue", "b": "Red"}))
+            send = self.bot.send_html
+
+            def racing_send(*args, **kwargs):
+                message = send(*args, **kwargs)
+                q.close()
+                return message
+
+            with patch.object(self.bot, "send_html", racing_send):
+                self.drain()
+            self.assertTrue(
+                queue.state._connection.execute(
+                    "SELECT 1 FROM runtime_checkpoints WHERE checkpoint_key=?",
+                    (receipt(self.h.chat_id, 780),),
+                ).fetchone()
+            )
+
+        self.run_job(exercise)
+        self.assert_closed()
+
+    def test_failed_edit_is_not_retried(self):
+        from hermes_codex_router.telegram import TelegramError
+
+        self.assertEqual(self.stop_during_form(), ["cancelled"])
+        with patch.object(self.bot, "call", side_effect=TelegramError("lost")) as edit:
+            self.drain()
+            self.drain()
+        self.assertEqual(edit.call_count, 1)
+        self.assertEqual(self.statuses(), ["cancelled"])
+
+    def test_accepted_answer_is_never_marked_closed(self):
+        self.configure()
+
+        def exercise(queue):
+            q = self.open(queue)
+            self.press(0)
+            q.close()
+            self.drain()
+
+        self.run_job(exercise)
+        self.assertEqual([m for m, _ in self.bot.edits], ["editMessageReplyMarkup"])
+
+    def test_retirement_cannot_follow_a_different_bot(self):
+        self.assertEqual(self.stop_during_form(), ["cancelled"])
+        c = self.h.config
+        self.h.config = replace(c, hub_bot=replace(c.hub_bot, telegram_user_id=10002))
+        self.drain()
+        self.assertFalse(self.bot.edits)
+
+    def test_new_question_survives_old_edit(self):
+        from hermes_codex_router.acp_questions import load
+
+        self.configure()
+
+        def exercise(queue):
+            q = self.open(queue)
+            q.close()
+            q.offer(("Next", {"a": "Orange", "b": "Green"}))
+            with patch.object(self.bot, "send_html", return_value=781):
+                self.drain()
+            current = load(q.path)
+            assert current
+            self.assertEqual((current["message"], current["phase"]), (781, "open"))
+            self.assertIsNone(q.poll())
+            q.close()
+
+        self.run_job(exercise)
+        self.assert_closed()
+
+    def test_retirement_requires_original_receipt(self):
+        from hermes_codex_router.acp_questions import receipt
+
+        self.configure()
+
+        def exercise(queue):
+            q = self.open(queue)
+            q.close()
+            with queue.state._immediate_transaction():
+                queue.state._connection.execute(
+                    "DELETE FROM runtime_checkpoints WHERE checkpoint_key=?",
+                    (receipt(self.h.chat_id, 780),),
+                )
+            self.drain()
+
+        self.run_job(exercise)
+        self.assertFalse(self.bot.edits)
 
     def test_form_stop_without_scope_proof_is_uncertain(self):
         self.assertEqual(self.stop_during_form(scope=False), ["indeterminate"])

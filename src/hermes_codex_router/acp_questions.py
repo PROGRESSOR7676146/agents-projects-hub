@@ -181,6 +181,8 @@ class Question:
             old = load(self.path)
             if not current(q.config, q.state, card) or (old and current(q.config, q.state, old)):
                 raise self._inactive("inactive or overlapping ACP question")
+            if old:
+                _retire(self.path, old)
             store(self.path, card)
 
     def _inactive(self, message: str) -> StateError:
@@ -220,15 +222,56 @@ class Question:
             with self.queue.state._immediate_transaction():
                 card = load(self.path)
                 if card and card["key"] == self.key:
-                    self.path.unlink()
+                    _retire(self.path, card)
                 self.key = ""
+
+
+def _retire(path: Path, card: Card) -> None:
+    # Under the writer lock, separate the old card from the next question.
+    # Only an unanswered, confirmed send needs a Telegram edit.
+    message = card.get("message")
+    if card["phase"] == "open" and type(message) is int and message > 0:
+        path.replace(path.with_suffix(f".{message}.closed"))
+    else:
+        path.unlink()
+
+
+def _mark_closed(sender: Any, card: Card) -> None:
+    bot = sender.config.hub_bot
+    if not bot or not bot.telegram_user_id or bot.telegram_user_id != card["bot"]:
+        return
+    if not sender.state._connection.execute(
+        "SELECT 1 FROM runtime_checkpoints WHERE checkpoint_key=? AND integer_value=?",
+        (receipt(card["chat"], card["message"]), card["topic"]),
+    ).fetchone():
+        return
+    sender.telegram_bots["hub"].call(
+        "editMessageText",
+        chat_id=card["chat"],
+        message_id=card["message"],
+        parse_mode="HTML",
+        disable_web_page_preview="true",
+        text="<b>Вопрос закрыт</b>\n" + html.escape(card["title"]),
+        reply_markup=json.dumps({"inline_keyboard": []}),
+    )
 
 
 def deliver_question(sender: Any) -> bool:
     if not any(a.acp_questions for a in sender.config.agents):
         return False
     state = sender.state
-    for path in directory(sender.config).glob("*.json"):
+    folder = directory(sender.config)
+    for path in folder.glob("*.closed"):
+        with state._immediate_transaction():
+            card = load(path)
+            if not card:
+                continue
+            # Claim once before I/O. Even an ambiguous edit cannot delay stop,
+            # re-open input or be retried by a later sender cycle.
+            path.unlink()
+        _mark_closed(sender, card)
+        return True
+    for path in folder.glob("*.json"):
         candidate = load(path)
         if not candidate or (
             candidate["phase"] != "ready" and current(sender.config, state, candidate)
@@ -239,8 +282,8 @@ def deliver_question(sender: Any) -> bool:
             if not card:
                 continue
             if not current(sender.config, state, card):
-                path.unlink()
-                continue
+                _retire(path, card)
+                return True
             if card["phase"] != "ready":
                 continue
             card["phase"] = "sending"
@@ -258,8 +301,9 @@ def deliver_question(sender: Any) -> bool:
         finally:
             with state._immediate_transaction():
                 latest = load(path)
-                valid = type(message) is int and message > 0
+                valid = False
                 if type(message) is int and message > 0:
+                    valid = True
                     state._connection.execute(
                         "INSERT INTO runtime_checkpoints VALUES (?,?,?)",
                         (
@@ -268,8 +312,12 @@ def deliver_question(sender: Any) -> bool:
                             datetime.now(timezone.utc).isoformat(),
                         ),
                     )
-                if latest and latest["key"] == card["key"]:
-                    card.update(phase="open" if valid else "failed", message=message)
+                card.update(phase="open" if valid else "failed", message=message)
+                retired = not latest or latest["key"] != card["key"]
+                if not retired:
                     store(path, card)
+            if retired and valid:
+                # The worker closed the question while sendMessage was in flight.
+                _mark_closed(sender, card)
         return True
     return False
