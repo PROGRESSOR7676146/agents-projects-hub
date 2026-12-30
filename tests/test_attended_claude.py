@@ -19,6 +19,7 @@ def digest(path):
 class EmbeddedTests(WindowFixture):
     def setUp(self):
         super().setUp()
+        self.hub.chmod(0o600)  # install_source requires a private config under any umask.
         self.previous = self.input.read_bytes()
         self.exe = self.old / "bin/claude"
         self.exe.parent.mkdir()
