@@ -149,7 +149,7 @@ source base below is historical and does not select an installed candidate.
 | 3 — visible control | Remaining provider progress, approvals, retry/stop and live control-loss acceptance |
 | 4 — Claude project editor | Protected Read/Glob/Grep/Write/Edit, configured model/effort, exact Hub-owned sessions, human write approvals, stop/results/recovery and subscription without paid fallback; full parity deferred |
 | 5 — roles | Withdrawn, not implemented; general outcome/time/usage journal remains an independent supporting milestone |
-| 6 — live acceptance | Three independent projects, queue/approvals/stop, restarts and denied-access scenarios; connect and Telegram ↔ CLI for supported providers, deferred for Claude |
+| 6 — live acceptance | Three independent projects, queue/approvals/stop, restarts and denied-access scenarios; Telegram ↔ CLI for supported providers, deferred for Claude |
 | 7 — operations/release | Hermes incidents/controlled updates, bounded Hub restore and external recovery handoff (REQ-OPS-012), remaining refactoring/release; full-host drill externally owned |
 | Added footer visibility | [Existing /goal and /fast follow-up](STABILIZATION_CANDIDATES.md#planned-final-response-mode-indicators) |
 
@@ -227,7 +227,10 @@ Assigned agent sessions run the technical items through the owner's test
 accounts; the owner accepts what depends on intent, such as the widget's look
 ([ADR 0121](../decisions/0121-agents-run-technical-live-checks.md)).
 
-- [Personal chats](PERSONAL_CHATS.md) — verify file backup before activation, then test two bots, restart and drained rollback.
+- [Personal chats](PERSONAL_CHATS.md) — verify file backup before activation.
+  Check a pending first page, restart while blocked, a reconciled empty opening,
+  two bots, ordinary restart and drained rollback. Qualify delayed updates and
+  recovery from Telegram retention limits separately before live use.
 - [Personal session card](../decisions/0154-personal-session-widget.md) — on an opted-in
   test bot, verify two topics and a second bot, rename, turn completion, pin once, restart
   and off. Check a supported native client and a genuine widget refusal separately.
@@ -451,8 +454,9 @@ acceptance.
 - **Actor coverage.** The actor automates status, accounts, model menu,
   provider ping, Reply/forward/burst/stop routing, artifact delivery, the
   context contract and the restart-authorized `p0_p1_live` scenario. `/local`
-  and `/return`, `/connect`, provisioning, project editing and the recovery
-  drill remain owner-driven scenarios.
+  and `/return`, provisioning, project editing and the recovery drill remain
+  separate scenarios. [Saved-session connection](SESSION_CONNECT.md) has its
+  own optional qualification outside this checklist.
 
 | Capability | Requirement | Scenario |
 | --- | --- | --- |
@@ -461,7 +465,6 @@ acceptance.
 | Restart continuity and exactly-once processing | AC-F-005, AC-F-010 | Controlled restart during queued and active work |
 | Summary-free Codex `/local` → `/return` | REQ-WRITER-006, REQ-WRITER-007 | Telegram → native CLI → Telegram on the same thread |
 | Managed Codex profile continuity (schema 39) | REQ-SEC-001, ADR 0055/0072 | Exact start/resume/restart selection, approvals and scoped negative checks; local routes remain unsupported; global helper/admin isolation is not claimed |
-| Saved-session `/connect` | REQ-CMD-008, REQ-WRITER-012, AC-F-013 | Topic, Hub-private and local-code entry paths |
 | Accepted-turn activity and queue snapshots (schema 37) | REQ-QUEUE-012, REQ-QUEUE-013 | Queue blocker, long tool, approval resolution, restart and ambiguous delivery at the exact deployed revision |
 | Hub-owner unknown-delivery recovery (schema 56) | REQ-QUEUE-005, ADR 0093 | Exact delivered-Hub-warning Reply, configured owner and numeric Hub callback origin, expiry/stale refusal, one FIFO release with unknown delivery retained, and no resend/provider replay |
 | Preacceptance Codex approval observations (schema 40) | REQ-QUEUE-012, REQ-QUEUE-013 | Human wait before native acknowledgement, exact promotion, worker-epoch restart and preserved unknown sends |

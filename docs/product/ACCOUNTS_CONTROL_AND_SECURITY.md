@@ -97,8 +97,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   attachment MUST use the owning server with retained permissions and no competing writer.
   Other providers keep bounded summaries pending acceptance.
 - **REQ-CMD-005 (Implemented):** Menus MUST expose only supported controls: provider defaults are
-  status/model/accounts/new/local/return/stop, project Hub menus are menu/connect/stop, and private
-  Hub menus are start/projects/connect/cancel. Provider group menus stay empty; local
+  status/model/accounts/new/local/return/stop, project Hub menus include menu/stop, and private
+  Hub menus include start/projects/cancel. Both Hub menus MAY also offer the optional
+  saved-session command (/connect). Provider group menus stay empty; local
   synchronization checks every scope.
   - With REQ-UX-010 (ADR 0110), project Hub menus add `panel` only while the topic panel is
     enabled; an already synchronized group shows it after the next menu synchronization.
@@ -109,8 +110,9 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   including retained jobs; held work and other topics remain untouched. Only complete recognized
   emergency utterances count, and owned CLI groups MUST remain force-stoppable; unsupported legacy
   endpoints MUST NOT advertise stop.
-- **REQ-CMD-008 (Implemented; live Telegram acceptance pending):** Topic, owner-private and local
-  session-connect entries MUST share one durable model-free workflow with opaque choices, explicit
+- **REQ-CMD-008 (Optional, implemented):** Hub MAY offer saved-session connection.
+  Where offered, project topics, the Hub management chat and local entry points MUST
+  share one durable model-free workflow with opaque choices, explicit
   local configuration and exact registered-root discovery. Discovery MUST expose no transcript,
   remain responsive during unrelated work, and durably report expiry once; private control text MUST
   NOT become productive input.
@@ -171,7 +173,7 @@ Supporting detail: [reference](REQUIREMENT_DETAILS.md#accounts-control-and-secur
   the exact thread, including fallback; failures MUST NOT substitute conversations. Model/provider
   changes preserve origin, new sessions retain old reservations, and unsupported modes MUST refuse
   retained origins.
-- **REQ-WRITER-012 (Implemented; live Telegram acceptance pending):** Connect MUST recheck source,
+- **REQ-WRITER-012 (Optional feature, implemented):** If offered, connect MUST recheck source,
   destination, prior session and blockers, then atomically activate once behind a positively
   receipted destination marker before reporting success. Unknown marker delivery MUST preserve the
   old binding without blind retry; stale, cancelled or expired controls create no generation, and

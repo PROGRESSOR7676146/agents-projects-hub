@@ -37,6 +37,30 @@ class MaintenanceIngressTests(unittest.TestCase):
         self.assertTrue(wait_before_polling(self.db, self.stop, heartbeat))
         self.assertEqual(records, [True])
 
+    def test_rearm_must_commit_before_descriptor_is_visible_to_supervisor(self):
+        self.hold.touch(mode=0o600)
+
+        def fail_write():
+            self.assertFalse(
+                any(p.samefile(self.hold) for p in Path("/proc/self/fd").iterdir() if p.exists())
+            )
+            raise RuntimeError("checkpoint refused")
+
+        with self.assertRaisesRegex(RuntimeError, "checkpoint refused"):
+            wait_before_polling(self.db, self.stop, self.fail, on_hold=fail_write)
+        self.assertTrue(self.hold.exists())
+
+    def test_changed_marker_during_rearm_cannot_release_ingress(self):
+        self.hold.touch(mode=0o600)
+        replacement = self.db.with_name("other")
+        replacement.touch(mode=0o600)
+        with self.assertRaisesRegex(RuntimeError, "hold changed"):
+            wait_before_polling(
+                self.db, self.stop, self.fail, on_hold=lambda: os.replace(replacement, self.hold)
+            )
+        with self.assertRaises(FileNotFoundError):
+            wait_before_polling(self.db, self.stop, self.fail, on_hold=self.hold.unlink)
+
     def test_stop_leaves_marker_in_place_and_no_polling(self):
         self.hold.touch(mode=0o600)
         self.assertFalse(wait_before_polling(self.db, self.stop, self.stop.set))
